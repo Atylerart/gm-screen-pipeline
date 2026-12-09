@@ -25,9 +25,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Version
         id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           app=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' gm_screen/gmscreen/core/constants.py)
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; else want="${{ inputs.version }}"; want="${want:-$app}"; fi
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; else want="$INPUT_VERSION"; want="${want:-$app}"; fi
           [ "$want" = "$app" ] || { echo "Version $want but APP_VERSION is $app"; exit 1; }
           echo "tag=v$app" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
