@@ -1,0 +1,38 @@
+# Push a tag like v1.4.2 on main: builds both installers from that tag and publishes a GitHub Release with them.
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the tag matches APP_VERSION
+        run: |
+          v=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' gm_screen/gmscreen/core/constants.py)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but APP_VERSION is $v"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-app
+          path: dist
+      - name: Release notes from CHANGELOG.md
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          awk -v h="## [$v]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "GM's Screen ${GITHUB_REF_NAME#v}" --notes-file notes.md

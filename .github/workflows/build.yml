@@ -1,0 +1,99 @@
+# Reusable: tests + Windows installer + macOS app. Called by ci.yml (every PR / push to main) and release.yml (tags).
+name: build
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install pytest -r gm_screen/requirements.txt
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -v tests
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: NSIS
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - uses: actions/cache@v4
+        with:
+          path: gm_screen/installer/build/cache
+          key: win-downloads-${{ hashFiles('gm_screen/installer/build_installer.py') }}
+      - name: Build installer
+        run: python gm_screen/installer/build_installer.py --addon blender/game_art_setup --shot-addon blender/shot_setup
+      - name: Install silently and start the app once
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem gm_screen/installer/dist/GMScreen-Setup-*.exe | Select-Object -First 1
+          Start-Process $exe.FullName -ArgumentList "/S" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\GMScreen\GMScreen.exe"
+          if (-not (Test-Path $app)) { throw "not installed: $app" }
+          $env:GMS_SELFTEST = "$PWD\selftest-windows.png"
+          $p = Start-Process $app -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "GM's Screen did not quit after the self-test" }
+          if (-not (Test-Path $env:GMS_SELFTEST)) {
+            Get-Content "$env:LOCALAPPDATA\GMScreen\logs\gmscreen.log" -ErrorAction SilentlyContinue
+            throw "no self-test screenshot"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: gm_screen/installer/dist/GMScreen-Setup-*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-windows
+          path: selftest-windows.png
+          if-no-files-found: ignore
+
+  macos:
+    needs: tests
+    runs-on: macos-latest          # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ziglang zstandard
+      - uses: actions/cache@v4
+        with:
+          path: gm_screen/installer/mac/build/cache
+          key: mac-downloads-${{ hashFiles('gm_screen/installer/mac/build_mac.py') }}
+      - name: Build app zip
+        run: python gm_screen/installer/mac/build_mac.py --addon blender/game_art_setup --shot-addon blender/shot_setup
+      - name: Start the app once
+        run: |
+          mkdir -p /tmp/app && ditto -x -k gm_screen/installer/mac/dist/GMScreen-*-mac-arm64.zip /tmp/app
+          export GMS_SELFTEST="$PWD/selftest-macos.png"
+          perl -e 'alarm 120; exec @ARGV' /tmp/app/GMScreen.app/Contents/MacOS/GMScreen || true
+          test -f "$GMS_SELFTEST" || { cat ~/Library/Logs/GMScreen/gmscreen.log 2>/dev/null; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: gm_screen/installer/mac/dist/GMScreen-*-mac-arm64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-macos
+          path: selftest-macos.png
+          if-no-files-found: ignore

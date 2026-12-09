@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Build output (installers go on GitHub Releases, never in git)
+gm_screen/installer/build/
+gm_screen/installer/dist/
+gm_screen/installer/mac/build/
+gm_screen/installer/mac/dist/
+*.exe
+!gm_screen/installer/launcher/GMScreen.exe
+*.zip
+*.dmg
+
+# Old versions are in git history, not in the tree
+archive/
+
+# Blender / DCC scratch
+*.blend1
+*.blend@
+*.spp.bak
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
