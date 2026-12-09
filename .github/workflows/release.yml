@@ -1,6 +1,14 @@
-# Push a tag like v1.4.2 on main: builds both installers from that tag and publishes a GitHub Release with them.
+# Publishes a GitHub Release with the Windows installer and the Mac zip, built by CI from main.
+# Two ways to start it:
+#   - Actions > Release > Run workflow (version left empty = APP_VERSION from constants.py). Creates the tag vX.Y.Z.
+#   - Push a tag vX.Y.Z yourself.
 name: Release
 on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the v (empty = APP_VERSION on main)"
+        required: false
   push:
     tags: ["v*.*.*"]
 
@@ -15,10 +23,15 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Check the tag matches APP_VERSION
+      - name: Version
+        id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          v=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' gm_screen/gmscreen/core/constants.py)
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but APP_VERSION is $v"; exit 1; }
+          app=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' gm_screen/gmscreen/core/constants.py)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; else want="$INPUT_VERSION"; want="${want:-$app}"; fi
+          [ "$want" = "$app" ] || { echo "Version $want but APP_VERSION is $app"; exit 1; }
+          echo "tag=v$app" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: windows-installer
@@ -29,10 +42,17 @@ jobs:
           path: dist
       - name: Release notes from CHANGELOG.md
         run: |
-          v=${GITHUB_REF_NAME#v}
+          v=${{ steps.v.outputs.tag }}; v=${v#v}
           awk -v h="## [$v]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
           cat notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "GM's Screen ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "GM's Screen ${TAG#v}" --notes-file notes.md
+          fi
