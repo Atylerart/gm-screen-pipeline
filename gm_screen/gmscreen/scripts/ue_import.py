@@ -57,6 +57,9 @@ def tag(path, extra=None):
 
 
 def run_task(filename, dest, name=None, options=None):
+    # replace_existing=True reimports INTO the existing asset (same object, same path) instead of deleting and
+    # re-creating it. That is what keeps every level, Blueprint and material that references the asset working.
+    # automated=True: no import dialog. save=True: the package is saved, so the change survives an editor crash.
     t = unreal.AssetImportTask()
     t.set_editor_property("filename", filename)
     t.set_editor_property("destination_path", dest)

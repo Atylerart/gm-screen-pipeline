@@ -120,17 +120,24 @@ Q_AIM = q_from_matrix(_C)
 # ---------------------------------------------------------------------------
 def b2u_xf(loc, quat_wxyz, scale, kind="mesh"):
     """Blender world loc (m), quaternion (w, x, y, z) and scale -> Unreal xf dict."""
+    # Both apps are Z up, but Blender is right-handed and Unreal is left-handed: Unreal's Y axis points the other
+    # way. So every position flips Y (and goes from metres to centimetres), and every rotation is "mirrored"
+    # across the XZ plane. Mirroring a rotation R gives S*R*S with S = diag(1, -1, 1); for a quaternion that is
+    # simply negating its X and Z parts (and reordering w,x,y,z -> x,y,z,w, Unreal's FQuat order).
     w, x, y, z = quat_wxyz
     q = [-x, y, -z, w]                       # mirror across XZ: S R S
     s = list(scale)
     if kind in AIMED:
+        # Lights and cameras also "look" down different local axes (Blender -Z, Unreal +X): rotate by the fixed
+        # offset Q_AIM, and reorder the scale to the same axes.
         q = q_mul(q, Q_AIM)
         s = [scale[2], scale[0], scale[1]]
     return {"t": [loc[0] * 100.0, -loc[1] * 100.0, loc[2] * 100.0], "q": q_norm(q), "s": [float(c) for c in s]}
 
 
 def u2b_xf(xf, kind="mesh"):
-    """Unreal xf dict -> (loc m, quaternion (w, x, y, z), scale) in Blender."""
+    """Unreal xf dict -> (loc m, quaternion (w, x, y, z), scale) in Blender. Exact inverse of b2u_xf (tested in
+    tests/test_levelsync.py with random transforms)."""
     t, q, s = xf["t"], list(xf["q"]), list(xf["s"])
     if kind in AIMED:
         q = q_mul(q, q_conj(Q_AIM))
