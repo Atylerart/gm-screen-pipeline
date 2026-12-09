@@ -1,0 +1,46 @@
+GM's Screen - third-party software in this installation
+=======================================================
+
+GM's Screen runs on its own copy of the components below. They are unmodified and installed as
+separate files (Python modules and shared libraries), so they can be replaced by other builds of the
+same version.
+
+Python 3.13.17
+  Python Software Foundation License Version 2 - see Python-LICENSE.txt
+  https://www.python.org/  (package: nuget.org "python")
+
+Qt 6.12 (QtCore, QtGui, QtWidgets, QtSvg and plugins) and PySide6 / Shiboken6 6.12.1
+  The Qt Company Ltd. Used under the GNU Lesser General Public License v3 - see LGPL-3.0.txt and
+  GPL-3.0.txt. Source code: https://download.qt.io/official_releases/ and
+  https://code.qt.io/cgit/pyside/pyside-setup.git/  (packages: pypi.org "pyside6-essentials", "shiboken6")
+  Lib\site-packages\PySide6 and Lib\site-packages\shiboken6 hold the libraries.
+
+python-zstandard 0.26.0
+  BSD 3-Clause License - see Lib\site-packages\zstandard-0.26.0.dist-info\licenses\LICENSE
+  https://github.com/indygreg/python-zstandard
+
+PyAV 19.0.2 (Lib\site-packages\av) - reads reference movies for shot thumbnails, frame rate and length
+  BSD 3-Clause License - see Lib\site-packages\av-19.0.2.dist-info\licenses\LICENSE.txt
+  https://github.com/PyAV-Org/PyAV  (package: pypi.org "av", file av-19.0.2-cp312-abi3-win_amd64.whl)
+
+FFmpeg 9.0.2 and the libraries it uses (Lib\site-packages\av.libs)
+  These DLLs are the unmodified ones shipped in the PyAV 19.0.2 wheel above, built by
+  https://github.com/PyAV-Org/pyav-ffmpeg from the upstream sources.
+  - FFmpeg (avcodec, avformat, avutil, avdevice, avfilter, swscale, swresample): built with
+    --enable-version3, GNU LGPL version 3 or later - see LGPL-3.0.txt and GPL-3.0.txt.
+    Source: https://ffmpeg.org/download.html
+  - x264 (libx264-165) and x265 (libx265): GNU GPL version 2 or later - see GPL-2.0.txt.
+    Source: https://code.videolan.org/videolan/x264 and https://bitbucket.org/multicoreware/x265_git
+    Because this FFmpeg build links these two encoders, the FFmpeg build as a whole is covered by the
+    GNU GPL (version 3, see GPL-3.0.txt). GM's Screen uses it only to read movies; it does not change it.
+  - libiconv: GNU LGPL version 2.1 or later - see LGPL-2.1.txt. https://www.gnu.org/software/libiconv/
+  - dav1d (BSD 2-Clause), libvpx, libwebp / libwebpmux / libsharpyuv and Opus (BSD 3-Clause),
+    SVT-AV1 (BSD 3-Clause Clear + AOMedia patent license), libvmaf (BSD-2-Clause-Patent),
+    libvpl (MIT), zlib (zlib license): permissive licenses, see each project's site.
+  - GCC runtime (libgcc_s_seh-1, libstdc++-6): GNU GPL version 3 with the GCC Runtime Library
+    Exception 3.1. mingw-w64 winpthreads (libwinpthread-1): MIT-style license.
+  If you pass GM's Screen on to other people, the GPL / LGPL also requires that they can get the
+  corresponding source of these components: the links above point to it.
+
+Microsoft Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll, concrt140.dll)
+  Redistributed with Python and Qt under the Microsoft Visual Studio redistribution terms.
