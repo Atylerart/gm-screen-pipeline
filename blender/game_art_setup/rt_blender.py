@@ -164,6 +164,8 @@ def stop_server():
 
 
 def _drain():
+    """Blender timer on the main thread: run the commands the CommandServer thread queued (open a file, adopt an
+    Unreal asset, start a level sync...). Returning 0.3 asks Blender to call it again in 0.3 s."""
     if _server is not None:
         for cmd in _server.pop_all():
             try:

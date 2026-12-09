@@ -104,7 +104,7 @@ Blender has no built-in remote control, so the Game Art Setup add-on opens one. 
 - The **token** is a random secret stored in the user's app data folder (`roundtrip_token`). Only programs running
   as the same OS user can read it, so other users or machines can't drive your Blender.
 - The server runs on a background thread but **never touches `bpy`** there, because Blender's API is not thread-safe.
-  It only appends the command to a queue. `rt_blender._drain()` is a Blender timer on the main thread. Every 0.5 s it
+  It only appends the command to a queue. `rt_blender._drain()` is a Blender timer on the main thread. Every 0.3 s it
   takes the queue and runs the commands, such as open this file, create a RIG, or start a level sync.
 - Only one Blender can own the port. If a second Blender is started, its `bind()` fails and it simply doesn't listen.
 - `roundtrip.blender_do(cmd, file)` is the sender. It tries the port first. If no Blender answers, it starts Blender

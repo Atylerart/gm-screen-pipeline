@@ -476,6 +476,10 @@ def load_remote_execution(ue_exe=None):
 
 def run_in_ue(code, uproject="", ue_exe=None, wait=3.0, unattended=True, log=print, strict=False):
     """Send Python code to a running editor. Returns (ok, output lines)."""
+    # Unreal's own client (remote_execution.py from the engine folder): rx.start() joins the UDP multicast group the
+    # editors answer on; each running editor with remote execution on shows up in rx.remote_nodes with its
+    # project_root. We pick the editor that has this project open, open a TCP command connection to it, and run the
+    # code as a file; everything it prints comes back in res["output"].
     mod = load_remote_execution(ue_exe)
     rx = mod.RemoteExecution()
     rx.start()
@@ -519,6 +523,8 @@ def parse_result(lines):
     return None
 
 
+# The answer of code run in Unreal is the line it prints starting with RESULT_TAG ("GMS_UE_RESULT {json}"). The editor
+# also prints its own log lines, so we look for the tag instead of using the last line.
 def ue_call(func, params, root="", log=print, wait=3.0):
     """Call gms_bridge.ops.<func>(params) inside the running editor. Needs the GM's Screen Unreal bridge,
     installed per user in Documents/UnrealEngine/Python. Returns the function's result dict."""
@@ -753,6 +759,11 @@ class CommandServer:
                     if not chunk:
                         break
                     buf += chunk
+                # One JSON line per connection: {"token": ..., "cmd": {...}}. The token is this OS user's secret
+                # (token()), so only this user's programs can drive Blender. compare_digest takes the same time
+                # whatever the input, so the token can't be guessed character by character from timing.
+                # The command is only queued here: bpy is not thread safe, and rt_blender._drain() runs the queue
+                # on Blender's main thread.
                 msg = json.loads(buf.decode("utf-8"))
                 if not secrets.compare_digest(str(msg.get("token", "")), tok):
                     reply = {"ok": False, "error": "bad token"}
