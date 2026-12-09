@@ -1,4 +1,6 @@
-# Game Art Setup (Blender 5.3 add-on) v1.3.1
+# Game Art Setup (Blender 5.3 add-on) v1.4.0
+
+v1.4.0 (with GM's Screen 1.5.0): publishing. Link Asset and the asset library link the asset's published file (`<asset>/Publish/MDL` or `RIG`), falling back to the work file before the first publish. Opening a work file in a Plastic workspace checks it out (the lock); if someone else has it, the panel says "Read only: locked by <name>" and nothing is pushed. "Live in Unreal" (was Push on Save) is on by default and only updates your own Unreal; in your own layouts, assets you are editing show from your work file, while the saved layout keeps the publish path. The panel shows the task's publish state. The publish itself runs in GM's Screen after a check-in. New files: `publish_blender.py`, shared copies `publish.py`, `plastic.py`.
 
 v1.3.1 (with GM's Screen 1.4.1): Sync Level positions follow Scene > Units > Unit Scale. UE5 static mesh exports bake centimetres into the FBX (All Local) instead of FBX All, so Unreal imports them at the right size with either importer; existing MDL files switch on their next export. After a sync, Unreal compares every mesh actor's bounds with Blender's and the sync reports any that are off, with a likely cause and `<Env>/.pipeline/level_sync_report.json`.
 

@@ -4,6 +4,10 @@ Run with Python 3.13 + PySide6 (run_gm_screen.bat), or installed: GMScreen.exe r
 Python. Without a console (GMScreen.exe / pythonw), output and errors go to the log file
 (%LOCALAPPDATA%\\GMScreen\\logs\\gmscreen.log on Windows).
 
+--publish-trigger      called by Plastic's after-clientcheckin trigger: queue the check-in for publishing, start the
+                       worker, return at once (no window)
+--publish-worker       publish everything queued, then exit (no window)
+
 GMS_SETTINGS=<path>    use another settings.json (tests)
 GMS_SELFTEST=<png>     save a screenshot of the main window a moment after start, then quit (install test)
 """
@@ -150,7 +154,29 @@ class _FreezeWatch:
             pass
 
 
+def _publish_cli(arg):
+    """No Qt, no window: the Plastic trigger and the background publish worker."""
+    from gmscreen.core import publisher
+    if arg == "--publish-trigger":
+        text = ""
+        try:
+            if sys.stdin is not None and not sys.stdin.isatty():
+                text = sys.stdin.read()
+        except Exception:  # noqa: BLE001
+            text = ""
+        return publisher.trigger_main(text)
+    try:
+        publisher.worker_main()
+    except Exception:  # noqa: BLE001
+        publisher.log("Publish worker crashed:\n" + traceback.format_exc())
+        return 1
+    return 0
+
+
 def main():
+    for arg in sys.argv[1:]:
+        if arg in ("--publish-trigger", "--publish-worker"):
+            return _publish_cli(arg)
     _setup_logging()
     _install_excepthooks()
     fault_file = _install_fault_logging()

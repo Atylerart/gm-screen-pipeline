@@ -3,7 +3,7 @@
 
 APP_NAME = "GM's Screen"
 APP_ID = "GMScreen"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.5.0"
 
 from .pipeline_core import *  # noqa: F401,F403  (layout, categories, statuses, naming)
 

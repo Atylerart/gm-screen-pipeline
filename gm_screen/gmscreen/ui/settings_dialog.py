@@ -1,6 +1,7 @@
 import os
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
@@ -32,6 +33,17 @@ class PathEdit(QWidget):
 
     def text(self):
         return self.edit.text().strip()
+
+
+LOCK_RULES_HELP = (
+    "Locks stop two people editing the same file. Set them once (Unity Cloud org admin):\n\n"
+    "Unity Dashboard > Development > Version Control > Settings > Lock Rules > Repository lock rules > "
+    "Configure (or Organization lock rule):\n"
+    "    Branches: *\n"
+    "    File extensions: *.blend, *.spp, *.sbs, *.uasset, *.umap\n"
+    "Save.\n\n"
+    "Then opening a file (GM's Screen, Blender, Painter) checks it out and takes the lock; anyone else gets "
+    "\"locked by <name>\" and can only look.")
 
 
 class SettingsDialog(QDialog):
@@ -127,6 +139,21 @@ class SettingsDialog(QDialog):
                 self.rt_eng.setChecked(bool(rtp.get("library_engine_content", False)))
                 for w in (self.rt_tex, self.rt_del, self.rt_eng):
                     pf.addRow("Round trip" if w is self.rt_tex else "", w)
+                self.pub_state = QLabel("…")
+                self.pub_state.setWordWrap(True)
+                b_trig = QPushButton("Install check-in trigger")
+                b_trig.setToolTip("Registers Plastic's after-clientcheckin trigger for this PC, so every check-in "
+                                  "of a work file publishes it in the background.")
+                b_trig.clicked.connect(self._install_trigger)
+                b_lock = QPushButton("Lock rules…")
+                b_lock.clicked.connect(self._lock_rules)
+                prow = QHBoxLayout()
+                prow.addWidget(b_trig)
+                prow.addWidget(b_lock)
+                prow.addStretch(1)
+                pf.addRow("Publishing", self.pub_state)
+                pf.addRow("", prow)
+                QTimer.singleShot(0, self._fill_publishing)
                 pf.addRow("", QLabel("Content root, master material and round-trip options are shared with the team "
                                      "(.gmscreen/project.json).\nThe .uproject path is stored on this PC only."))
             tabs.addTab(pw, "Project")
@@ -150,6 +177,36 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+
+    def _fill_publishing(self):
+        from ..core import plastic
+        root = self.project.root
+        ws = plastic.workspace_root(root)
+        if not plastic.available():
+            self.pub_state.setText("Off: Plastic's cm command was not found on this PC.")
+        elif not ws:
+            self.pub_state.setText("Off: the project is not in a Plastic workspace.")
+        else:
+            trig = plastic.trigger_installed(ws)
+            self.pub_state.setText(
+                "On: check-ins publish to <asset>/Publish.\n"
+                + ("Check-in trigger installed." if trig else
+                   "No check-in trigger yet: GM's Screen publishes while open."))
+            self.pub_state.setToolTip(f"Plastic workspace: {ws}\nWithout the trigger, check-ins are published by "
+                                      "GM's Screen within a minute while it is open.")
+
+    def _install_trigger(self):
+        from ..core import plastic, publisher
+        ws = plastic.workspace_root(self.project.root)
+        if not ws:
+            QMessageBox.information(self, "Publishing", "The project is not in a Plastic workspace.")
+            return
+        ok, msg = plastic.install_trigger(publisher.app_command(), ws)
+        (QMessageBox.information if ok else QMessageBox.warning)(self, "Check-in trigger", msg)
+        self._fill_publishing()
+
+    def _lock_rules(self):
+        QMessageBox.information(self, "Lock rules", LOCK_RULES_HELP)
 
     def _fill_integrations(self):
         self.integ.clear()

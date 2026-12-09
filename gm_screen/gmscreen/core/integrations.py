@@ -72,7 +72,7 @@ def bundled_plugin():
     return p if p and os.path.isfile(p) else ""
 
 
-SHARED_FILES = ("roundtrip.py", "pipeline_core.py", "levelsync.py", "ue_import.py")
+SHARED_FILES = ("roundtrip.py", "pipeline_core.py", "levelsync.py", "ue_import.py", "publish.py", "plastic.py")
 UE_INIT = "init_unreal.py"
 UE_MARK_BEGIN = "# >>> GM's Screen bridge >>>"
 UE_MARK_END = "# <<< GM's Screen bridge <<<"

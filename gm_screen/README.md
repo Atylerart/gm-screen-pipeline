@@ -1,4 +1,4 @@
-# GM's Screen v1.4
+# GM's Screen v1.5
 
 Standalone tracker for game and VFX projects. Each project has a type, chosen when you create it:
 - **Game:** art assets and their tasks, environments, and code work (Dev Tracker). Same folders and `asset.json` files as the Blender add-on **Game Art Setup**.
@@ -7,7 +7,7 @@ Standalone tracker for game and VFX projects. Each project has a type, chosen wh
 GM's Screen owns `pipeline_core.py`, the shared pipeline rules. Both add-ons ship a copy of that file.
 
 ## Install (Windows)
-Run `GMScreen-Setup-1.4.1.exe`. It needs no administrator rights and nothing else installed: it brings its own Python 3.13 and Qt.
+Run `GMScreen-Setup-1.5.0.exe`. It needs no administrator rights and nothing else installed: it brings its own Python 3.13 and Qt.
 - **Windows SmartScreen** may say "Windows protected your PC" because the installer is not code-signed. Click **More info > Run anyway**.
 - **Where it goes:** `%LOCALAPPDATA%\Programs\GMScreen` (your user only), with a Start Menu shortcut, an optional desktop shortcut, and an entry in Settings > Apps for uninstalling.
 - **Blender add-ons (optional, ticked):** copies Game Art Setup and Shot Setup into the user add-ons folder of every Blender 5.3+ on the PC and enables them in Blender's preferences. Close Blender first; if it is open, the files are still updated and you restart Blender. Blender versions you have never started are skipped for enabling, so Blender's first-run screen can still import your old settings; enable the add-ons there once. An old single-file Shot Setup 1.0 (`scripts\addons\shot_setup.py`) is renamed to `shot_setup.py.bak`, so Blender loads the new one; if 1.0 was enabled, the new one stays enabled.
@@ -159,11 +159,78 @@ Block out, lay out and dress in either app; a sync carries every change across.
 **Blender asset library = Unreal Content Browser**
 **Sync Blender Asset Library** (Unreal's GM's Screen menu, or Blender's Pipeline > Unreal Round Trip) lists every Static Mesh, Skeletal Mesh and Blueprint under `/Game` (plus `/Engine/BasicShapes`; all of `/Engine` if you tick it in Settings) and builds `<project>/AssetLibrary/<Project>_Library.blend` in a background Blender:
 - Catalogs match the Content Browser folders (`Game/MyGame/Prop/Crate`...).
-- Pipeline assets link their MDL/RIG export collection, so they follow the work file. Other meshes use the geometry Unreal exported (cached in `AssetLibrary/.cache`, only re-exported when the Unreal asset changes). Blueprints show their static meshes.
+- Pipeline assets link the export collection of their published MDL/RIG file (`<asset>/Publish/MDL`), so they show what was last checked in (see [Publishing](#publishing-game-projects)). Other meshes use the geometry Unreal exported (cached in `AssetLibrary/.cache`, only re-exported when the Unreal asset changes). Blueprints show their static meshes.
 - Previews: the asset's `thumbnail.png` if there is one, else a small Cycles render (CPU, cached).
 - Blender registers the library itself (Preferences > File Paths > Asset Libraries, import method Link) when you open a file of the project. Drag assets from the Asset Browser into a layout: Sync Level places the same Unreal assets in the level.
 
 **How the apps talk:** to Unreal, through Unreal's Python remote execution (as Push to UE5 always did). To Blender, through a local port (127.0.0.1:60055) that the Game Art Setup add-on opens; only commands with your user's key (`%APPDATA%\GMScreen\roundtrip_token`) are accepted. If Blender is not running, it is started with the file. If two Blenders are open, the first one gets the commands. To Painter, through its remote scripting, else Painter is started with the job, as Send to Painter does.
+
+## Publishing (Game projects)
+A **publish** is the shared copy of a task's output: `<asset>/Publish/<TASK>/` (and `<env>/Publish/<TASK>/`). Unreal, the
+Blender asset library and every layout read the publish, never someone's work file. Nobody presses Publish: **a Plastic
+check-in publishes**. Saves stay yours until you check in. VFX projects are not published.
+
+| Action | You see it | The team sees it |
+|---|---|---|
+| Save / Version Up in Blender or Painter | yes, in your Unreal and your layouts (live) | no |
+| Check in to Plastic (any client) | yes | yes: the publish, the shared Unreal asset, every layout |
+| Undo / abandon your changes in Plastic | your Unreal goes back to the publish | no change |
+
+**What is published**
+| Task | Files in `Publish/<TASK>/` (fixed names) |
+|---|---|
+| MDL | `<Asset>_MDL.blend` (a copy of the work file) and `SM_<Asset>.fbx` (or `SK_`) |
+| RIG | `<Asset>_RIG.blend` and `SK_<Asset>.fbx` |
+| ANIM | `<Asset>_ANIM.blend` and `Anim/AS_*.fbx` |
+| TEX | `T_<Set>_<Map>` textures from `TEX/Export` (Painter exports them on save) |
+| BLOCKOUT, LAYOUT | `<Env>_<Task>.blend` |
+
+Each folder has `publish.json`: who, when, from which work file version and changeset, the check-in comment, every file
+with its size and SHA-1, and the validation result. There is **one live version**: a new publish replaces the folder.
+Older versions are in Plastic's history (`Publish/` is checked in).
+
+**What happens on a check-in** (in the background, on the computer that checked in)
+1. Plastic's check-in trigger (Settings > Project > Install check-in trigger) runs `GMScreen.exe --publish-trigger`,
+   which queues the changeset and returns at once. Without the trigger, GM's Screen finds your new check-ins within a
+   minute while it is open, and at its next start.
+2. Background Blender exports the checked-in work file into a staging folder: meshes and animations with the same
+   settings as Export Mesh / Export Animations, and a copy of the `.blend` with its links kept. The work file and the
+   asset's `Export` folder are not touched.
+3. **Validation.** Errors (no `EXPORT_` collection, no mesh, an empty mesh, a skeletal asset without an armature, no
+   actions in an ANIM file, no textures, a texture that is not a power of two) stop the publish: the previous publish
+   stays live and the task shows "Publish failed: ..." in red. Warnings (collision names, unapplied scale, no UV map, no
+   material, missing BC/N/ORM maps, maps of different sizes, textures larger than the asset's size, links to work files)
+   publish anyway and show in amber. The artist is never interrupted.
+4. The publish replaces `Publish/<TASK>/`.
+5. **Unreal** (MDL, RIG, ANIM, TEX): the shared Unreal assets are reimported from the publish, at the same paths, so
+   every level and Blueprint keeps its references. Their `.uasset` files are checked out first. If someone else has one
+   checked out, Unreal is not updated and the task shows "Waiting on <name>"; nothing retries by itself. Use the task's
+   `⋯` > Update Unreal from the publish once they check in, or the next check-in of the asset does it. If your Unreal
+   Editor has the project open, the import runs there; otherwise Unreal's command-line tool does it without opening a
+   window (`UnrealEditor-Cmd -run=pythonscript`, a minute or more).
+6. The publish, the asset's json and the Unreal assets are checked in as one changeset, commented
+   `[GMS publish] <Asset> <TASK> #<n> from cs:<n>`. Those check-ins never publish again.
+
+The log is `%LOCALAPPDATA%\GMScreen\logs\publish.log` (`~/Library/Logs/GMScreen/publish.log` on a Mac).
+
+**Locks.** Opening a work file (GM's Screen Open, Blender, Painter, Unreal's Edit in ...) checks it out in Plastic, which
+takes the exclusive lock when the repository has lock rules. Anyone else gets "locked by <name>": GM's Screen offers a
+read-only open, Blender's Pipeline panel and Painter say "Read only", and nothing is pushed to Unreal from that copy. Set
+the lock rules once (Unity Cloud org admin): Unity Dashboard > Development > Version Control > Settings > Lock Rules >
+Repository lock rules > Configure, Branches `*`, File extensions `*.blend, *.spp, *.sbs, *.uasset, *.umap`
+(Settings > Project > Lock rules... shows this). Saving a file you hold puts an Approved or Review task back to In
+Progress; the last publish stays live until you check in.
+
+**Live in your own Unreal.** While you work, each save in Blender (MDL, RIG, ANIM) and Painter reimports into your open
+Unreal Editor ("Live in Unreal" in the Blender panel, on by default; Painter: Settings > Project > Round trip). Those
+`.uasset` changes are local to your workspace until you check in. In your own layouts, assets you have pending changes on
+are shown from your work file instead of the publish; the layout is still saved pointing at the publish. If you undo
+your changes in Plastic, GM's Screen puts your Unreal back to the publish within a minute.
+
+**In GM's Screen:** each task row shows its publish ("Published #3 · austin · date", a warning, "Publish failed", or
+"Waiting on <name>"). The `⋯` menu has Open published files, Update Unreal from the publish, and Publish the checked-in
+version now (only when the task has nothing pending, so nothing unshared is published). Settings > Project > Publishing
+shows whether publishing is on (the project must be in a Plastic workspace, with `cm` installed) and installs the trigger.
 
 ## VFX projects
 Pages: **Dashboard, Shots, Assets, Activity** (no Environments or Dev Tracker). The root is any folder you choose. Shots and effects already on disk are picked up as they are.
@@ -236,7 +303,9 @@ Suggested `ignore.conf` lines:
 **/TEX/.pipeline
 ```
 
-Settings > Applications can run `cm checkout` before opening a file, so exclusive-checkout (lock) rules on `.blend` / `.spp` apply. This is off by default.
+Game projects in a Plastic workspace: opening a work file always checks it out (see [Publishing](#publishing-game-projects)). Other projects: Settings > Applications can run `cm checkout` before opening a file; this is off by default.
+
+Add `**/Publish/.gms_*` to `ignore.conf` (staging folders of a publish in progress).
 
 ## Growing to a team
 All reads and writes go through `gmscreen/core/project.py` (the `Project` class). A server backend (PostgreSQL with a small API, or Kitsu/AYON) would replace that class with the same methods. The UI would not change.
@@ -266,6 +335,22 @@ installer/                     Windows installer build (see Build the installer)
 ```
 
 ## Test status
+**1.5.0 (publishing), tested on Linux with Blender 5.3's Python module, PySide6 6.12 offscreen and a stand-in `cm` (no
+Plastic server here):**
+- A check-in of an MDL work file -> trigger queue -> worker -> background Blender export -> `Publish/MDL` with
+  `Crate_MDL.blend`, `SM_Crate.fbx` and `publish.json` -> checked in as a `[GMS publish]` changeset; the asset's `Export`
+  folder untouched. TEX publish from `TEX/Export`, a broken texture keeping the previous publish live with "Publish
+  failed", our own publish check-ins not queued again, catch-up finding a check-in once.
+- Locks: a second user is refused with the owner's name; the Unreal step stops with "Waiting on <name>" without running
+  Unreal, and goes through after they check in.
+- Live: undoing a live-pushed change sends the publish back to Unreal and undoes the `.uasset` files.
+- Blender: Link Asset and the asset library link the publish; in a layout, an asset with pending changes is swapped to
+  the work file in memory while the saved file keeps the publish path. GM's Screen task rows and Settings > Project.
+- **Not tested:** real Plastic / Unity Version Control (`cm` output formats of `fileinfo`, `status --short`, `find`,
+  `diff`, `trigger create`, lock messages), the after-clientcheckin trigger firing from the Plastic GUI on Windows and
+  macOS, Unity Cloud lock rules, any real Unreal Editor (remote execution and the command-line import), Painter 12.2,
+  Blender's UI (lock popup, panel lines) in a real window.
+
 **1.4.0 (round trip), tested on Linux with Blender 5.3.1's Python module, a stand-in `unreal` module, a stand-in Painter API and PySide6 6.12 offscreen:**
 - Transforms: 200 random rotations, positions and scales (meshes, and lights/cameras with their different forward axis) convert Blender -> Unreal -> Blender exactly, and point the same way.
 - Level sync, Blender with the real Unreal bridge code running against the stand-in editor in the same process: first sync (layout mesh, library instance, lights, camera to Unreal; engine cube, Blueprint, point light, sky light to Blender), the library asset pushed first because it was missing in Unreal (the import ran with Interchange's FBX import switched off and back on), the layout mesh imported as `SM_<Env>_<Mesh>`, a second sync with nothing to do, a move and a light change in Unreal, a conflict resolved per row, a delete left pending then applied, duplicates getting new ids.
@@ -312,6 +397,12 @@ installer/                     Windows installer build (see Build the installer)
 - Native dialogs and drag-and-drop on Windows.
 
 ## Changelog
+- **1.5.0:** Automatic publishing for Game projects. A Plastic check-in of a work file publishes it to
+  `<asset>/Publish/<TASK>/` in the background (export, validation, one live version), reimports the shared Unreal assets
+  from it and checks everything in. Unreal, the Blender asset library and layouts read publishes. Opening a work file
+  takes the Plastic lock; others get a read-only copy. Saves stay live in your own Unreal and layouts only; undoing them
+  restores the publish. Task rows show the publish state ("Waiting on <name>" when someone holds an Unreal asset). Settings
+  > Project > Publishing installs the check-in trigger. Game Art Setup 1.4.0, Painter plugin 1.3.0. VFX unchanged.
 - **1.4.1:** Layout sync fixes. Positions now follow Blender's Scene > Units > Unit Scale (they were off by that factor when it was not 1.0). UE5 static meshes (assets and layout meshes) are exported with centimetres baked into the FBX ("All Local"), so their size is right whether Unreal's importer applies the FBX unit scale or not; skeletal meshes keep "FBX All". After every level sync Unreal checks each mesh actor's world bounds against Blender's; anything that does not line up is listed with a likely cause, and the details go to `<Env>/.pipeline/level_sync_report.json`. Game Art Setup 1.3.1. macOS build (see Install (macOS)).
 - **1.4.0:** Round trip between Unreal, Blender and Substance Painter. Unreal gets Edit in Blender, Edit Rig in Blender, Edit in Substance, Edit Level in Blender and Sync Blender Asset Library menus (per-user bridge in `Documents\UnrealEngine\Python`). Assets that are not in the pipeline are copied into the library on first edit, and pushes go back to their original Unreal path. Blender: Push to UE5 (and Push on Save) from MDL, RIG and ANIM files; Sync Level with UE5, a two-way level sync with a review list and conflict handling; a project asset library that mirrors the Content Browser. Painter pushes textures to Unreal after each save. Settings > Project: Set up Unreal project, round-trip options. Imports into Unreal now use the classic FBX importer whatever the project uses, tag the assets they write, and keep material instance settings made in Unreal. Game Art Setup 1.3.0, Painter plugin 1.2.0, Unreal bridge 1.0.0.
 - **1.3.0:** Environments get five tasks: Blockout and Layout (Blender work files) and Set Dressing, Lighting and Polish (in Unreal). New environments start with the Blockout file; a new Layout file links the latest Blockout as a wireframe guide. The Unreal tasks open the environment's level (`/Game/<Project>/Maps/<Env>`, or a level you pick) in the open editor or a new one, and create it first from Unreal's Basic, Open World or empty templates when it does not exist. Environments from 1.2 keep their Layout task and status. New Environment can assign all tasks to you. Game Art Setup 1.2.0 (environment tasks in the Pipeline panel, New Layout, Update Blockout Guide), Shot Setup 1.1.1 (shared rules update only), `pipeline_core` CORE_VERSION 3.

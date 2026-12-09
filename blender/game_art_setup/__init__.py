@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Game Art Setup",
     "author": "Team6",
-    "version": (1, 3, 1),
+    "version": (1, 4, 0),
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > Pipeline",
     "description": "Game asset and environment folders, MDL/RIG/ANIM and Blockout/Layout files, refs, Substance Painter round-trip, UE5 preview material, export",
@@ -1512,7 +1512,7 @@ def library_asset_items(self, context):
 
 
 class GAS_OT_link_asset(bpy.types.Operator):
-    """Link an asset's export collection (latest RIG for skeletal, else MDL) as an instance at the 3D cursor"""
+    """Link an asset's published export collection (RIG for skeletal, else MDL) as an instance at the 3D cursor"""
     bl_idname = "gameart.link_asset"
     bl_label = "Link Asset"
     bl_property = "asset"
@@ -1526,16 +1526,17 @@ class GAS_OT_link_asset(bpy.types.Operator):
     def execute(self, context):
         if not self.asset:
             return {"CANCELLED"}
+        from . import publish_blender
         data = read_json(os.path.join(self.asset, ASSET_JSON)) or {}
         name = data.get("name", "")
         mesh_type = data.get("mesh_type", "static").upper()
-        src = None
-        if mesh_type == "SKELETAL":
-            src = latest_task_file(self.asset, name, "RIG")
-        src = src or latest_task_file(self.asset, name, "MDL")
+        root = publish_blender.project_root(self.asset + os.sep + "x") or os.path.dirname(self.asset)
+        src, published = publish_blender.link_source(root, self.asset)
         if not src:
             self.report({"ERROR"}, f"No MDL/RIG file found for {name}")
             return {"CANCELLED"}
+        if not published:
+            self.report({"WARNING"}, f"{name} has no publish yet: linked its work file")
         coll_name = export_collection_name(name, mesh_type)
         with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
             if coll_name not in data_from.collections:
@@ -2028,6 +2029,8 @@ class GAS_PT_panel(bpy.types.Panel):
                                    icon="FILE_FOLDER" if files.get(tid) else "FILE_NEW").task = tid
                 box.label(text="Set Dressing, Lighting, Polish: in Unreal (GM's Screen opens the level)",
                           icon="INFO")
+            from . import publish_blender
+            publish_blender.draw_status(box)
             box.operator("gameart.link_asset", icon="LINKED")
             if this_task == "LAYOUT":
                 box.operator("gameart.update_blockout_guide", icon="FILE_REFRESH")
@@ -2042,6 +2045,8 @@ class GAS_PT_panel(bpy.types.Panel):
         box.label(text=f"{data.get('name')}  ({data.get('category')}, {data.get('mesh_type')})", icon="OBJECT_DATA")
         if task:
             box.label(text=f"Task: {task}")
+        from . import publish_blender
+        publish_blender.draw_status(box)
         col = box.column(align=True)
         labels = dict((k, v) for k, v, _ in TASK_STATUSES)
         for t, info in data.get("tasks", {}).items():
@@ -2126,8 +2131,9 @@ def register():
     for c in classes:
         bpy.utils.register_class(c)
     register_state()
-    from . import rt_blender
+    from . import rt_blender, publish_blender
     rt_blender.register()
+    publish_blender.register()
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
     if not bpy.app.timers.is_registered(_live_tick):
@@ -2135,7 +2141,8 @@ def register():
 
 
 def unregister():
-    from . import rt_blender
+    from . import rt_blender, publish_blender
+    publish_blender.unregister()
     rt_blender.unregister()
     if bpy.app.timers.is_registered(_live_tick):
         bpy.app.timers.unregister(_live_tick)

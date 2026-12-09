@@ -580,6 +580,10 @@ def push_current(context, report, quiet=False):
     if _push_state["busy"]:
         report({"WARNING"}, "A push is already running")
         return False
+    from . import publish_blender
+    if publish_blender.read_only():
+        report({"WARNING"}, f"Read only: {publish_blender.LOCK_STATE['locked_by']} has this file; nothing was pushed")
+        return False
     root = project_root_of()
     task = g.current_task() or "MDL"
     what = ("mesh", "textures")
@@ -599,6 +603,11 @@ def push_current(context, report, quiet=False):
     lines = []
 
     def work():
+        if quiet:   # live push on save: no editor open is not an error
+            try:
+                rt.load_remote_execution()
+            except Exception:  # noqa: BLE001
+                return {"ok": False, "silent": True}
         if task != "ANIM":
             mesh = rt.asset_ue_mesh(root, asset_dir)
             try:
@@ -607,10 +616,21 @@ def push_current(context, report, quiet=False):
                     lines.append(f"Note: {mesh} was changed in Unreal since the last push; Blender's version won.")
             except Exception:
                 pass
-        return rt.push_asset(root, asset_dir, what, log=lines.append, anim_files=anim_files)
+        try:
+            res = rt.push_asset(root, asset_dir, what, log=lines.append, anim_files=anim_files)
+        except rt.NoEditor:
+            if quiet:
+                return {"ok": False, "silent": True}
+            raise
+        if res.get("ok"):
+            record_live_push(asset_dir, task)
+        return res
 
     def done(res, err):
         _push_state["busy"] = False
+        if res and res.get("silent"):
+            _push_state["last"] = "Unreal not open: not pushed"
+            return
         if err is not None:
             notify(f"Push to UE5 failed: {err}", "ERROR")
             _push_state["last"] = f"failed: {err}"
@@ -629,6 +649,20 @@ def push_current(context, report, quiet=False):
     return True
 
 
+def record_live_push(asset_dir, task):
+    """GM's Screen puts your Unreal back to the publish if these changes are later undone in Plastic."""
+    try:
+        from . import plastic
+        if not plastic.enabled(asset_dir):
+            return
+        p = os.path.join(rt.app_data_dir(), "live_pushes.json")
+        data = rt.read_json(p, {}) or {}
+        data[os.path.normpath(asset_dir)] = {"time": pc.now_iso(), "task": task}
+        rt.write_json(p, data)
+    except Exception as e:  # noqa: BLE001
+        log(f"Could not record the live push: {e}")
+
+
 class GAS_OT_rt_push(bpy.types.Operator):
     """Save, export and reimport this asset in the open Unreal Editor (same Unreal path, references kept).
     MDL/RIG: mesh and textures. ANIM: the animations"""
@@ -644,9 +678,12 @@ def on_save_post(*_a):
     if bpy.app.background or _push_state["busy"]:
         return
     scene = bpy.context.scene
-    if not scene.get("gms_push_on_save"):
+    if not scene.get("gms_push_on_save", True):     # live in your own Unreal is on unless switched off
         return
     if G().current_asset()[0] is None:
+        return
+    from . import publish_blender
+    if publish_blender.read_only():
         return
     bpy.app.timers.register(lambda: (push_current(bpy.context, lambda *_a: None, quiet=True), None)[1],
                             first_interval=0.3)
@@ -1050,13 +1087,13 @@ def ue_mesh_data(root, ue_path):
 
 
 def link_asset_collection(root, rel_dir):
-    """The EXPORT_ collection of a library asset (latest RIG for skeletal, else MDL), linked."""
+    """The EXPORT_ collection of a library asset (its published RIG for skeletal, else MDL), linked."""
+    from . import publish_blender
     asset_dir = os.path.normpath(os.path.join(root, rel_dir))
     data = rt.asset_data(asset_dir)
     name = data.get("name") or os.path.basename(asset_dir)
     mesh_type = data.get("mesh_type", "static").upper()
-    src = (rt.latest_task_file(asset_dir, "RIG") if mesh_type == "SKELETAL" else "") or \
-        rt.latest_task_file(asset_dir, "MDL")
+    src, _published = publish_blender.link_source(root, asset_dir)   # the publish, else the work file
     if not src:
         return None
     coll_name = G().export_collection_name(name, mesh_type)
@@ -1952,8 +1989,9 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.WindowManager.gms_rt_changes = CollectionProperty(type=GMS_RT_Change)
     bpy.types.Scene.gms_push_on_save_ui = BoolProperty(
-        name="Push on Save", description="Push to UE5 every time this file is saved",
-        get=lambda s: bool(s.get("gms_push_on_save", False)),
+        name="Live in Unreal", description="Every save updates the asset in YOUR open Unreal Editor (only you see "
+        "it; the team gets it when you check in)",
+        get=lambda s: bool(s.get("gms_push_on_save", True)),
         set=lambda s, v: s.__setitem__("gms_push_on_save", v))
     if on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(on_load_post)
