@@ -256,6 +256,16 @@ def set_task(asset_dir, task, status=None, file_path=None):
 _env_cache = {}
 
 
+def env_name(context, max_age=2.0):
+    """Name of the environment the open file belongs to: the scene's gas_env (files made by the pipeline) or, for
+    files made or moved by hand, the environment folder it sits in (<Env>/<Blockout|Layout>/file.blend)."""
+    name = context.scene.get("gas_env", "") if context and context.scene else ""
+    if name:
+        return name
+    env_dir, data = current_env(max_age=max_age)
+    return (data.get("name") or os.path.basename(env_dir)) if data else ""
+
+
 def current_env(max_age=0.0):
     """(env_dir, data) when the open file is an environment Blockout / Layout file, else (None, None).
     max_age > 0 reuses a read that is at most that many seconds old (panel drawing)."""
@@ -1504,7 +1514,7 @@ def library_asset_items(self, context):
     items = []
     if not root:
         return [("", "(no project)", "")]
-    env = context.scene.get("gas_env", "")
+    env = env_name(context)
     patterns = [os.path.join(root, pc.LIBRARY_DIR)]
     if env:
         patterns.append(os.path.join(root, pc.ENV_DIR, env, pc.ENV_UNIQUE_DIR))
@@ -2059,11 +2069,11 @@ class GAS_PT_panel(bpy.types.Panel):
 
         scene = context.scene
         labels = dict((k, v) for k, v, _ in TASK_STATUSES)
-        if scene.get("gas_env"):
+        if env_name(context):
             env_dir, env_data = current_env(max_age=2.0)
             this_task = current_task()
             box = layout.box()
-            box.label(text=f"Environment: {scene['gas_env']}", icon="WORLD")
+            box.label(text=f"Environment: {env_name(context)}", icon="WORLD")
             if env_data:
                 draw_team(box, env_dir, this_task)
                 publish_blender.draw_status(box)

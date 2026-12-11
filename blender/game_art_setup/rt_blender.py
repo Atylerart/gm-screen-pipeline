@@ -1994,7 +1994,6 @@ class GAS_PT_unreal(bpy.types.Panel):
     bl_region_type = "UI"
     bl_category = "Pipeline"
     bl_parent_id = "GAS_PT_panel"
-    bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
     def poll(cls, context):
@@ -2008,7 +2007,7 @@ class GAS_PT_unreal(bpy.types.Panel):
         g = G()
         layout = self.layout
         scene = context.scene
-        if scene.get("gas_env"):
+        if g.env_name(context):
             col = layout.column(align=True)
             col.operator("gameart.rt_level_sync", icon="UV_SYNC_SELECT").prefer = "blender"
             col.label(text="Sends your layout to the Unreal level and brings", icon="INFO")
