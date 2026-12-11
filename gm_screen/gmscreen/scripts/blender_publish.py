@@ -118,12 +118,19 @@ def export_actions(name, out_dir, errors):
 
 def link_checks(root, warnings):
     """Layouts and asset files should link published assets, not someone's work file."""
-    pub_root = os.path.normcase(os.path.join(root, "Publish"))
+    try:        # the project's folder layout (GM's Screen > Settings > Folder Layout); defaults if none
+        with open(os.path.join(root, ".gmscreen", "layout.json"), encoding="utf-8") as f:
+            names = (json.load(f) or {}).get("names") or {}
+    except (OSError, ValueError, AttributeError):
+        names = {}
+    pub_name = names.get("publish") or "Publish"
+    work_dirs = {(names.get("MDL") or "MDL").upper(), (names.get("RIG") or "RIG").upper()}
     for lib in bpy.data.libraries:
         p = os.path.normcase(os.path.abspath(bpy.path.abspath(lib.filepath)))
+        parts = os.path.normpath(p).split(os.sep)
         if not os.path.isfile(p):
             warnings.append(f"Missing linked file: {lib.filepath}")
-        elif not p.startswith(pub_root) and os.path.basename(os.path.dirname(p)).upper() in ("MDL", "RIG"):
+        elif os.path.normcase(pub_name) not in parts and os.path.basename(os.path.dirname(p)).upper() in work_dirs:
             warnings.append(f"Links a work file instead of a publish: {os.path.basename(p)}")
 
 

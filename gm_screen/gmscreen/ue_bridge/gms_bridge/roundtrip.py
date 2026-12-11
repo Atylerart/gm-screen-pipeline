@@ -51,8 +51,17 @@ PAINTER_JOB_ENV = "PIPELINE_PAINTER_JOB"
 ASSET_TAG = "gms.asset"            # Unreal metadata tag: asset folder, relative to the project root
 ROOT_TAG = "gms.root"              # Unreal metadata tag: project name (sanity check)
 IMPORTED_TAG = "gms.imported"      # Unreal metadata tag: time of the last pipeline import (epoch seconds)
-LIBRARY_DIR = ".pipeline"           # Blender asset library folder, generated (see the add-on's library builder)
+LIBRARY_DIR = ".pipeline"           # default Blender asset library folder; see library_dir() (folder layout)
 LIBRARY_FILE = "BlenderAssetLibrary.blend"
+
+
+def library_file(root):
+    """The project's generated Blender asset library (.blend), from its folder layout."""
+    return pc.asset_library_file(root)
+
+
+def library_dir(root):
+    return os.path.dirname(library_file(root))
 OLD_LIBRARY_DIR = "AssetLibrary"    # layout 1: <root>/AssetLibrary/<Project>_Library.blend
 
 PREF_DEFAULTS = {
@@ -365,6 +374,18 @@ def upgraded_rel_paths(rel):
         out.append("/".join([pc.LIBRARY_DIR] + parts[1:]))
     if len(parts) > 2 and parts[0] == pc.ENV_DIR and parts[2] == pc.OLD_ENV_UNIQUE_DIR:
         out.append("/".join(parts[:2] + [pc.ENV_UNIQUE_DIR] + parts[3:]))
+    # folders renamed later in Settings > Folder Layout
+    for prev in reversed(pc._layout_state.get("previous") or []):
+        q = list(parts)
+        if q and q[0] == prev.get("assets"):
+            q[0] = pc.LIBRARY_DIR
+        elif q and q[0] == prev.get("environments"):
+            q[0] = pc.ENV_DIR
+            if len(q) > 2 and q[2] == prev.get("env_assets"):
+                q[2] = pc.ENV_UNIQUE_DIR
+        t = "/".join(q)
+        if t not in out:
+            out.append(t)
     return out
 
 
@@ -816,17 +837,17 @@ def launch_painter(job_path):
 
 
 def painter_job_path(asset_dir):
-    return os.path.join(asset_dir, "TEX", pc.PIPELINE_DIR, "painter_job.json")
+    return os.path.join(pc.task_dir(asset_dir, "TEX"), pc.PIPELINE_DIR, "painter_job.json")
 
 
 def write_open_job(root, asset_dir):
     """Job that opens the asset's existing .spp (no re-bake). Returns the job path."""
     data = asset_data(asset_dir)
     name = data.get("name") or os.path.basename(asset_dir)
-    tex = os.path.join(asset_dir, "TEX")
+    tex = pc.task_dir(asset_dir, "TEX")
     path = painter_job_path(asset_dir)
     job = read_json(path, {}) or {}
-    job.update({"schema": pc.SCHEMA_VERSION, "asset": name, "spp": os.path.join(tex, f"{name}.spp"),
+    job.update({"schema": pc.SCHEMA_VERSION, "asset": name, "spp": pc.painter_project(asset_dir, name),
                 "export_dir": pc.tex_export_dir(asset_dir), "pipeline_dir": os.path.join(tex, pc.PIPELINE_DIR),
                 "auto_export_on_save": True, "mode": "open", "project_root": root,
                 "texture_size": int(data.get("texture_size", 2048)), "normal_format": "DirectX",
@@ -855,7 +876,7 @@ def designer_open(path):
 
 
 def latest_sbs(asset_dir):
-    d = os.path.join(asset_dir, "TEX", pc.TEX_DESIGNER_DIR)
+    d = os.path.join(pc.task_dir(asset_dir, "TEX"), pc.TEX_DESIGNER_DIR)
     if not os.path.isdir(d):
         return ""
     files = sorted((f for f in os.listdir(d) if f.lower().endswith(".sbs")),

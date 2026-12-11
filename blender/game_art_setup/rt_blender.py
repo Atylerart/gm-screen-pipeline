@@ -1052,7 +1052,7 @@ def move_to_folder(scene, ob, folder):
 
 
 def cache_dir(root):
-    return os.path.join(root, rt.LIBRARY_DIR, ".cache")
+    return os.path.join(rt.library_dir(root), ".cache")
 
 
 def ue_mesh_data(root, ue_path):
@@ -1571,12 +1571,12 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
 # Blender asset library mirroring the Unreal Content Browser
 # ---------------------------------------------------------------------------
 def library_dir(root):
-    return os.path.join(root, rt.LIBRARY_DIR)
+    return rt.library_dir(root)
 
 
 def library_file(root):
     """<project>/.pipeline/BlenderAssetLibrary.blend (generated; never edit it by hand)."""
-    return os.path.join(library_dir(root), rt.LIBRARY_FILE)
+    return rt.library_file(root)
 
 
 def ensure_asset_library(root):

@@ -54,21 +54,17 @@ LAST_ROOT_FILE = "game_art_setup_last_root.json"
 PROJECT_MARKER = ".blender_project"
 PROJECT_CONFIG = "project.toml"
 
-LIBRARY_DIR = pc.LIBRARY_DIR
-ENV_DIR = pc.ENV_DIR
-ENV_BLOCKOUT_DIR = pc.ENV_BLOCKOUT_DIR
-ENV_LAYOUT_DIR = pc.ENV_LAYOUT_DIR
-ENV_UNIQUE_DIR = pc.ENV_UNIQUE_DIR
 ASSET_JSON = pc.ASSET_JSON
 ENV_JSON = pc.ENV_JSON
 SCHEMA_VERSION = pc.SCHEMA_VERSION
 
-REF_DIR = pc.REF_DIR
 EXPORT_DIR = pc.EXPORT_DIR
 TEX_BAKE_DIR = pc.TEX_BAKE_DIR          # TEX/Bake: low/high FBX sent to Painter
 TEX_EXPORT_DIR = pc.TEX_EXPORT_DIR      # .local/Textures (relative to TEX): T_ textures written by Painter
 TEX_DESIGNER_DIR = pc.TEX_DESIGNER_DIR  # TEX/Designer: .sbs / .sbsar (Material category)
 PIPELINE_DIR = pc.PIPELINE_DIR          # TEX/.pipeline: Painter job + last export stamp
+# Folder names that the project's folder layout can change (pc.LIBRARY_DIR, pc.ENV_DIR, pc.REF_DIR, ...) are
+# read from pc when used, never copied here.
 
 # Task id -> folder. File name = <Asset>_<Task>.blend
 TASK_DIRS = pc.TASK_DIRS
@@ -321,7 +317,7 @@ def build_asset_tree(asset_dir, cat_id, mesh_type):
 
 
 def list_envs(root):
-    d = os.path.join(root, ENV_DIR)
+    d = os.path.join(root, pc.ENV_DIR)
     if not os.path.isdir(d):
         return []
     return sorted(n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n, ENV_JSON)))
@@ -790,7 +786,7 @@ def _live_tick():
         return 2.0
     changed = False
     # New/renamed texture sets: Painter writes TEX/.pipeline/last_export.json after each export.
-    stamp_path = os.path.join(asset_dir, "TEX", PIPELINE_DIR, "last_export.json")
+    stamp_path = os.path.join(pc.task_dir(asset_dir, "TEX"), PIPELINE_DIR, "last_export.json")
     try:
         stamp = os.path.getmtime(stamp_path)
     except OSError:
@@ -1197,8 +1193,8 @@ def env_items(self, context):
 
 def asset_dir_for(root, dest, env, cat_id, name):
     if dest == "UNIQUE":
-        return os.path.join(root, ENV_DIR, env, ENV_UNIQUE_DIR, name)
-    return os.path.join(root, LIBRARY_DIR, cat_id, name)
+        return os.path.join(root, pc.ENV_DIR, env, pc.ENV_UNIQUE_DIR, name)
+    return os.path.join(root, pc.LIBRARY_DIR, cat_id, name)
 
 
 class GAS_OT_new_asset(bpy.types.Operator):
@@ -1318,7 +1314,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
                            f"({self.engine})")
         refs = self._refs()
         if refs:
-            box.label(text=f"Copy {len(refs)} ref file(s) to {REF_DIR} and load them on image planes")
+            box.label(text=f"Copy {len(refs)} ref file(s) to {pc.REF_DIR} and load them on image planes")
         col.label(text="Cancel = nothing is created or saved.", icon="INFO")
 
     def execute(self, context):
@@ -1351,7 +1347,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
         else:
             self.report({"INFO"}, f"Created {cat[1]} asset folders in {self.asset_dir}")
 
-        pairs = [(os.path.join(self.ref_source, f), os.path.join(self.asset_dir, REF_DIR, f))
+        pairs = [(os.path.join(self.ref_source, f), os.path.join(self.asset_dir, pc.REF_DIR, f))
                  for f in self._refs()]
         if pairs:
             asset_dir, height, has_blend = self.asset_dir, self.approx_height, blend is not None
@@ -1359,7 +1355,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
             def on_done(ctx, job):
                 if has_blend and not job.cancel:
                     o, g = load_reference_images(bpy.data.collections[COLL_REF],
-                                                 os.path.join(asset_dir, REF_DIR), height)
+                                                 os.path.join(asset_dir, pc.REF_DIR), height)
                     bpy.ops.wm.save_mainfile()
                     print(f"[Game Art Setup] Refs loaded: {o} ortho, {g} grid")
 
@@ -1390,10 +1386,10 @@ class GAS_OT_new_env(bpy.types.Operator):
         col.label(text=f"Project: {wm.gas_root}  ({wm.gas_root_how})")
         col.prop(self, "env_name")
         if self.env_name.strip():
-            d = os.path.join(wm.gas_root, ENV_DIR, self.env_name.strip())
+            d = os.path.join(wm.gas_root, pc.ENV_DIR, self.env_name.strip())
             box = col.box()
             box.label(text=f"Create: {d}")
-            box.label(text=f"Save open scene as: {ENV_BLOCKOUT_DIR}/{self.env_name.strip()}_Blockout.blend")
+            box.label(text=f"Save open scene as: {pc.ENV_BLOCKOUT_DIR}/{self.env_name.strip()}_Blockout.blend")
             box.label(text="Tasks: " + ", ".join(t[1] for t in pc.ENV_TASKS))
         if not bpy.data.filepath:
             col.prop(self, "clear_startup")
@@ -1404,7 +1400,7 @@ class GAS_OT_new_env(bpy.types.Operator):
         if not NAME_RE.match(name):
             self.report({"ERROR"}, "Environment name: start with a letter; letters, digits and _ only")
             return {"CANCELLED"}
-        env_dir = os.path.join(wm.gas_root, ENV_DIR, name)
+        env_dir = os.path.join(wm.gas_root, pc.ENV_DIR, name)
         if os.path.exists(env_dir):
             self.report({"ERROR"}, f"Environment already exists: {env_dir}")
             return {"CANCELLED"}
@@ -1502,9 +1498,9 @@ def library_asset_items(self, context):
     if not root:
         return [("", "(no project)", "")]
     env = context.scene.get("gas_env", "")
-    patterns = [os.path.join(root, LIBRARY_DIR)]
+    patterns = [os.path.join(root, pc.LIBRARY_DIR)]
     if env:
-        patterns.append(os.path.join(root, ENV_DIR, env, ENV_UNIQUE_DIR))
+        patterns.append(os.path.join(root, pc.ENV_DIR, env, pc.ENV_UNIQUE_DIR))
     for base in patterns:
         if not os.path.isdir(base):
             continue
@@ -1579,7 +1575,7 @@ class GAS_OT_reload_refs(bpy.types.Operator):
             return {"CANCELLED"}
         ref = ensure_collection(COLL_REF)
         ref.hide_render = True
-        o, g = load_reference_images(ref, os.path.join(asset_dir, REF_DIR),
+        o, g = load_reference_images(ref, os.path.join(asset_dir, pc.REF_DIR),
                                      float(context.scene.get("gas_ref_height", 1.0)))
         self.report({"INFO"}, f"Refs added: {o} ortho, {g} grid")
         return {"FINISHED"}
@@ -1882,7 +1878,7 @@ class GAS_OT_send_to_painter(bpy.types.Operator):
         if bad_low or bad_high:
             warnings.append("bake matching needs _low/_high names: " + ", ".join((bad_low + bad_high)[:4]))
 
-        tex = os.path.join(asset_dir, "TEX")
+        tex = pc.task_dir(asset_dir, "TEX")
         bake_dir = os.path.join(tex, TEX_BAKE_DIR)
         pipe_dir = os.path.join(tex, PIPELINE_DIR)
         exp_dir = pc.tex_export_dir(asset_dir)
@@ -1899,7 +1895,7 @@ class GAS_OT_send_to_painter(bpy.types.Operator):
         job = {
             "schema": SCHEMA_VERSION,
             "asset": name,
-            "spp": os.path.join(tex, f"{name}.spp"),
+            "spp": pc.painter_project(asset_dir, name),
             "low": low_fbx,
             "high": high_fbx,
             "export_dir": exp_dir,
@@ -2108,7 +2104,7 @@ class GAS_PT_panel(bpy.types.Panel):
             st = info.get("status", "not_started")
             r.operator_menu_enum("gameart.set_status", "status", text=labels.get(st, st)).task = t
             if t == "TEX":
-                spp = latest_task_file(asset_dir, name, "TEX")
+                spp = os.path.isfile(pc.painter_project(asset_dir, name))
                 sub = r.row(align=True)
                 sub.enabled = task == "MDL"
                 sub.operator("gameart.send_to_painter", text="Painter" if spp else "Start",

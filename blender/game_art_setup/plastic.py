@@ -408,6 +408,41 @@ def update_workspace(path):
     return _ok(["update"], cwd=ws, timeout=3600)
 
 
+def controlled_changes(path):
+    """Controlled items under path with changes (checked out, changed, moved, deleted, added); private files are
+    left out. Falls back to pending() if this cm has no --controlledchanged (untested against a real cm)."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    try:
+        rc, out, _e = run(["status", path, "--short", "--controlledchanged"], cwd=ws)
+    except PlasticError:
+        rc, out = 1, ""
+    if rc != 0:
+        return pending(path)
+    return [os.path.normpath(ln.strip() if os.path.isabs(ln.strip()) else os.path.join(ws, ln.strip()))
+            for ln in out.splitlines() if ln.strip()]
+
+
+def checkin_all_changes(path, comment, also_add=()):
+    """Check in every controlled change under path (moves included) plus the files in also_add, without adding
+    private files. Returns the changeset number (0 = nothing)."""
+    ws = workspace_root(path)
+    if also_add:
+        try:
+            add(list(also_add))
+        except PlasticError:
+            pass
+    rc, out, err = run(["ci", path, "-c", comment, "--all"], cwd=ws, timeout=3600)
+    text = out + "\n" + err
+    if rc != 0:
+        if "no changes" in text.lower() or "nothing to check" in text.lower():
+            return 0
+        raise PlasticError(text.strip())
+    m = re.search(r"cs:(\d+)", text)
+    return int(m.group(1)) if m else 0
+
+
 TRACKER_FILES = ("asset.json", "environment.json", "effect.json", "shot.json", "vfx_asset.json")
 
 
@@ -416,6 +451,8 @@ def is_tracker_file(root, path):
     rel = os.path.relpath(path, root).replace("\\", "/")
     if rel.startswith("../"):
         return False
+    if rel == ".gmscreen/layout.json":
+        return False       # goes in with the folder moves it describes (Settings > Folder Layout)
     return rel.startswith(".gmscreen/") or os.path.basename(path).lower() in TRACKER_FILES
 
 

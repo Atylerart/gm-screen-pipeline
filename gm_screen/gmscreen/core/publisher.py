@@ -631,7 +631,7 @@ def export_textures(root, entity_dir):
     spp = pc.painter_project(entity_dir, pub.entity_name(entity_dir))
     src = spp if spp and os.path.isfile(spp) else ""
     if not src:
-        tex_dir = os.path.join(entity_dir, "TEX")
+        tex_dir = pc.task_dir(entity_dir, "TEX")
         cands = sorted(f for f in os.listdir(tex_dir) if f.lower().endswith(".spp")) if os.path.isdir(tex_dir) else []
         src = os.path.join(tex_dir, cands[-1]) if cands else ""
     return {"files": files, "validation": val, "source": src, "source_version": file_version(src)}

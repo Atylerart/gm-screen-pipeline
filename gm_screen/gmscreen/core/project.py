@@ -212,7 +212,7 @@ class Entity:
                 out.append((0, spp, "spp"))
             for v, p in pc.versions(self.dir, self.name, "TEX", "spp"):
                 out.append((v, p, "spp"))
-            ddir = os.path.join(self.dir, "TEX", pc.TEX_DESIGNER_DIR)
+            ddir = os.path.join(pc.task_dir(self.dir, "TEX"), pc.TEX_DESIGNER_DIR)
             if os.path.isdir(ddir):
                 for f in sorted(os.listdir(ddir)):
                     if f.lower().endswith(".sbs"):
@@ -447,6 +447,7 @@ class Project:
                 self.config["layout"] = pc.LAYOUT_VERSION
                 self.config["ue"] = {"content_root": "/Game/" + re.sub(r"[^A-Za-z0-9_]", "", name.title().replace(" ", ""))}
             write_json(cfg_path, self.config)
+        pc.use_layout(self.root)          # this project's folder names (Settings > Folder Layout)
         self.users = self._load_users()
         self.user_id = user_id if user_id in self.users else None
         self.assets = {}

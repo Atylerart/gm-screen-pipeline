@@ -302,7 +302,7 @@ def blend_files(root):
     return sorted(out)
 
 
-def apply(root, moves, log=print, cancelled=lambda: False, remap_blend=None):
+def apply(root, moves, log=print, cancelled=lambda: False, remap_blend=None, after_moves=None):
     """Run the planned moves, fix stored paths, add ignore rules, mark the project upgraded.
     remap_blend(job) -> result: runs the Blender path remap (None: skipped, the caller reports it).
     Returns {"ok", "moved", "errors", "remap": result or None}."""
@@ -332,6 +332,8 @@ def apply(root, moves, log=print, cancelled=lambda: False, remap_blend=None):
         except (OSError, plastic.PlasticError) as e:
             errors.append(f"{m['src']}: {e}")
             log(f"ERROR {m['src']}: {e}")
+    if after_moves is not None and not errors:
+        after_moves()              # e.g. switch to the new folder names before the .blend files are listed
     # 3. never check in per-person files
     if plastic.enabled(root):
         added = plastic.ensure_ignore_rules(root, IGNORE_RULES)
@@ -382,3 +384,110 @@ def summary(moves):
 
 def to_json(moves):
     return json.dumps(moves, indent=1)
+
+
+# ---------------------------------------------------------------------------
+# Folder layout changes (Settings > Folder Layout)
+# ---------------------------------------------------------------------------
+def _entity_dirs(root):
+    """[(kind, dir, name)] with the layout in use now: assets (shared + per environment) and environments."""
+    out = []
+    base = os.path.join(root, pc.LIBRARY_DIR)
+    for cat in _dirs(base):
+        for a in _dirs(os.path.join(base, cat)):
+            d = os.path.join(base, cat, a)
+            if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
+                out.append(("asset", d, a))
+    for env in _dirs(os.path.join(root, pc.ENV_DIR)):
+        ed = os.path.join(root, pc.ENV_DIR, env)
+        if not os.path.isfile(os.path.join(ed, pc.ENV_JSON)):
+            continue
+        for a in _dirs(os.path.join(ed, pc.ENV_UNIQUE_DIR)):
+            d = os.path.join(ed, pc.ENV_UNIQUE_DIR, a)
+            if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
+                out.append(("asset", d, a))
+        out.append(("environment", ed, env))
+    return out
+
+
+def _rename(moves, parent, old, new, why):
+    if old != new and os.path.exists(os.path.join(parent, old)):
+        moves.append({"src": os.path.join(parent, old), "dst": os.path.join(parent, new), "why": why})
+
+
+def plan_layout_change(root, old, new):
+    """Moves that turn a project laid out with names `old` into one laid out with `new` (both full layout
+    dicts). Inner items first (files, then task folders, then entity folders), top folders last. Only reads."""
+    root = os.path.normpath(root)
+    keep = dict(pc.LAYOUT)
+    moves = []
+    try:
+        pc.apply_layout(old)
+        ents = _entity_dirs(root)
+        for kind, d, name in ents:
+            if kind == "asset":
+                for t in pc.ASSET_TASKS:
+                    folder = os.path.join(d, old[t])
+                    if t == "TEX":
+                        _rename(moves, folder, old["painter_file"].format(asset=name) + ".spp",
+                                new["painter_file"].format(asset=name) + ".spp", "Painter project name")
+                    else:
+                        _rename(moves, folder, old["asset_file"].format(asset=name, task=t) + ".blend",
+                                new["asset_file"].format(asset=name, task=t) + ".blend", "work file name")
+                for t in pc.ASSET_TASKS:
+                    _rename(moves, d, old[t], new[t], f"{pc.TASK_LABELS[t]} folder")
+                _rename(moves, d, old["ref"], new["ref"], "reference folder")
+                _rename(moves, d, old["publish"], new["publish"], "publish folder")
+        for kind, d, name in ents:
+            if kind != "environment":
+                continue
+            for t in ("BLOCKOUT", "LAYOUT"):
+                lbl = pc.env_task(t)[1].replace(" ", "")
+                _rename(moves, os.path.join(d, old[t]), old["env_file"].format(env=name, task=lbl) + ".blend",
+                        new["env_file"].format(env=name, task=lbl) + ".blend", "work file name")
+                _rename(moves, d, old[t], new[t], f"{pc.TASK_LABELS[t]} folder")
+            _rename(moves, d, old["ref"], new["ref"], "reference folder")
+            _rename(moves, d, old["publish"], new["publish"], "publish folder")
+            _rename(moves, d, old["env_assets"], new["env_assets"], "the environment's own assets")
+        lib_old = os.path.join(root, *old["asset_library"].split("/"))
+        lib_new = os.path.join(root, *new["asset_library"].split("/"))
+        if os.path.normcase(lib_old) != os.path.normcase(lib_new) and os.path.isfile(lib_old):
+            moves.append({"src": lib_old, "dst": lib_new, "why": "Blender asset library"})
+        _rename(moves, root, old["assets"], new["assets"], "shared assets folder")
+        _rename(moves, root, old["environments"], new["environments"], "environments folder")
+    finally:
+        pc.apply_layout(keep)
+    return {"moves": moves}
+
+
+def apply_layout_change(root, old, new, moves, log=print, cancelled=lambda: False, remap_blend=None,
+                        check_in=True):
+    """Move the files, save the new layout, fix .blend links, then (in Plastic) check it all in as one
+    changeset so the whole team switches at once. Returns apply()'s result (+ "changeset")."""
+    from .publish import LAYOUT_TAG
+    root = os.path.normpath(root)
+    in_plastic = plastic.enabled(root)
+
+    def switch():
+        pc.save_layout(root, new, previous=old)
+        pc.use_layout(root)
+    pc.apply_layout(old)
+    try:
+        res = apply(root, moves, log, cancelled, remap_blend, after_moves=switch)
+    finally:
+        pc.use_layout(root)
+    if not res["ok"] and not moves:
+        return res
+    if res["ok"] and not moves:
+        switch()
+    res["changeset"] = 0
+    if res["ok"] and in_plastic and check_in:
+        try:
+            log("Checking in the new layout for the team…")
+            res["changeset"] = plastic.checkin_all_changes(
+                root, f"{LAYOUT_TAG} folder layout changed", also_add=[os.path.join(root, GMS_DIR, pc.LAYOUT_FILE)])
+            log(f"Checked in as cs:{res['changeset']}")
+        except plastic.PlasticError as e:
+            res["errors"].append(f"Check-in failed: {e}. Check in the moves and .gmscreen/layout.json together.")
+            res["ok"] = False
+    return res

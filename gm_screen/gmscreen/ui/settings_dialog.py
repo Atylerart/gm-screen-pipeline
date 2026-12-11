@@ -160,6 +160,12 @@ class SettingsDialog(QDialog):
                 pf.addRow("", QLabel("Content root, master material and round-trip options are shared with the team "
                                      "(.gmscreen/project.json).\nThe .uproject path is stored on this PC only."))
             tabs.addTab(pw, "Project")
+            self.layout_request = None
+            if not project.vfx:
+                from .layout_page import FolderLayoutPage
+                self.layout_page = FolderLayoutPage(project)
+                self.layout_page.apply_requested.connect(self._layout_apply)
+                tabs.addTab(self.layout_page, "Folder Layout")
 
             uw = QWidget()
             ul = QVBoxLayout(uw)
@@ -308,6 +314,11 @@ class SettingsDialog(QDialog):
             self.project.user_id = uid
             self.settings.set_project(self.project.root, "user_id", uid)
             self._fill_users()
+
+    def _layout_apply(self, old, new):
+        """Close Settings (saving the other tabs) and let the main window review and apply the new layout."""
+        self.layout_request = (old, new)
+        self.accept()
 
     def _setup_ue(self):
         up = self.uproject.text().strip()

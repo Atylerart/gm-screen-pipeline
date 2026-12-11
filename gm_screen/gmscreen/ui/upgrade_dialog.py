@@ -8,13 +8,14 @@ from ..core import upgrade
 
 
 class UpgradeDialog(QDialog):
-    def __init__(self, root, moves, blender_set, parent=None):
+    def __init__(self, root, moves, blender_set, parent=None, intro_html=None, title="Upgrade project folders",
+                 go_text="Upgrade"):
         super().__init__(parent)
-        self.setWindowTitle("Upgrade project folders")
+        self.setWindowTitle(title)
         self.resize(900, 620)
         lay = QVBoxLayout(self)
         s = upgrade.summary(moves)
-        intro = QLabel(
+        intro = QLabel(intro_html or (
             "<b>This project was made by an older GM's Screen.</b> The new version uses clearer folder names and "
             "one work file per task (Plastic keeps the history). Nothing is deleted.<br><br>"
             f"• {s['work_files']} work file(s) lose their _v### number (the newest version becomes the work file)<br>"
@@ -25,7 +26,7 @@ class UpgradeDialog(QDialog):
             + ("" if blender_set else " <span style='color:#f59e0b'>(Blender path is not set: links will "
                                       "not be fixed. Set it in Settings first.)</span>") + "<br><br>"
             "<b>Before you start:</b> close Blender, Painter and Unreal, and check in your pending changes. "
-            "Afterwards, check in the moves so the team gets them in one go.")
+            "Afterwards, check in the moves so the team gets them in one go."))
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.RichText)
         lay.addWidget(intro)
@@ -44,7 +45,7 @@ class UpgradeDialog(QDialog):
             tree.resizeColumnToContents(c)
         lay.addWidget(tree, 1)
         bb = QDialogButtonBox()
-        go = bb.addButton("Upgrade", QDialogButtonBox.AcceptRole)
+        go = bb.addButton(go_text, QDialogButtonBox.AcceptRole)
         go.setToolTip("Move the files as listed. You can watch it in the background jobs (status bar).")
         later = bb.addButton("Not now", QDialogButtonBox.RejectRole)
         later.setToolTip("Keep working as is. GM's Screen asks again next time you open this project.")

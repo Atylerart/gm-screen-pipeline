@@ -69,6 +69,192 @@ ASSET_TASKS = ["MDL", "TEX", "RIG", "ANIM"]
 TASK_DIRS = {"MDL": "MDL", "TEX": "TEX", "RIG": "RIG", "ANIM": "ANIM"}
 TASK_DIRS.update({t[0]: t[2] for t in ENV_TASKS if t[2]})
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
+
+# ---------------------------------------------------------------------------
+# Folder layout: every folder / file name above can be changed per project in <root>/.gmscreen/layout.json
+# (GM's Screen > Settings > Folder Layout). Path code reads the module values (LIBRARY_DIR, TASK_DIRS, ...)
+# at call time; use_layout() / _ensure() put the open project's names in place.
+# ---------------------------------------------------------------------------
+LAYOUT_FILE = "layout.json"
+# role: (default, what it is, kind). kind: "top" = folder in the project root, "entity" = folder inside every
+# asset / environment, "task" = a task's folder, "file" = file name pattern, "path" = path in the project.
+LAYOUT_ROLES = [
+    ("assets",        "Assets",        "Shared assets (one folder per category, then per asset)", "top"),
+    ("environments",  "Environments",  "Environments (one folder each)", "top"),
+    ("env_assets",    "Assets",        "Inside an environment: the assets only it uses", "entity"),
+    ("ref",           "Ref",           "Reference images (in every asset and environment)", "entity"),
+    ("publish",       "Publish",       "Published files (what Unreal and the asset library use)", "entity"),
+    ("MDL",           "MDL",           "Modeling task folder", "task"),
+    ("TEX",           "TEX",           "Texturing task folder (Painter / Designer files)", "task"),
+    ("RIG",           "RIG",           "Rigging task folder", "task"),
+    ("ANIM",          "ANIM",          "Animation task folder", "task"),
+    ("BLOCKOUT",      "Blockout",      "Environment Blockout task folder", "task"),
+    ("LAYOUT",        "Layout",        "Environment Layout task folder", "task"),
+    ("asset_file",    "{asset}_{task}", "Asset work file name ({asset}, {task}; the extension is added)", "file"),
+    ("env_file",      "{env}_{task}",  "Environment work file name ({env}, {task} = Blockout / Layout)", "file"),
+    ("painter_file",  "{asset}",       "Painter project name ({asset}; .spp is added)", "file"),
+    ("asset_library", ".pipeline/BlenderAssetLibrary.blend", "Blender asset library file (generated)", "path"),
+]
+DEFAULT_LAYOUT = {r[0]: r[1] for r in LAYOUT_ROLES}
+LAYOUT = dict(DEFAULT_LAYOUT)            # the names in use now
+_layout_state = {"root": None, "mtime": None, "checked": 0.0, "misses": {}}
+
+
+def validate_layout(names):
+    """List of problems (empty = fine) with a layout dict."""
+    errs = []
+    bad = re.compile(r'[<>:"|?*\\]')
+    for role, default, what, kind in LAYOUT_ROLES:
+        v = str(names.get(role, "")).strip()
+        if not v:
+            errs.append(f"{what}: can't be empty (it is required).")
+            continue
+        if bad.search(v) or v.startswith(("/", ".")) and kind != "path" or ".." in v.split("/"):
+            errs.append(f"{what}: '{v}' has characters that can't be in a folder or file name.")
+        if kind in ("top", "entity", "task") and "/" in v:
+            errs.append(f"{what}: '{v}' must be a single folder name (no /).")
+        if kind == "file":
+            need = {"asset_file": ["{asset}", "{task}"], "env_file": ["{env}", "{task}"],
+                    "painter_file": ["{asset}"]}[role]
+            for n in need:
+                if n not in v:
+                    errs.append(f"{what}: must contain {n}.")
+            try:
+                v.format(asset="A", env="E", task="T")
+            except (KeyError, IndexError, ValueError):
+                errs.append(f"{what}: only {{asset}}, {{env}} and {{task}} can be used in braces.")
+        if kind == "path" and not v.lower().endswith(".blend"):
+            errs.append(f"{what}: must end in .blend.")
+    tops = [names.get("assets"), names.get("environments")]
+    if tops[0] and tops[0] == tops[1]:
+        errs.append("Assets and Environments need different folder names.")
+    inside = [names.get(r) for r in ("env_assets", "ref", "publish", "BLOCKOUT", "LAYOUT")]
+    if len(set(inside)) != len(inside):
+        errs.append("Inside an environment, Assets, Ref, Publish, Blockout and Layout need different names.")
+    inside = [names.get(r) for r in ("ref", "publish", "MDL", "TEX", "RIG", "ANIM")]
+    if len(set(inside)) != len(inside):
+        errs.append("Inside an asset, Ref, Publish and the task folders need different names.")
+    return errs
+
+
+def apply_layout(names):
+    """Put a layout's names into the module values every path function uses."""
+    g = globals()
+    lay = dict(DEFAULT_LAYOUT)
+    lay.update({k: str(v).strip() for k, v in (names or {}).items() if k in DEFAULT_LAYOUT and str(v).strip()})
+    if validate_layout(lay):
+        lay = dict(DEFAULT_LAYOUT)        # a broken file never breaks the tools: fall back to the defaults
+    LAYOUT.clear()
+    LAYOUT.update(lay)
+    g["LIBRARY_DIR"] = lay["assets"]
+    g["ENV_DIR"] = lay["environments"]
+    g["ENV_UNIQUE_DIR"] = lay["env_assets"]
+    g["REF_DIR"] = lay["ref"]
+    g["PUBLISH_DIR"] = lay["publish"]
+    g["ENV_BLOCKOUT_DIR"] = lay["BLOCKOUT"]
+    g["ENV_LAYOUT_DIR"] = lay["LAYOUT"]
+    for t in ASSET_TASKS + ["BLOCKOUT", "LAYOUT"]:
+        TASK_DIRS[t] = lay[t]
+    for i, t in enumerate(ENV_TASKS):
+        if t[2]:
+            ENV_TASKS[i] = (t[0], t[1], lay[t[0]], t[3], t[4])
+    return lay
+
+
+def read_layout(root):
+    """The layout names saved for a project (defaults for anything missing)."""
+    lay = dict(DEFAULT_LAYOUT)
+    data = read_json(os.path.join(root, ".gmscreen", LAYOUT_FILE), {}) if root else {}
+    if isinstance(data, dict):
+        lay.update({k: v for k, v in (data.get("names") or data).items() if k in DEFAULT_LAYOUT and v})
+    return lay
+
+
+def previous_layouts(root):
+    """Names the project used before (newest last): old Unreal tags and links can still be translated."""
+    data = read_json(os.path.join(root, ".gmscreen", LAYOUT_FILE), {}) if root else {}
+    return [p for p in (data.get("previous") or []) if isinstance(p, dict)] if isinstance(data, dict) else []
+
+
+def save_layout(root, names, previous=None):
+    """Write the project's layout. previous: the names it replaces (kept as history)."""
+    hist = previous_layouts(root)
+    if previous and previous != names:
+        hist = (hist + [{k: previous.get(k) for k in DEFAULT_LAYOUT}])[-10:]
+    write_json(os.path.join(root, ".gmscreen", LAYOUT_FILE),
+               {"schema": 1, "names": {k: names[k] for k in DEFAULT_LAYOUT if k in names}, "previous": hist})
+
+
+def use_layout(root):
+    """Use this project's folder layout from now on (GM's Screen does this when it opens a project)."""
+    path = os.path.join(root, ".gmscreen", LAYOUT_FILE) if root else ""
+    try:
+        mt = os.path.getmtime(path) if path else None
+    except OSError:
+        mt = None
+    apply_layout(read_layout(root) if root else None)
+    _layout_state["previous"] = previous_layouts(root) if root else []
+    _layout_state.update(root=os.path.normcase(os.path.normpath(root)) if root else None, mtime=mt,
+                         checked=_now_mono())
+    return LAYOUT
+
+
+def _now_mono():
+    import time
+    return time.monotonic()
+
+
+def _ensure(path):
+    """Make sure the layout of the project holding path is in use (add-ons, Unreal bridge, publisher: they
+    work on whatever file is open). Cheap when nothing changed: one string compare, a stat every 5 s."""
+    if not path:
+        return
+    p = os.path.normcase(os.path.normpath(os.path.abspath(path)))
+    st = _layout_state
+    if st["root"] and (p == st["root"] or p.startswith(st["root"] + os.sep)):
+        if _now_mono() - st["checked"] > 5.0:
+            st["checked"] = _now_mono()
+            try:
+                mt = os.path.getmtime(os.path.join(st["root"], ".gmscreen", LAYOUT_FILE))
+            except OSError:
+                mt = None
+            if mt != st["mtime"]:
+                use_layout(st["root"])
+        return
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    if d in st["misses"]:
+        return
+    probe = d
+    for _ in range(12):
+        if os.path.isdir(os.path.join(probe, ".gmscreen")) or os.path.isdir(os.path.join(probe, BLENDER_PROJECT_MARKER)):
+            use_layout(probe)
+            return
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    st["misses"][d] = True
+
+
+def task_dir(entity_dir, task):
+    """Folder of a task inside an asset or environment."""
+    _ensure(entity_dir)
+    return os.path.join(entity_dir, TASK_DIRS[task])
+
+
+def asset_file_stem(name, task):
+    return LAYOUT["asset_file"].format(asset=name, task=task)
+
+
+def env_file_stem(env, task):
+    label = (env_task(task)[1] if task in ENV_TASK_IDS else task).replace(" ", "")
+    return LAYOUT["env_file"].format(env=env, task=label)
+
+
+def asset_library_file(root):
+    _ensure(root)
+    return os.path.join(root, *LAYOUT["asset_library"].split("/"))
+
 TASK_LABELS = {"MDL": "Modeling", "TEX": "Texturing", "RIG": "Rigging", "ANIM": "Animation"}
 TASK_LABELS.update({t[0]: t[1] for t in ENV_TASKS})
 
@@ -333,12 +519,14 @@ def create_blender_project(root, name):
 # Paths
 # ---------------------------------------------------------------------------
 def asset_dir_for(root, name, cat_id, env=""):
+    _ensure(root)
     if env:
         return os.path.join(root, ENV_DIR, env, ENV_UNIQUE_DIR, name)
     return os.path.join(root, LIBRARY_DIR, cat_id, name)
 
 
 def env_dir_for(root, env):
+    _ensure(root)
     return os.path.join(root, ENV_DIR, env)
 
 
@@ -346,6 +534,7 @@ def find_asset_dir(path):
     """Walk up from a file or folder to the folder holding asset.json."""
     if not path:
         return None
+    _ensure(path)
     folder = os.path.dirname(path) if os.path.splitext(path)[1] else path
     folder = os.path.normpath(folder)
     for _ in range(5):
@@ -360,7 +549,8 @@ def find_asset_dir(path):
 
 def tex_export_dir(asset_dir):
     """Folder of the T_<Set>_<Map> textures Painter exports for this asset (per person, not checked in)."""
-    return os.path.normpath(os.path.join(asset_dir, "TEX", TEX_EXPORT_DIR))
+    _ensure(asset_dir)
+    return os.path.normpath(os.path.join(asset_dir, TASK_DIRS["TEX"], TEX_EXPORT_DIR))
 
 
 def export_dir(asset_dir):
@@ -371,18 +561,21 @@ def export_dir(asset_dir):
 def task_file(asset_dir, name, task, version=None, ext="blend"):
     """The work file of a task: <Task>/<Name>_<Task>.<ext>. One file per task; Plastic keeps its history.
     version is ignored (layout 1 had _v### files; see versions())."""
-    return os.path.join(asset_dir, TASK_DIRS[task], f"{name}_{task}.{ext}")
+    _ensure(asset_dir)
+    return os.path.join(asset_dir, TASK_DIRS[task], f"{asset_file_stem(name, task)}.{ext}")
 
 
 def painter_project(asset_dir, name):
-    return os.path.join(asset_dir, "TEX", f"{name}.spp")
+    _ensure(asset_dir)
+    return os.path.join(asset_dir, TASK_DIRS["TEX"], LAYOUT["painter_file"].format(asset=name) + ".spp")
 
 
 def versions(asset_dir, name, task, ext="blend", folder=None, stem=None):
     """[(version, path)] sorted ascending: the work file <name>_<task>.<ext> (version CURRENT_VERSION) and any
     layout 1 <name>_<task>_v###.<ext> files still in the folder (projects not upgraded yet)."""
+    _ensure(asset_dir)
     folder = folder or os.path.join(asset_dir, TASK_DIRS[task])
-    stem = (stem or f"{name}_{task}").lower()
+    stem = (stem or asset_file_stem(name, task)).lower()
     out = []
     if os.path.isdir(folder):
         for f in os.listdir(folder):
@@ -425,10 +618,11 @@ def asset_folders(cat_id, mesh_type):
     folders = [REF_DIR]
     for t in tasks_for(cat_id, mesh_type):
         folders.append(TASK_DIRS[t])
+    tex = TASK_DIRS["TEX"]
     if "TEX" in tasks_for(cat_id, mesh_type):
-        folders += [f"TEX/{TEX_BAKE_DIR}", f"TEX/{PIPELINE_DIR}"]
+        folders += [f"{tex}/{TEX_BAKE_DIR}", f"{tex}/{PIPELINE_DIR}"]
     if cat_id == "Material":
-        folders.append(f"TEX/{TEX_DESIGNER_DIR}")
+        folders.append(f"{tex}/{TEX_DESIGNER_DIR}")
     return folders
 
 
@@ -536,14 +730,16 @@ def migrate_env_json(data):
 
 def env_task_file(env_dir, name, task, version=None):
     """Blender work file of an environment task: <Env>/<Folder>/<Env>_<Label>.blend (Blockout, Layout)."""
+    _ensure(env_dir)
     t = env_task(task)
-    return os.path.join(env_dir, t[2] or task, f"{name}_{t[1].replace(' ', '')}.blend")
+    return os.path.join(env_dir, t[2] or task, f"{env_file_stem(name, task)}.blend")
 
 
 def env_versions(env_dir, name, task):
+    _ensure(env_dir)
     t = env_task(task)
     return versions(env_dir, name, task, "blend", folder=os.path.join(env_dir, t[2] or task),
-                    stem=f"{name}_{t[1].replace(' ', '')}")
+                    stem=env_file_stem(name, task))
 
 
 def create_asset_folders(root, name, cat_id, mesh_type, env="", tex_size=2048, user=None,

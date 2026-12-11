@@ -1185,7 +1185,7 @@ def library_manifest(p):
             data += list(reg.get_assets_by_path(base, recursive=True))
         except Exception:
             pass
-    lib_dir = os.path.join(root, rt.LIBRARY_DIR)
+    lib_dir = rt.library_dir(root)
     cache = os.path.join(lib_dir, ".cache")
     items, exported = [], 0
     todo = []
@@ -1282,7 +1282,7 @@ def blueprint_parts(bp, root, cache):
             else:
                 if not (os.path.isfile(f) and _fresh(m, f)):
                     export_asset(m, f, "StaticMesh")
-                part["fbx"] = os.path.relpath(f, os.path.join(root, rt.LIBRARY_DIR)).replace("\\", "/")
+                part["fbx"] = os.path.relpath(f, rt.library_dir(root)).replace("\\", "/")
             rel = comp.get_world_transform().make_relative(base)
             loc, q, s = rel.translation, rel.rotation, rel.scale3d
             part["xf"] = {"t": [loc.x, loc.y, loc.z], "q": ls.q_norm([q.x, q.y, q.z, q.w]), "s": [s.x, s.y, s.z]}

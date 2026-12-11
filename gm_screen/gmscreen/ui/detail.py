@@ -401,7 +401,7 @@ class DetailPanel(QWidget):
                 ci.setToolTip("Send this task's files and status to the team (Plastic check-in)")
             if not e.vfx and not in_ue:
                 menu.addSeparator()
-                pub_dir = os.path.join(e.dir, "Publish", k)
+                pub_dir = os.path.join(e.dir, pc.PUBLISH_DIR, k)
                 if os.path.isdir(pub_dir):
                     menu.addAction("Open published files", lambda d=pub_dir: open_path(d))
                 if e.type == "asset" and k in ("MDL", "RIG", "ANIM", "TEX") and os.path.isdir(pub_dir):

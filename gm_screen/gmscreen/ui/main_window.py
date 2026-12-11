@@ -1477,5 +1477,62 @@ class MainWindow(QMainWindow):
             self._build_env_file(e, "BLOCKOUT", open_after=True)
 
     def open_settings(self, focus=None):
-        if SettingsDialog(self.settings, self.project, self, focus=focus).exec():
+        dlg = SettingsDialog(self.settings, self.project, self, focus=focus)
+        if dlg.exec():
             self.refresh()
+            req = getattr(dlg, "layout_request", None)
+            if req:
+                self.change_layout(*req)
+
+    def change_layout(self, old, new):
+        """Settings > Folder Layout: list the moves (background), review them, then move, save and check in."""
+        from ..core import plastic, upgrade
+        p = self.project
+        if not p:
+            return
+        root = p.root
+
+        def plan(_log, _cancelled):
+            busy = []
+            if plastic.enabled(root):
+                busy = [x for x in plastic.controlled_changes(root) if not plastic.is_tracker_file(root, x)]
+            return {"moves": upgrade.plan_layout_change(root, old, new)["moves"], "busy": busy}
+
+        def review(res):
+            if not isinstance(res, dict) or "moves" not in res:
+                return
+            if res["busy"]:
+                QMessageBox.warning(
+                    self, "Folder layout",
+                    "These files have changes that are not checked in:\n\n  " + "\n  ".join(
+                        os.path.relpath(x, root) for x in res["busy"][:15]) +
+                    "\n\nCheck them in (or undo them) first, so the layout change goes in on its own and "
+                    "nothing of yours gets mixed into it. Ask the team to check in and close their files too.")
+                return
+            from .upgrade_dialog import UpgradeDialog
+            changed = [r[2].split(" (")[0] + f": {old[r[0]]} → {new[r[0]]}"
+                       for r in pc.LAYOUT_ROLES if old.get(r[0]) != new.get(r[0])]
+            intro = ("<b>Change the folder layout</b><br>" + "<br>".join("• " + c for c in changed) +
+                     f"<br><br>{len(res['moves'])} file(s) or folder(s) move as listed below. Links inside .blend "
+                     "files are fixed by Blender in the background. "
+                     + ("It is then checked in as one change, so the whole team switches at once. "
+                        if plastic.enabled(root) else "")
+                     + "<br><br><b>Before you start:</b> everyone closes Blender, Painter and Unreal and checks in.")
+            dlg = UpgradeDialog(root, res["moves"], bool(self.settings["blender_exe"]), self, intro_html=intro,
+                                title="Change folder layout", go_text="Move files and apply")
+            if not dlg.exec():
+                return
+            settings, moves = self.settings, res["moves"]
+
+            def run(log, cancelled):
+                remap = (lambda job: jobs.remap_blend_paths(settings, job, log, cancelled)) \
+                    if settings["blender_exe"] else None
+                out = upgrade.apply_layout_change(root, old, new, moves, log, cancelled, remap)
+                if not out["ok"]:
+                    raise RuntimeError("; ".join(out["errors"][:3]))
+                return out
+            self.jobs.run("Changing folder layout", run,
+                          success_text="Folder layout changed" + (" and checked in." if plastic.enabled(root)
+                                                                   else "."),
+                          on_done=lambda _r: (pc.use_layout(root), self.refresh()))
+        self.jobs.run("Listing files to move", plan, on_done=review, quiet=True)
