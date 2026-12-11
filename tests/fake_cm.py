@@ -96,13 +96,24 @@ def main(argv):
             json.dump(srv, open(server_file, "w"))
         return 0
     ws = ws_of(os.getcwd()) or (ws_of(args[0]) if args and os.path.exists(args[0]) else "")
+    if cmd == "wi":
+        if not ws:
+            return 1
+        print(f"Branch /main@{load(ws).get('repo', 'test@testorg@cloud')}")
+        return 0
     if cmd == "trigger":
         st = load(ws) if ws else {"triggers": []}
         if args[0] == "list":
             print("\n".join(t["name"] for t in st.get("triggers", [])))
             return 0
         if args[0] == "create":
-            st.setdefault("triggers", []).append({"type": args[1], "name": args[2], "script": args[3]})
+            if any(c in args[2] for c in "@#/:\"?'\n\r"):
+                print("Trigger name cannot contain any of the following characters: @#/:\"?'\\n\\r",
+                      file=sys.stderr)
+                return 1
+            st.setdefault("triggers", []).append({"type": args[1], "name": args[2], "script": args[3],
+                                                  "server": next((a.split("=", 1)[1] for a in args
+                                                                  if a.startswith("--server=")), "")})
             save(ws, st)
             print("Trigger created")
             return 0

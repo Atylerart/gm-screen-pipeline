@@ -359,3 +359,16 @@ def test_connect_version_control(ws, tmp_path, monkeypatch):
     # choosing "none" also satisfies the check
     vcs.set_choice(p, vcs.NONE)
     assert {r["id"]: r for r in setupcheck.run(Settings(), Project(root))}["vcs"]["ok"] is True
+
+
+def test_install_trigger_name_and_server(ws):
+    """Plastic refuses ' in trigger names; the trigger goes to the workspace's server, not the client default."""
+    import json
+    root, _asset = ws
+    assert all(c not in plastic.TRIGGER_NAME for c in "@#/:\"?'\n\r")
+    ok, msg = plastic.install_trigger([r"C:\Program Files\GMScreen\GMScreen.exe"], cwd=root)
+    assert ok, msg
+    st = json.load(open(os.path.join(root, ".plastic", "fake.json")))
+    assert st["triggers"][-1]["name"] == plastic.TRIGGER_NAME
+    assert st["triggers"][-1]["server"] == "testorg@cloud"
+    assert plastic.trigger_installed(root)

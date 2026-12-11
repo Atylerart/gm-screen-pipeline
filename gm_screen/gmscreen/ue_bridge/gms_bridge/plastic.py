@@ -37,7 +37,8 @@ CM_PATHS = [
     "/Applications/PlasticSCM.app/Contents/Applications/cm.app/Contents/MacOS/cm",
 ]
 WORKSPACE_MARKER = ".plastic"
-TRIGGER_NAME = "GM's Screen publish"
+TRIGGER_NAME = "GMScreenPublish"          # Plastic refuses @#/:"?' and line breaks in trigger names
+OLD_TRIGGER_NAMES = ("GM's Screen publish",)
 TRIGGER_TYPE = "after-clientcheckin"
 TIMEOUT = 120
 
@@ -573,20 +574,45 @@ def trigger_command(app_cmd):
     return " ".join(f'"{p}"' if " " in p else p for p in parts + ["--publish-trigger"])
 
 
+def workspace_server(cwd):
+    """Server of the workspace's repository (e.g. myorg@cloud or host:8087), from `cm wi`; "" if unknown.
+    Triggers live on a server, so they must be made on this one, not the client's default server."""
+    try:
+        rc, out, _err = run(["wi"], cwd=cwd, timeout=30)
+    except PlasticError:
+        return ""
+    if rc != 0:
+        return ""
+    for ln in out.splitlines():
+        ln = ln.strip()
+        if "@" in ln:
+            parts = ln.split()[-1].split("@")        # br:/main@rep@org@cloud -> [br:/main, rep, org, cloud]
+            if len(parts) >= 3:
+                return "@".join(parts[2:])
+    return ""
+
+
+def _server_args(cwd):
+    srv = workspace_server(cwd) if cwd else ""
+    return [f"--server={srv}"] if srv else []
+
+
 def trigger_installed(cwd=None):
     try:
-        rc, out, _err = run(["trigger", "list", TRIGGER_TYPE], cwd=cwd, timeout=30)
+        rc, out, _err = run(["trigger", "list", TRIGGER_TYPE] + _server_args(cwd), cwd=cwd, timeout=30)
     except PlasticError:
         return False
-    return rc == 0 and TRIGGER_NAME.lower() in out.lower()
+    low = out.lower()
+    return rc == 0 and any(n.lower() in low for n in (TRIGGER_NAME,) + OLD_TRIGGER_NAMES)
 
 
 def install_trigger(app_cmd, cwd=None):
-    """Register the after-clientcheckin trigger for this client. Returns (ok, message)."""
+    """Register the after-clientcheckin trigger on the workspace's server. Returns (ok, message)."""
     if trigger_installed(cwd):
         return True, "The check-in trigger is already installed."
+    srv = _server_args(cwd)
     try:
-        rc, out, err = run(["trigger", "create", TRIGGER_TYPE, TRIGGER_NAME, trigger_command(app_cmd)],
+        rc, out, err = run(["trigger", "create", TRIGGER_TYPE, TRIGGER_NAME, trigger_command(app_cmd)] + srv,
                            cwd=cwd, timeout=60)
     except PlasticError as e:
         return False, str(e)
