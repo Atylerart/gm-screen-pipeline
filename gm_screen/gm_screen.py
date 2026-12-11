@@ -266,6 +266,15 @@ def main():
     if shot:
         def grab():
             ok = win.grab().save(shot)
+            if sys.platform.startswith("win"):      # background commands work without a console (WinError 6)
+                import subprocess
+                try:
+                    subprocess.run(["cmd", "/c", "ver"], capture_output=True, timeout=30,
+                                   creationflags=0x08000000)
+                    _write_log("GMS_SELFTEST subprocess ok")
+                except OSError as e:
+                    _write_log(f"GMS_SELFTEST subprocess FAILED: {e}")
+                    ok = False
             _write_log(f"GMS_SELFTEST {'saved' if ok else 'FAILED'} {shot}")
             app.exit(0 if ok else 1)
         QTimer.singleShot(int(os.environ.get("GMS_SELFTEST_DELAY_MS", "2500")), grab)

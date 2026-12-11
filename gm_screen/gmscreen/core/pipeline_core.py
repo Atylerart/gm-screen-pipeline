@@ -590,6 +590,12 @@ def export_dir(asset_dir):
     return os.path.normpath(os.path.join(asset_dir, EXPORT_DIR))
 
 
+def ref_dir(entity_dir):
+    """Reference images folder of an asset or environment (follows the project's layout)."""
+    _ensure(entity_dir)
+    return os.path.join(entity_dir, REF_DIR)
+
+
 def task_file(asset_dir, name, task, version=None, ext="blend"):
     """The work file of a task: <Task>/<Name>_<Task>.<ext>. One file per task; Plastic keeps its history.
     version is ignored (layout 1 had _v### files; see versions())."""

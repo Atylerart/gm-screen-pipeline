@@ -197,7 +197,11 @@ def main():
         bpy.context.scene["gas_ref_height"] = h
         scale_ref = gas.add_scale_reference(ref)
         o = g = 0
-        ref_dir = os.path.join(job["asset_dir"], gas.REF_DIR)
+        core = getattr(gas, "pc", None)          # the add-on's pipeline_core (follows the project's folder layout)
+        if core is not None and hasattr(core, "ref_dir"):
+            ref_dir = core.ref_dir(job["asset_dir"])
+        else:                                    # older add-on
+            ref_dir = os.path.join(job["asset_dir"], getattr(gas, "REF_DIR", None) or getattr(core, "REF_DIR", "Ref"))
         if os.path.isdir(ref_dir) and os.listdir(ref_dir):
             o, g = gas.load_reference_images(bpy.data.collections[gas.COLL_REF], ref_dir, h)
         bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)

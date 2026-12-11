@@ -1353,7 +1353,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
         else:
             self.report({"INFO"}, f"Created {cat[1]} asset folders in {self.asset_dir}")
 
-        pairs = [(os.path.join(self.ref_source, f), os.path.join(self.asset_dir, pc.REF_DIR, f))
+        pairs = [(os.path.join(self.ref_source, f), os.path.join(pc.ref_dir(self.asset_dir), f))
                  for f in self._refs()]
         if pairs:
             asset_dir, height, has_blend = self.asset_dir, self.approx_height, blend is not None
@@ -1361,7 +1361,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
             def on_done(ctx, job):
                 if has_blend and not job.cancel:
                     o, g = load_reference_images(bpy.data.collections[COLL_REF],
-                                                 os.path.join(asset_dir, pc.REF_DIR), height)
+                                                 pc.ref_dir(asset_dir), height)
                     bpy.ops.wm.save_mainfile()
                     print(f"[Game Art Setup] Refs loaded: {o} ortho, {g} grid")
 
@@ -1583,7 +1583,7 @@ class GAS_OT_reload_refs(bpy.types.Operator):
             return {"CANCELLED"}
         ref = ensure_collection(COLL_REF)
         ref.hide_render = True
-        o, g = load_reference_images(ref, os.path.join(asset_dir, pc.REF_DIR),
+        o, g = load_reference_images(ref, pc.ref_dir(asset_dir),
                                      float(context.scene.get("gas_ref_height", 1.0)))
         self.report({"INFO"}, f"Refs added: {o} ortho, {g} grid")
         return {"FINISHED"}

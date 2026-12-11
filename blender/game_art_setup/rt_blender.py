@@ -481,7 +481,7 @@ def adopt(c, name, cat_id, env, save_current=True):
     G().update_asset_json(asset_dir, lambda d: (d.__setitem__("ue", ue), d.__setitem__(
         "adopted", {"from": c["ue_path"], "time": pc.now_iso(), "by": pc.os_user()}),
         d.__setitem__("engine_name", c["ue_path"].rsplit("/", 1)[-1])))
-    ref_dir = os.path.join(asset_dir, pc.REF_DIR, "ue_source")
+    ref_dir = os.path.join(pc.ref_dir(asset_dir), "ue_source")
     os.makedirs(ref_dir, exist_ok=True)
     shutil.copy2(c["fbx"], os.path.join(ref_dir, os.path.basename(c["fbx"])))
     for t in c.get("textures", []):
