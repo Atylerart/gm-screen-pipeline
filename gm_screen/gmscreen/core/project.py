@@ -439,6 +439,7 @@ class Project:
                 "created": now_iso(),
             }
             if self.config["mode"] == pc.MODE_GAME:
+                self.config["layout"] = pc.LAYOUT_VERSION
                 self.config["ue"] = {"content_root": "/Game/" + re.sub(r"[^A-Za-z0-9_]", "", name.title().replace(" ", ""))}
             write_json(cfg_path, self.config)
         self.users = self._load_users()

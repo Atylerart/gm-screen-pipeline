@@ -15,6 +15,10 @@ Commands used (cm 11.x):
     cm diff cs:<n> --format={path}       paths a changeset changed
     cm whoami
     cm trigger create|list               the after-clientcheckin trigger that starts publishing
+    cm move / cm remove --nodisk         Upgrade project (keeps history) / stop versioning per-person files
+    cm history <path> --format=...       the Versions tab
+    cm revert <path>#cs:<n> + cm ci      Roll back (a new check-in; later versions stay in the history)
+    cm status --header / cm wi / cm update   "new changes from the team" badge and Update workspace
 """
 import os
 import re
@@ -278,6 +282,150 @@ def remove(path):
             shutil.rmtree(path)
         else:
             os.remove(path)
+
+
+def is_controlled(path):
+    """True when Plastic knows the item (it has history). Private (never checked in) items are False."""
+    ws = workspace_root(path)
+    if not ws:
+        return False
+    try:
+        rc, out, _err = run(["history", path, "--format={changesetid}", "--limit=1"], cwd=ws)
+    except PlasticError:
+        return False
+    return rc == 0 and bool(out.strip())
+
+
+def move(src, dst):
+    """Move or rename keeping history (cm move); private items are moved on disk. Creates dst's parent."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    ws = workspace_root(src)
+    if ws and available():
+        try:
+            rc, _o, _e = run(["move", src, dst], cwd=ws)
+            if rc == 0 and os.path.exists(dst):
+                return
+        except PlasticError:
+            pass
+    shutil.move(src, dst)
+
+
+def untrack(path):
+    """Stop versioning path but keep it on disk (cm remove --nodisk). No-op for private items."""
+    ws = workspace_root(path)
+    if not ws or not available():
+        return
+    try:
+        run(["remove", path, "--nodisk"], cwd=ws)
+    except PlasticError:
+        pass
+
+
+IGNORE_FILE = "ignore.conf"
+
+
+def ensure_ignore_rules(path, rules):
+    """Add rules (lines) to the workspace's ignore.conf if missing. Returns the rules added."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    f = os.path.join(ws, IGNORE_FILE)
+    try:
+        with open(f, "r", encoding="utf-8") as fh:
+            have = {ln.strip() for ln in fh}
+    except OSError:
+        have = set()
+    new = [r for r in rules if r.strip() not in have]
+    if new:
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write("\n# GM's Screen: per-person files, never checked in\n" + "\n".join(new) + "\n")
+    return new
+
+
+# ---------------------------------------------------------------------------
+# History, rollback, workspace update
+# ---------------------------------------------------------------------------
+HIST_SEP = "#~#"
+
+
+def history(path, limit=50):
+    """[{changeset, owner, date, comment}] of a file, newest first. [] when not controlled or cm is missing."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    fmt = HIST_SEP.join(["{changesetid}", "{owner}", "{date}", "{comment}"]) + HIST_SEP + "|"
+    try:
+        rc, out, _err = run(["history", path, f"--format={fmt}", f"--limit={int(limit)}"], cwd=ws, timeout=120)
+    except PlasticError:
+        return []
+    if rc != 0:
+        return []
+    res = []
+    for rec in out.split(HIST_SEP + "|"):
+        rec = rec.strip()
+        if not rec:
+            continue
+        parts = rec.split(HIST_SEP)
+        if len(parts) < 4 or not parts[0].strip().isdigit():
+            continue
+        res.append({"changeset": int(parts[0]), "owner": parts[1].strip(), "date": parts[2].strip(),
+                    "comment": parts[3].strip()})
+    res.sort(key=lambda r: -r["changeset"])
+    return res
+
+
+def rollback(path, changeset, comment):
+    """Make the file's content at changeset the newest version: cm revert path#cs:N, then check it in.
+    Nothing is lost: every later version stays in the history. Returns the new changeset (0 if nothing changed).
+    Raises PlasticError with cm's message (for example: the file has changes that are not checked in)."""
+    ws = workspace_root(path)
+    if not ws:
+        raise PlasticError("Not in a Plastic workspace")
+    if has_pending(path):
+        raise PlasticError(f"{os.path.basename(path)} has changes that are not checked in. Check them in or "
+                           "undo them first, so they are not lost.")
+    _ok(["revert", f"{path}#cs:{int(changeset)}"], cwd=ws, timeout=600)
+    return checkin([path], comment)
+
+
+def update_workspace(path):
+    """Bring the workspace up to date with the server (cm update). Returns cm's output."""
+    ws = workspace_root(path)
+    if not ws:
+        raise PlasticError("Not in a Plastic workspace")
+    return _ok(["update"], cwd=ws, timeout=3600)
+
+
+def _workspace_head(ws):
+    """(changeset the workspace is on, branch name like /main) or (0, "")."""
+    cur, branch = 0, ""
+    try:
+        rc, out, _e = run(["status", "--header"], cwd=ws, timeout=60)
+        m = re.search(r"cs:(\d+)", out) if rc == 0 else None
+        cur = int(m.group(1)) if m else 0
+        rc, out, _e = run(["wi"], cwd=ws, timeout=60)
+        m = re.search(r"(?:br:)?(/[^@\s]*)@", out) if rc == 0 else None
+        branch = m.group(1) if m else ""
+    except PlasticError:
+        pass
+    return cur, branch
+
+
+def incoming(path):
+    """Number of changesets on the server, on the workspace's branch, newer than the workspace. 0 if unknown.
+    (Untested against a real server: anything unexpected in cm's output gives 0, so the badge just hides.)"""
+    ws = workspace_root(path)
+    if not ws or not available():
+        return 0
+    cur, branch = _workspace_head(ws)
+    if not cur or not branch:
+        return 0
+    q = f"where branch = '{branch}' and changesetid > {cur}"
+    try:
+        rc, out, _e = run(["find", "changeset", q, "--format={changesetid}", "--nototal"], cwd=ws, timeout=60)
+    except PlasticError:
+        return 0
+    return len([ln for ln in out.splitlines() if ln.strip().isdigit()]) if rc == 0 else 0
 
 
 # ---------------------------------------------------------------------------

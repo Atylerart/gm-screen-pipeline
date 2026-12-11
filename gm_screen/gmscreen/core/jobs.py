@@ -231,3 +231,10 @@ def write_comp_script(path, shot, effect, first=None, last=None, fps=None, ref=N
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def remap_blend_paths(settings, job, log, cancelled=lambda: False):
+    """Upgrade project: background Blender fixes the paths inside moved .blend files (scripts/blender_setup.py,
+    mode remap_paths). Returns its GMS_RESULT dict."""
+    job = dict(job, mode="remap_paths")
+    return run_blender_job(settings["blender_exe"], job, log, cancelled, settings.data.get("addon_dev_path", ""))
