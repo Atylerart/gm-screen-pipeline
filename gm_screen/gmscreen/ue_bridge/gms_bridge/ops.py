@@ -822,9 +822,15 @@ def level_state(p):
     want = p.get("level") or rt.env_level(root, env_dir)
     if current_level() != want:
         if not eal.does_asset_exist(want):
-            return {"ok": False, "error": f"The level {want} does not exist in Unreal. Open the environment's "
-                                          "Set Dressing task in GM's Screen to create it, or open the level and "
-                                          "use Edit Level in Blender."}
+            if not p.get("create"):
+                return {"ok": False, "code": "no_level", "level": want, "current": current_level(),
+                        "error": f"The level {want} does not exist in Unreal yet."}
+            les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+            ok = les.new_level_from_template(want, "/Engine/Maps/Templates/Template_Default") \
+                if eal.does_asset_exist("/Engine/Maps/Templates/Template_Default") else les.new_level(want, False)
+            if not ok:
+                return {"ok": False, "error": f"Unreal could not create the level {want}"}
+            les.save_current_level()
         dirty = unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages() or \
             unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()
         if dirty and not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):

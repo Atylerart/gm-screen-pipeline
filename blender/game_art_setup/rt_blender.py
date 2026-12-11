@@ -1380,7 +1380,7 @@ def cmd_level_sync(cmd):
     run_op("wm.read_homefile")
 
 
-def prepare_sync(context, prefer):
+def prepare_sync(context, prefer, create=False):
     """Read both sides and compute the changes. Returns (status, message): error | in_sync | review."""
     g = G()
     env_dir, data = g.current_env()
@@ -1394,7 +1394,12 @@ def prepare_sync(context, prefer):
     _cursor(context, "WAIT")
     try:
         bstate, env_meshes = blender_state(scene, root, env_name)
-        ue = rt.ue_call("level_state", {"root": root, "env_dir": env_dir}, root, log=log, wait=3.0)
+        ue = rt.ue_call("level_state", {"root": root, "env_dir": env_dir, "create": create}, root, log=log,
+                        wait=3.0)
+        if not ue.get("ok") and ue.get("code") == "no_level":
+            _level_pick.clear()
+            _level_pick.update(env_dir=env_dir, level=ue.get("level", ""), current=ue.get("current", ""))
+            return "no_level", ue.get("error", "")
         if not ue.get("ok"):
             raise RuntimeError(ue.get("error", "Unreal did not answer"))
         missing = [p for p in ue.get("ue_meshes", []) if bpy.data.meshes.get(UE_MESH_PREFIX + p) is None]
@@ -1461,6 +1466,70 @@ def _cursor(context, kind):
         context.window.cursor_set(kind)
 
 
+_level_pick = {}
+
+
+def _level_choices(self, context):
+    lvl, cur = _level_pick.get("level", ""), _level_pick.get("current", "")
+    items = [("create", f"Create {lvl}", "Make a new level at this path in Unreal (sun, sky, fog and a floor) and "
+              "send the layout into it")]
+    if cur and cur != lvl and not cur.startswith("/Temp/"):
+        items.append(("current", f"Use the level open in Unreal: {cur}",
+                      "Link this environment to the level you have open in Unreal now"))
+    items.append(("path", "Another level (type its path)", "Link this environment to an existing level, e.g. "
+                  "/Game/Elixir/Maps/Harbor"))
+    return items
+
+
+class GAS_OT_rt_level_pick(bpy.types.Operator):
+    """This environment's Unreal level doesn't exist yet: create it, or link the environment to another level"""
+    bl_idname = "gameart.rt_level_pick"
+    bl_label = "Which Unreal level?"
+
+    choice: EnumProperty(name="Level", items=_level_choices)
+    path: StringProperty(name="Level path", description="Unreal path of the level, e.g. /Game/Elixir/Maps/Harbor "
+                         "(right-click the level in Unreal's Content Browser > Copy Reference also works)")
+    prefer: StringProperty(default="blender", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=560)
+
+    def draw(self, context):
+        col = self.layout.column()
+        col.label(text=f"Unreal has no level at {_level_pick.get('level', '?')}.", icon="INFO")
+        col.prop(self, "choice", expand=True)
+        if self.choice == "path":
+            col.prop(self, "path")
+        col.label(text="The choice is saved in the environment, so GM's Screen and Sync use the same level.")
+
+    def execute(self, context):
+        env_dir = _level_pick.get("env_dir")
+        if not env_dir:
+            return {"CANCELLED"}
+        if self.choice == "create":
+            status, msg = prepare_sync(context, self.prefer, create=True)
+            if status == "error":
+                self.report({"ERROR"}, msg)
+                return {"CANCELLED"}
+            return self._sync()
+        lvl = _level_pick.get("current", "") if self.choice == "current" else self.path.strip()
+        lvl = lvl.split("'")[1] if "'" in lvl else lvl            # pasted "World'/Game/Maps/X.X'"
+        lvl = lvl.split(".")[0].rstrip("/")
+        if not lvl.startswith("/"):
+            self.report({"ERROR"}, "Type the level's Unreal path, starting with /Game/")
+            return {"CANCELLED"}
+        pc.update_json(os.path.join(env_dir, pc.ENV_JSON), lambda d: d.__setitem__("ue_level", lvl))
+        self.report({"INFO"}, f"This environment now uses {lvl}")
+        return self._sync()
+
+    def _sync(self):
+        try:
+            bpy.ops.gameart.rt_level_sync("INVOKE_DEFAULT", prefer=self.prefer)
+        except RuntimeError as e:          # the sync reports its own errors; don't fail the level choice
+            self.report({"WARNING"}, str(e).replace("Error: ", ""))
+        return {"FINISHED"}
+
+
 class GAS_OT_rt_level_sync(bpy.types.Operator):
     """Sync this environment file with its Unreal level both ways: a review list shows what changes where"""
     bl_idname = "gameart.rt_level_sync"
@@ -1475,6 +1544,9 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
 
     def invoke(self, context, event):
         status, msg = prepare_sync(context, self.prefer)
+        if status == "no_level":
+            bpy.ops.gameart.rt_level_pick("INVOKE_DEFAULT", prefer=self.prefer)
+            return {"CANCELLED"}
         if status == "error":
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
@@ -1499,8 +1571,9 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
         if not _sync:   # scripted call without the review list: apply the default choices
             status, msg = prepare_sync(context, self.prefer)
             if status != "review":
-                self.report({"ERROR"} if status == "error" else {"INFO"}, msg)
-                return {"CANCELLED"} if status == "error" else {"FINISHED"}
+                bad = status in ("error", "no_level")
+                self.report({"ERROR"} if bad else {"INFO"}, msg)
+                return {"CANCELLED"} if bad else {"FINISHED"}
         rows = {r.key: r for r in context.window_manager.gms_rt_changes}
         changes = _sync["all_changes"]
         for c in changes:
@@ -2027,7 +2100,7 @@ class GAS_PT_unreal(bpy.types.Panel):
 
 
 classes = (GAS_OT_show_in_gmscreen, GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,
-           GAS_OT_rt_level_sync, GAS_OT_rt_library_sync, GAS_PT_unreal)
+           GAS_OT_rt_level_pick, GAS_OT_rt_level_sync, GAS_OT_rt_library_sync, GAS_PT_unreal)
 
 
 def register():
