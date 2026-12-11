@@ -39,6 +39,8 @@ PUBLISH_DIR = "Publish"
 STAGING_PREFIX = ".gms_"
 RECORD = "publish.json"
 COMMENT_TAG = "[GMS publish]"        # check-ins made by the publisher; the check-in watcher ignores them
+TRACKER_TAG = "[GMS tracker]"        # automatic check-ins of tracker data (statuses, notes); also ignored
+AUTO_TAGS = (COMMENT_TAG, TRACKER_TAG)
 ENTITY_JSONS = (pc.ASSET_JSON, pc.ENV_JSON, "effect.json")
 
 # Files inside a publish keep fixed names so they can be linked / reimported from:

@@ -347,6 +347,7 @@ class DetailPanel(QWidget):
             if in_ue:
                 open_btn.setToolTip("Open the environment's level in Unreal")
             menu = QMenu(open_btn)
+            menu.setToolTipsVisible(True)
             if in_ue:
                 menu.addAction("Open level in Unreal", lambda k=k: self.actions.open_task(self.entity, k))
                 menu.addAction("Use another level…", lambda: self.actions.choose_env_level(self.entity))
@@ -365,6 +366,9 @@ class DetailPanel(QWidget):
                 menu.addAction("Open latest in Blender", lambda k=k: self.actions.open_task(self.entity, k))
             if not in_ue:
                 menu.addAction("Open task folder", lambda k=k: self._open_dir(self.entity.task_dir(k)))
+                menu.addSeparator()
+                ci = menu.addAction("Check in to Plastic…", lambda k=k: self.actions.check_in_task(self.entity, k))
+                ci.setToolTip("Send this task's files and status to the team (Plastic check-in)")
             if not e.vfx and not in_ue:
                 menu.addSeparator()
                 pub_dir = os.path.join(e.dir, "Publish", k)
@@ -376,7 +380,7 @@ class DetailPanel(QWidget):
                 menu.addAction("Publish the checked-in version now",
                                lambda k=k: self.actions.publish_now(self.entity, k))
             more = QPushButton("More")
-            more.setToolTip("Other ways to open this task, its folders and its publish")
+            more.setToolTip("Check in to Plastic, other ways to open this task, its folders and its publish")
             more.setMenu(menu)
             # Two lines per task so nothing is cut off in a narrow panel: name + file, then the controls.
             box = QFrame()

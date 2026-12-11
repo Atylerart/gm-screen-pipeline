@@ -4,7 +4,8 @@ import time
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem,
-                               QMainWindow, QMessageBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
+                               QMainWindow, QMessageBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from ..core import jobs, launch, pipeline_core as pc, ue
 from ..core.constants import APP_NAME, APP_VERSION
@@ -166,6 +167,20 @@ class MainWindow(QMainWindow):
         from .publishing import PublishService
         self.publishing = PublishService(settings, self)
         self.publishing.changed.connect(lambda: self.project and self.scanner.scan(self.project))
+        self.publishing.results.connect(self._publish_results)
+        from .teamsync import TeamSync
+        self.team = TeamSync(self)
+        self.team.incoming_changed.connect(self._incoming)
+        self.team.tracker_failed.connect(lambda msg: self.notices.show_notice(
+            f"Your status and note changes could not be shared through Plastic: {msg}", "warn",
+            [("Update workspace", self.update_workspace,
+              "Get your teammates' latest check-ins first, then GM's Screen tries again by itself.")],
+            key="tracker"))
+        self.incoming_btn = QToolButton()
+        self.incoming_btn.setAutoRaise(True)
+        self.incoming_btn.hide()
+        self.incoming_btn.clicked.connect(self.update_workspace)
+        self.statusBar().addWidget(self.incoming_btn)
 
         last = settings["last_project"]
         if last and os.path.isdir(last) and os.path.isfile(os.path.join(last, ".gmscreen", "project.json")):
@@ -333,6 +348,7 @@ class MainWindow(QMainWindow):
         self._fill_sidebar(p.mode)
         self._mode_actions(p.mode)
         self.publishing.set_project(p)
+        self.team.set_project(p)
         self.sidebar.setEnabled(True)
         self._last_full = 0.0
         self._apply_ui()                      # empty pages until the first read arrives
@@ -668,6 +684,79 @@ class MainWindow(QMainWindow):
             log(msg)
             return res
         self.jobs.run(f"Publishing {e.name} {task}", fn, on_done=lambda _r: self._after_change(e.key))
+
+    # ------------------------------------------------------------------ Plastic
+    def _incoming(self, n):
+        if not n:
+            self.incoming_btn.hide()
+            self.notices.remove_key("incoming")
+            return
+        self.incoming_btn.setText(f"⬇ {n} new from the team")
+        self.incoming_btn.setToolTip(f"Teammates checked in {n} change{'s' if n != 1 else ''} you don't have yet.\n"
+                                     "Click to update your workspace (same as Update Workspace in Plastic).\n"
+                                     "Your own unsaved or unchecked-in work is kept.")
+        self.incoming_btn.show()
+        self.notices.show_notice(f"Teammates checked in {n} new change{'s' if n != 1 else ''}.", "info",
+                                 [("Update workspace", self.update_workspace,
+                                   "Download them now. Your own work in progress is kept.")],
+                                 key="incoming")
+
+    def update_workspace(self):
+        """Get teammates' check-ins (cm update), in the background."""
+        from ..core import plastic
+        if not self.project:
+            return
+        root = self.project.root
+
+        def fn(log, _cancelled):
+            log("Updating the Plastic workspace…")
+            out = plastic.update_workspace(root)
+            log(out or "Up to date.")
+            return out
+        self.notices.remove_key("incoming")
+        self.jobs.run("Updating workspace", fn, success_text="Workspace updated: you have the team's latest work.",
+                      on_done=lambda _r: (self._incoming(0), self.team.tick(), self.refresh()))
+
+    def _publish_results(self, results):
+        names = {"ok": "ok", "warning": "warn", "failed": "error", "waiting": "warn"}
+        for r in results[-5:]:
+            who = f"{r.get('entity', '?')} {pc.TASK_LABELS.get(r.get('task'), r.get('task', ''))}"
+            kind = r.get("kind")
+            if kind == "ok":
+                text = f"{who}: {r.get('message') or 'published'}. Unreal and the asset library use it now."
+            elif kind == "failed":
+                text = f"{who} was not published: {r.get('message')}. The previous publish stays in use."
+            else:
+                text = f"{who}: {r.get('message')}"
+            self.notices.show_notice(text, names.get(kind, "info"), key=f"pub:{r.get('dir')}:{r.get('task')}")
+
+    def check_in_task(self, e, task, paths=None, label=None):
+        """Task menu: check in this task's files (and its status) so the team gets them."""
+        from ..core import plastic
+        if not plastic.enabled(e.dir):
+            self.warn(f"{e.name} is not in a Plastic workspace, so there is nothing to check in.")
+            return
+        vfx = getattr(e, "vfx", True)
+        paths = [p for p in (paths or pc.task_checkin_paths(e.dir, task)) if os.path.exists(p)]
+        label = label or f"{e.name} {e.task_label(task) if hasattr(e, 'task_label') else task}"
+        comment, ok = QInputDialog.getText(
+            self, f"Check in {label}",
+            "What did you change? (a short note for the team; leave empty for a generic one)\n\n"
+            "This sends the task's files and status to Plastic. It also releases your lock, so a teammate can\n"
+            "take over. Still working on it in Blender? Use Check In in Blender's Pipeline panel instead:\n"
+            "it keeps your lock." + ("\n\nIt is published automatically afterwards." if not vfx else ""))
+        if not ok:
+            return
+        comment = comment.strip() or pc.default_checkin_comment(e.dir, task)
+
+        def fn(log, _cancelled):
+            log("Checking in:\n  " + "\n  ".join(paths))
+            cs = plastic.checkin(paths, comment)
+            log(f"Changeset {cs}" if cs else "Nothing new to check in.")
+            return cs
+        self.jobs.run(f"Checking in {label}", fn,
+                      success_text=f"{label} checked in." + (" Publishing it next." if not vfx else ""),
+                      on_done=lambda _r: (self.publishing.run_now(), self._after_change(e.key)))
 
     # ------------------------------------------------------------------ helpers
     APP_NAMES = {"blender_exe": "Blender", "painter_exe": "Substance 3D Painter", "designer_exe": "Substance 3D "

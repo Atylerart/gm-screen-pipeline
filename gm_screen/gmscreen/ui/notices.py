@@ -84,6 +84,11 @@ class NoticeBar(QWidget):
         if not self.items:
             self.hide()
 
+    def remove_key(self, key):
+        for n in list(self.items):
+            if n.key == key:
+                self.remove(n)
+
     def clear(self):
         for n in list(self.items):
             self.remove(n)

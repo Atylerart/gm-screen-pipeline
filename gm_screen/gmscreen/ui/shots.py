@@ -833,9 +833,11 @@ class ShotDetail(QWidget):
             menu.addAction("Open Output folder",
                            lambda tid=tid: self._open_dir(os.path.join(pc.shot_task_dir(e.dir, tid), pc.OUTPUT_DIR)))
             menu.addSeparator()
+            menu.addAction("Check in to Plastic…", lambda tid=tid, lbl=t[1]: self.actions.check_in_task(
+                e, tid, [pc.shot_task_dir(e.dir, tid), os.path.join(e.dir, pc.EFFECT_JSON)], f"{e.key} {lbl}"))
             menu.addAction("Set thumbnail from image…", lambda tid=tid, th=th: self._set_task_thumb(e, tid))
             more = QPushButton("More")
-            more.setToolTip("Task folders, Output folder and thumbnail")
+            more.setToolTip("Check in to Plastic, task folders, Output folder and thumbnail")
             more.setMenu(menu)
             # Two lines per task so nothing is cut off in a narrow panel.
             box = QFrame()

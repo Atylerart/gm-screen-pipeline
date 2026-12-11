@@ -196,6 +196,25 @@ def _state_update(fn):
     write_json(_p(STATE_FILE), s)
 
 
+def record_result(entity_dir, task, kind, message):
+    """Remember a publish outcome for GM's Screen's notices ("ok", "warning", "failed", "waiting").
+    Kept in the per-computer state file, so results of a separate worker process are shown too."""
+    item = {"time": time.time(), "entity": pub.entity_name(entity_dir), "dir": entity_dir, "task": task,
+            "kind": kind, "message": message}
+
+    def fn(s):
+        s["recent"] = (s.get("recent") or [])[-29:] + [item]
+    try:
+        _state_update(fn)
+    except OSError:
+        pass
+
+
+def recent_results(after):
+    """Publish outcomes newer than the time `after` (seconds since the epoch), oldest first."""
+    return [r for r in state().get("recent") or [] if r.get("time", 0) > after]
+
+
 # ---------------------------------------------------------------------------
 # Entry points
 # ---------------------------------------------------------------------------
@@ -256,7 +275,7 @@ def trigger_main(stdin_text="", env=None):
     """`--publish-trigger`: called by Plastic after a check-in. Must return fast."""
     env = env if env is not None else os.environ
     comment = env.get("PLASTIC_COMMENT", "")
-    if comment.startswith(pub.COMMENT_TAG):
+    if comment.startswith(pub.AUTO_TAGS):
         return 0
     css = plastic.changesets_from_env(env.get("PLASTIC_CHANGESET", ""))
     paths = [l.strip().strip('"') for l in (stdin_text or "").splitlines() if l.strip()]
@@ -295,7 +314,7 @@ def catch_up(ws):
     top = st["last_cs"]
     for cs, comment in found:
         top = max(top, cs)
-        if comment.startswith(pub.COMMENT_TAG):
+        if comment.startswith(pub.AUTO_TAGS):
             continue
         if enqueue({"workspace": ws, "changeset": cs}):
             n += 1
@@ -408,6 +427,7 @@ def process_job(job, settings):
         except Exception as e:  # noqa: BLE001
             log(f"{pub.entity_rel(root, ed)} {task}: {e}\n{traceback.format_exc()}")
             pub.set_state(ed, task, "failed", f"Publish error: {e}")
+            record_result(ed, task, "failed", f"Publish error: {e}")
 
 
 def publish_task(root, entity_dir, task, settings, changeset=0, ue_only=False, user="", comment=""):
@@ -424,12 +444,14 @@ def publish_task(root, entity_dir, task, settings, changeset=0, ue_only=False, u
             msg = "; ".join(val["errors"][:3])
             log(f"{label}: validation failed: {msg}")
             pub.set_state(entity_dir, task, "failed", msg)
+            record_result(entity_dir, task, "failed", msg)
             _cleanup(out)
             _checkin_state(root, entity_dir, label, changeset)
             return {"ok": False, "message": msg}
         try:
             if not out.get("files"):
                 pub.set_state(entity_dir, task, "failed", "Nothing to publish")
+                record_result(entity_dir, task, "failed", "Nothing to publish")
                 return {"ok": False, "message": "Nothing to publish"}
             if not user:
                 user = plastic.whoami() if plastic.enabled(entity_dir) else ""
@@ -446,6 +468,7 @@ def publish_task(root, entity_dir, task, settings, changeset=0, ue_only=False, u
         ok, ue_paths, retry_msg = update_unreal(root, entity_dir, task, settings)
         if not ok and retry_msg:
             pub.set_state(entity_dir, task, "waiting", retry_msg, rec)
+            record_result(entity_dir, task, "waiting", retry_msg)
     paths = [pub.task_dir(root, entity_dir, task), pub.entity_json_path(entity_dir)] + ue_paths
     if plastic.enabled(root):
         ver = f" #{rec['version']}" if rec else " (Unreal update)"
@@ -457,6 +480,12 @@ def publish_task(root, entity_dir, task, settings, changeset=0, ue_only=False, u
         except plastic.PlasticError as e:
             log(f"{label}: check-in of the publish failed: {e}")
             pub.set_state(entity_dir, task, "warning", f"Published locally, check-in failed: {e}", rec)
+            record_result(entity_dir, task, "warning", f"Published on this PC, but its check-in failed: {e}")
+            return {"ok": True, "record": rec, "waiting": bool(retry_msg), "message": str(e)}
+    if rec and not retry_msg:
+        warn = (pub.state(entity_dir, task) or {}).get("message", "") if rec else ""
+        record_result(entity_dir, task, "warning" if warn else "ok",
+                      f"Published #{rec['version']}" + (f" with warnings: {warn}" if warn else ""))
     return {"ok": True, "record": rec, "waiting": bool(retry_msg), "message": retry_msg}
 
 

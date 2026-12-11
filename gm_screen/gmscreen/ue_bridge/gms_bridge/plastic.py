@@ -408,6 +408,32 @@ def update_workspace(path):
     return _ok(["update"], cwd=ws, timeout=3600)
 
 
+TRACKER_FILES = ("asset.json", "environment.json", "effect.json", "shot.json", "vfx_asset.json")
+
+
+def is_tracker_file(root, path):
+    """GM's Screen's own data: everything in <root>/.gmscreen and the per-item json files. Never work files."""
+    rel = os.path.relpath(path, root).replace("\\", "/")
+    if rel.startswith("../"):
+        return False
+    return rel.startswith(".gmscreen/") or os.path.basename(path).lower() in TRACKER_FILES
+
+
+def tracker_pending(root):
+    """Tracker files under root with changes that are not checked in."""
+    return [p for p in pending(root) if os.path.isfile(p) and is_tracker_file(root, p)]
+
+
+def checkin_tracker(root, who=""):
+    """Check in tracker data only (statuses, assignees, notes, issues, activity). Returns (changeset, count)."""
+    files = tracker_pending(root)
+    if not files:
+        return 0, 0
+    from .publish import TRACKER_TAG
+    cs = checkin(files, f"{TRACKER_TAG} statuses and notes" + (f" ({who})" if who else ""))
+    return cs, len(files)
+
+
 def _workspace_head(ws):
     """(changeset the workspace is on, branch name like /main) or (0, "")."""
     cur, branch = 0, ""

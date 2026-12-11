@@ -225,3 +225,74 @@ def test_live_push_undone_restores_publish(ws, tmp_path, monkeypatch):
     assert publisher.restore_reverted(None) == 1 and calls            # Unreal gets the publish back
     assert "Publish" in calls[0]
     assert publisher.live_pushes() == {}
+
+
+def test_tracker_checkin_only_shares_tracker_data(ws):
+    root, asset = ws
+    mdl = os.path.join(asset, "MDL", "Crate_MDL.blend")
+    with open(mdl, "wb") as f:
+        f.write(b"blend")
+    pc.set_task(asset, "MDL", status="wip")
+    pc.write_json(os.path.join(root, ".gmscreen", "users.json"), {"users": [{"id": "austin", "name": "Austin"}]})
+    pend = plastic.tracker_pending(root)
+    assert os.path.join(asset, "asset.json") in pend
+    assert os.path.join(root, ".gmscreen", "users.json") in pend
+    assert mdl not in pend                                   # work files are never auto-checked in
+    cs, n = plastic.checkin_tracker(root, "Austin")
+    assert cs == 1 and n == len(pend)
+    st = json.load(open(os.path.join(root, ".plastic", "fake.json")))
+    assert st["changesets"][-1]["comment"].startswith(pub.TRACKER_TAG)
+    assert mdl not in st["changesets"][-1]["paths"]
+    assert plastic.tracker_pending(root) == []
+    # The publish trigger ignores tracker check-ins
+    publisher.trigger_main("", {"PLASTIC_CHANGESET": "cs:1", "PLASTIC_COMMENT": st["changesets"][-1]["comment"],
+                                "PLASTIC_WKSPACE_PATH": root})
+    assert publisher.queue() == []
+
+
+def test_task_checkin_paths_and_keep_lock(ws):
+    root, asset = ws
+    mdl = os.path.join(asset, "MDL", "Crate_MDL.blend")
+    with open(mdl, "wb") as f:
+        f.write(b"blend")
+    paths = pc.task_checkin_paths(asset, "MDL")
+    assert paths == [os.path.join(asset, "MDL"), os.path.join(asset, "asset.json")]
+    plastic.checkout(mdl)
+    cs = plastic.checkin_keep_lock(paths, pc.default_checkin_comment(asset, "MDL"), keep_open=mdl)
+    assert cs == 1
+    st = json.load(open(os.path.join(root, ".plastic", "fake.json")))
+    assert st["changesets"][-1]["comment"] == "Crate Modeling: update"
+    assert mdl in st["checkedout"]                           # still locked by the person who has it open
+
+
+def test_publish_results_are_recorded(ws, monkeypatch):
+    root, asset = ws
+    for m in ("BC", "N", "ORM"):
+        png(os.path.join(pc.tex_export_dir(asset), f"T_Crate_{m}.png"), 32, 32)
+    monkeypatch.setattr(publisher, "update_unreal", lambda *a, **k: (True, [], ""))
+    t0 = 0
+    publisher.publish_task(root, asset, "TEX", None)
+    png(os.path.join(pc.tex_export_dir(asset), "T_Crate_BC.png"), 30, 32)
+    publisher.publish_task(root, asset, "TEX", None)
+    res = publisher.recent_results(t0)
+    assert [r["kind"] for r in res[-2:]] == ["ok", "failed"]
+    assert res[-2]["message"].startswith("Published #1") and res[-1]["entity"] == "Crate"
+
+
+def test_team_info_for_blender_panel(ws):
+    root, asset = ws
+    pc.write_json(os.path.join(root, ".gmscreen", "users.json"), {"users": [{"id": "sam", "name": "Sam Lee"}]})
+    pc.update_json(os.path.join(asset, "asset.json"),
+                   lambda d: d["tasks"]["MDL"].update(status="retake", assignee="sam"))
+    nd = os.path.join(root, ".gmscreen", "notes", "Assets__Prop__Crate")
+    pc.write_json(os.path.join(nd, "1.json"), {"task": "MDL", "author": "sam", "time": "2026-12-01T10:00:00",
+                                               "text": "old"})
+    pc.write_json(os.path.join(nd, "2.json"), {"task": "MDL", "author": "sam", "time": "2026-12-02T10:00:00",
+                                               "text": "Lid too thick"})
+    pc.write_json(os.path.join(nd, "3.json"), {"task": "TEX", "author": "sam", "time": "2026-12-03T10:00:00",
+                                               "text": "not for MDL"})
+    info = pc.team_info(root, asset, "MDL")
+    assert info["status"] == "retake" and info["assignee"] == "Sam Lee"
+    assert info["note"]["text"] == "Lid too thick" and info["note"]["author"] == "Sam Lee"
+    assert pc.project_mode(root) == "game"
+    assert pc.team_info(root, "/nope", "MDL")["status"] == ""

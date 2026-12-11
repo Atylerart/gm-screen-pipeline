@@ -6,6 +6,7 @@ Every minute, on a worker thread (never the UI thread):
 - put your Unreal back to the publish for live edits you undid in Plastic (publisher.restore_reverted).
 """
 import threading
+import time
 import traceback
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -19,6 +20,7 @@ INTERVAL_MS = 60_000
 
 class PublishService(QObject):
     changed = Signal()          # something was published: rescan the project
+    results = Signal(list)      # publish outcomes since the last tick (publisher.record_result dicts)
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -26,6 +28,7 @@ class PublishService(QObject):
         self.root = ""
         self.ws = ""
         self._busy = False
+        self._seen = time.time()       # only results after GM's Screen started are shown
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
 
@@ -70,5 +73,13 @@ class PublishService(QObject):
             publisher.log("Background publishing failed:\n" + traceback.format_exc())
         finally:
             self._busy = False
+        try:
+            new = [r for r in publisher.recent_results(self._seen)
+                   if not self.root or str(r.get("dir", "")).startswith(self.root)]
+            if new:
+                self._seen = max(r.get("time", 0) for r in new)
+                self.results.emit(new)
+        except Exception:  # noqa: BLE001
+            pass
         if did:
             self.changed.emit()
