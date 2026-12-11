@@ -11,7 +11,7 @@ How a check-in gets here
 
 What a publish does, per (entity, task) changed by the changeset
 1. Export: background Blender exports the work file into a staging folder next to the versions (meshes, anims,
-   a copy of the .blend with links kept relative); textures are taken from TEX/Export.
+   a copy of the .blend with links kept relative); textures are taken from the texture export folder (pc.tex_export_dir).
 2. Validate. Errors keep the previous publish live and mark the task "publish failed" in the tracker; warnings
    are recorded and shown. The artist is never stopped.
 3. Replace <asset>/Publish/<TASK>/ (one live version; older ones are in Plastic's history).
@@ -573,7 +573,7 @@ def image_size(path):
 def validate_textures(sets, tex_size=0):
     errors, warnings = [], []
     if not sets:
-        errors.append("No T_<Set>_<Map> textures in TEX/Export (save in Painter to export them)")
+        errors.append("No T_<Set>_<Map> textures exported yet (save in Painter to export them)")
     for s, maps in sorted(sets.items()):
         missing = [m for m in REQUIRED_MAPS if m not in maps]
         if missing:

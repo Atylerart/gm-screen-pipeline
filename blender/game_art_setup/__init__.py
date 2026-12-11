@@ -11,13 +11,15 @@ bl_info = {
 # ---------------------------------------------------------------------------
 # Layout written by this add-on (all paths relative to the active Blender project root):
 #
-#   Library/<Category>/<AssetName>/asset.json            <- one per asset, read by external tools
-#   Library/<Category>/<AssetName>/00_Ref|MDL|TEX|RIG|ANIM|Export
+#   Assets/<Category>/<AssetName>/asset.json             <- one per asset, read by external tools
+#   Assets/<Category>/<AssetName>/Ref|MDL|TEX|RIG|ANIM|Publish
+#   Assets/<Category>/<AssetName>/MDL/<AssetName>_MDL.blend   (one work file per task; Plastic keeps history)
+#   Assets/<Category>/<AssetName>/.local/                 <- per-person exports, never checked in
 #   Environments/<EnvName>/environment.json              <- tasks Blockout, Layout (Blender), Set Dressing,
 #                                                            Lighting, Polish (done in Unreal)
-#   Environments/<EnvName>/Blockout/<EnvName>_Blockout_v001.blend
-#   Environments/<EnvName>/Layout/<EnvName>_Layout_v001.blend   (links the Blockout as a wireframe guide)
-#   Environments/<EnvName>/Unique/<AssetName>/asset.json  (same layout as a library asset)
+#   Environments/<EnvName>/Blockout/<EnvName>_Blockout.blend
+#   Environments/<EnvName>/Layout/<EnvName>_Layout.blend      (links the Blockout as a wireframe guide)
+#   Environments/<EnvName>/Assets/<AssetName>/asset.json  (same layout as a project asset)
 #
 # See README.md for the asset.json schema.
 # ---------------------------------------------------------------------------
@@ -63,11 +65,11 @@ SCHEMA_VERSION = pc.SCHEMA_VERSION
 REF_DIR = pc.REF_DIR
 EXPORT_DIR = pc.EXPORT_DIR
 TEX_BAKE_DIR = pc.TEX_BAKE_DIR          # TEX/Bake: low/high FBX sent to Painter
-TEX_EXPORT_DIR = pc.TEX_EXPORT_DIR      # TEX/Export: T_ textures written by Painter
+TEX_EXPORT_DIR = pc.TEX_EXPORT_DIR      # .local/Textures (relative to TEX): T_ textures written by Painter
 TEX_DESIGNER_DIR = pc.TEX_DESIGNER_DIR  # TEX/Designer: .sbs / .sbsar (Material category)
 PIPELINE_DIR = pc.PIPELINE_DIR          # TEX/.pipeline: Painter job + last export stamp
 
-# Task id -> folder. File name = <Asset>_<Task>_v###.blend
+# Task id -> folder. File name = <Asset>_<Task>.blend
 TASK_DIRS = pc.TASK_DIRS
 CATEGORIES = pc.CATEGORIES
 
@@ -106,7 +108,6 @@ VIEW_TOKEN_RE = re.compile(r"(?:^|[_\-\s.])(front|back|left|right|side|top|botto
 
 TEX_FILE_RE = pc.TEX_FILE_RE
 
-VERSION_RE = re.compile(r"_v(\d{3,})\.blend$", re.IGNORECASE)  # .blend only (pc.VERSION_RE also matches .spp/.sbs)
 NAME_RE = pc.NAME_RE
 
 PAINTER_EXE_DEFAULT = ("/Applications/Adobe Substance 3D Painter/Adobe Substance 3D Painter.app"
@@ -603,7 +604,7 @@ VIEW_PLACEMENT = {
 
 
 def load_reference_images(ref_coll, ref_dir, height):
-    """Add an image empty for every image in 00_Ref not loaded yet. Returns (ortho, grid) counts."""
+    """Add an image empty for every image in Ref not loaded yet. Returns (ortho, grid) counts."""
     if not os.path.isdir(ref_dir):
         return 0, 0
     loaded = {ob.get("gas_ref") for ob in ref_coll.objects if ob.get("gas_ref")}
@@ -767,7 +768,7 @@ def build_ue_material(mat_name, maps, use_ao=False):
 
 
 def build_materials_for_asset(asset_dir, use_ao=False):
-    sets = texture_sets(os.path.join(asset_dir, "TEX", TEX_EXPORT_DIR))
+    sets = texture_sets(pc.tex_export_dir(asset_dir))
     for name, maps in sets.items():
         build_ue_material(name, maps, use_ao)
     return list(sets)
@@ -1200,8 +1201,8 @@ class GAS_OT_new_asset(bpy.types.Operator):
     bl_label = "New Asset"
 
     dest: EnumProperty(name="Destination", items=[
-        ("LIBRARY", "Library", "Reusable asset under Library/<Category>"),
-        ("UNIQUE", "Environment (Unique)", "Asset used only by one environment"),
+        ("LIBRARY", "Shared asset", "Reusable asset under Assets/<Category>, usable in any environment"),
+        ("UNIQUE", "Only in one environment", "Asset used only by one environment: <Env>/Assets/<Asset>"),
     ], default="LIBRARY")
     env: EnumProperty(name="Environment", items=env_items)
     category: EnumProperty(name="Category", items=category_items, default=3,
@@ -1212,7 +1213,7 @@ class GAS_OT_new_asset(bpy.types.Operator):
     approx_height: FloatProperty(name="Approx Height (m)", default=1.0, min=0.01, soft_max=50,
                                  description="Used to scale front/side/top reference images")
     ref_source: StringProperty(name="Ref Images (optional)", subtype="DIR_PATH",
-                               description="Folder whose images are copied into 00_Ref")
+                               description="Folder whose images are copied into Ref")
     engine: EnumProperty(name="Engine Preset", items=ENGINE_PRESETS, default="UE5")
     clear_startup: BoolProperty(name="Remove startup Cube/Light/Camera", default=True)
 
@@ -1307,7 +1308,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
         box.label(text=f"Write {ASSET_JSON} ({cat[1]}, {self.mesh_type.lower()}, {self.kind})")
         if cat[4]:
             box.label(text="Save open scene as: " + task_file(self.asset_dir, self.asset_name, "MDL"))
-            box.label(text=f"Export: {EXPORT_DIR}/{engine_asset_name(self.asset_name, self.mesh_type)} "
+            box.label(text=f"Live export: {EXPORT_DIR}/{engine_asset_name(self.asset_name, self.mesh_type)} "
                            f"({self.engine})")
         refs = self._refs()
         if refs:
@@ -1386,7 +1387,7 @@ class GAS_OT_new_env(bpy.types.Operator):
             d = os.path.join(wm.gas_root, ENV_DIR, self.env_name.strip())
             box = col.box()
             box.label(text=f"Create: {d}")
-            box.label(text=f"Save open scene as: {ENV_BLOCKOUT_DIR}/{self.env_name.strip()}_Blockout_v001.blend")
+            box.label(text=f"Save open scene as: {ENV_BLOCKOUT_DIR}/{self.env_name.strip()}_Blockout.blend")
             box.label(text="Tasks: " + ", ".join(t[1] for t in pc.ENV_TASKS))
         if not bpy.data.filepath:
             col.prop(self, "clear_startup")
@@ -1449,7 +1450,7 @@ class GAS_OT_env_task_file(bpy.types.Operator):
         if latest:
             bpy.ops.wm.open_mainfile(filepath=latest)
             return {"FINISHED"}
-        target = env_task_file(env_dir, name, self.task, 1)
+        target = env_task_file(env_dir, name, self.task)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         _pending.update(what="ENV", task=self.task, name=name, env_dir=env_dir, target=target,
                         blockout=latest_task_file(env_dir, name, "BLOCKOUT") or "")
@@ -1561,7 +1562,7 @@ class GAS_OT_link_asset(bpy.types.Operator):
 # Asset file actions
 # ---------------------------------------------------------------------------
 class GAS_OT_reload_refs(bpy.types.Operator):
-    """Load new images from 00_Ref onto image planes (existing ones are kept)"""
+    """Load new images from Ref onto image planes (existing ones are kept)"""
     bl_idname = "gameart.reload_refs"
     bl_label = "Reload Refs"
 
@@ -1575,34 +1576,6 @@ class GAS_OT_reload_refs(bpy.types.Operator):
         o, g = load_reference_images(ref, os.path.join(asset_dir, REF_DIR),
                                      float(context.scene.get("gas_ref_height", 1.0)))
         self.report({"INFO"}, f"Refs added: {o} ortho, {g} grid")
-        return {"FINISHED"}
-
-
-class GAS_OT_version_up(bpy.types.Operator):
-    """Save as the next version (_v002, _v003, ...)"""
-    bl_idname = "gameart.version_up"
-    bl_label = "Version Up"
-
-    def execute(self, context):
-        path = bpy.data.filepath
-        m = VERSION_RE.search(path or "")
-        if not m:
-            self.report({"ERROR"}, "Open file has no _v### version")
-            return {"CANCELLED"}
-        width = len(m.group(1))
-        v = int(m.group(1)) + 1
-        new = path[:m.start()] + f"_v{v:0{width}d}.blend"
-        while os.path.exists(new):
-            v += 1
-            new = path[:m.start()] + f"_v{v:0{width}d}.blend"
-        bpy.ops.wm.save_as_mainfile(filepath=new, check_existing=False)
-        asset_dir, _ = current_asset()
-        if not asset_dir:
-            asset_dir, _ = current_env()
-        task = current_task()
-        if asset_dir and task:
-            set_task(asset_dir, task, file_path=new)
-        self.report({"INFO"}, f"Saved {os.path.basename(new)}")
         return {"FINISHED"}
 
 
@@ -1825,7 +1798,7 @@ def _finish_anim(job):
 
 
 class GAS_OT_new_task_file(bpy.types.Operator):
-    """Create the RIG file (copy of this MDL) or an ANIM file (links the latest RIG)"""
+    """Open the task's work file, or create it: RIG starts as a copy of the MDL file, ANIM links the RIG"""
     bl_idname = "gameart.new_task_file"
     bl_label = "New Task File"
 
@@ -1839,10 +1812,13 @@ class GAS_OT_new_task_file(bpy.types.Operator):
         name = data["name"]
         engine = context.scene.get("gas_engine", "UE5")
         existing = latest_task_file(asset_dir, name, self.task)
-        version = 1
-        if existing:
-            version = int(VERSION_RE.search(existing).group(1)) + 1
-        target = task_file(asset_dir, name, self.task, version)
+        if existing:                   # one file per task: open it instead of making another
+            if bpy.data.filepath and bpy.data.is_dirty:
+                bpy.ops.wm.save_mainfile()
+            if os.path.normcase(existing) != os.path.normcase(bpy.data.filepath):
+                bpy.ops.wm.open_mainfile(filepath=existing)
+            return {"FINISHED"}
+        target = task_file(asset_dir, name, self.task)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if bpy.data.filepath:
             bpy.ops.wm.save_mainfile()
@@ -1903,7 +1879,7 @@ class GAS_OT_send_to_painter(bpy.types.Operator):
         tex = os.path.join(asset_dir, "TEX")
         bake_dir = os.path.join(tex, TEX_BAKE_DIR)
         pipe_dir = os.path.join(tex, PIPELINE_DIR)
-        exp_dir = os.path.join(tex, TEX_EXPORT_DIR)
+        exp_dir = pc.tex_export_dir(asset_dir)
         for d in (bake_dir, pipe_dir, exp_dir):
             os.makedirs(d, exist_ok=True)
         low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
@@ -1961,7 +1937,7 @@ class GAS_OT_send_to_painter(bpy.types.Operator):
 
 
 class GAS_OT_build_material(bpy.types.Operator):
-    """Build UE5-matching materials from TEX/Export (T_<Set>_BC/_N/_ORM/_E)"""
+    """Build UE5-matching materials from the textures Painter exported (T_<Set>_BC/_N/_ORM/_E)"""
     bl_idname = "gameart.build_material"
     bl_label = "Build Materials"
 
@@ -1972,7 +1948,7 @@ class GAS_OT_build_material(bpy.types.Operator):
             return {"CANCELLED"}
         sets = build_materials_for_asset(asset_dir, context.scene.get("gas_use_ao", False))
         if not sets:
-            self.report({"WARNING"}, "No T_<Set>_BC/_N/_ORM textures in TEX/Export yet")
+            self.report({"WARNING"}, "No T_<Set>_BC/_N/_ORM textures exported from Painter yet (save in Painter)")
             return {"CANCELLED"}
         self.report({"INFO"}, "Materials built: " + ", ".join(sets))
         return {"FINISHED"}
@@ -2034,7 +2010,6 @@ class GAS_PT_panel(bpy.types.Panel):
             box.operator("gameart.link_asset", icon="LINKED")
             if this_task == "LAYOUT":
                 box.operator("gameart.update_blockout_guide", icon="FILE_REFRESH")
-            box.operator("gameart.version_up", icon="FILE_TICK")
             return
 
         asset_dir, data = current_asset()
@@ -2054,7 +2029,6 @@ class GAS_PT_panel(bpy.types.Panel):
             r.label(text=t)
             st = info.get("status", "not_started")
             r.operator_menu_enum("gameart.set_status", "status", text=labels.get(st, st)).task = t
-        box.operator("gameart.version_up", icon="FILE_TICK")
 
         cat = category(data.get("category", ""))
         if cat[4]:
@@ -2114,7 +2088,6 @@ classes = (
     GAS_OT_update_blockout_guide,
     GAS_OT_link_asset,
     GAS_OT_reload_refs,
-    GAS_OT_version_up,
     GAS_OT_set_status,
     GAS_OT_apply_engine,
     GAS_OT_export_mesh,

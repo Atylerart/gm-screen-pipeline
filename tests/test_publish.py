@@ -52,8 +52,8 @@ def ws(tmp_path, monkeypatch):
 
 def test_task_of_path(ws):
     root, asset = ws
-    assert pub.task_of_path(root, os.path.join(asset, "MDL", "Crate_MDL_v003.blend")) == (asset, "MDL")
-    assert pub.task_of_path(root, os.path.join(asset, "TEX", "Export", "T_Crate_BC.png")) == (asset, "TEX")
+    assert pub.task_of_path(root, os.path.join(asset, "MDL", "Crate_MDL.blend")) == (asset, "MDL")
+    assert pub.task_of_path(root, os.path.join(asset, "TEX", "Crate.spp")) == (asset, "TEX")
     assert pub.task_of_path(root, os.path.join(asset, "Publish", "MDL", "Crate_MDL.blend")) == ("", "")
     assert pub.task_of_path(root, os.path.join(asset, "asset.json"))[1] == ""
     assert pub.publish_base(root, asset) == os.path.join(asset, "Publish")
@@ -87,8 +87,10 @@ def test_texture_validation(tmp_path):
 def test_trigger_queue_and_tex_publish(ws, monkeypatch):
     root, asset = ws
     for m in ("BC", "N", "ORM"):
-        png(os.path.join(asset, "TEX", "Export", f"T_Crate_{m}.png"), 32, 32)
-    # The artist checks in the textures (cs:1); Plastic runs the trigger.
+        png(os.path.join(pc.tex_export_dir(asset), f"T_Crate_{m}.png"), 32, 32)
+    with open(os.path.join(asset, "TEX", "Crate.spp"), "wb") as f:
+        f.write(b"spp")
+    # The artist checks in the Painter project (cs:1); Plastic runs the trigger.
     cs = plastic.checkin([os.path.join(asset, "TEX")], "Crate textures")
     assert cs == 1
     spawned = []
@@ -118,11 +120,11 @@ def test_trigger_queue_and_tex_publish(ws, monkeypatch):
 def test_failed_validation_keeps_previous(ws, monkeypatch):
     root, asset = ws
     for m in ("BC", "N", "ORM"):
-        png(os.path.join(asset, "TEX", "Export", f"T_Crate_{m}.png"), 32, 32)
+        png(os.path.join(pc.tex_export_dir(asset), f"T_Crate_{m}.png"), 32, 32)
     monkeypatch.setattr(publisher, "update_unreal", lambda *a, **k: (True, [], ""))
     publisher.publish_task(root, asset, "TEX", None)
     assert pub.current_version(root, asset, "TEX") == 1
-    png(os.path.join(asset, "TEX", "Export", "T_Crate_BC.png"), 30, 32)       # broken
+    png(os.path.join(pc.tex_export_dir(asset), "T_Crate_BC.png"), 30, 32)       # broken
     res = publisher.publish_task(root, asset, "TEX", None)
     assert not res["ok"]
     assert pub.current_version(root, asset, "TEX") == 1                        # old publish stays live
@@ -132,7 +134,7 @@ def test_failed_validation_keeps_previous(ws, monkeypatch):
 
 def test_locks(ws, monkeypatch):
     root, asset = ws
-    f = os.path.join(asset, "MDL", "Crate_MDL_v001.blend")
+    f = os.path.join(asset, "MDL", "Crate_MDL.blend")
     os.makedirs(os.path.dirname(f), exist_ok=True)
     open(f, "wb").write(b"x")
     assert plastic.checkout(f)[0]
@@ -183,7 +185,9 @@ def test_unreal_waits_on_lock(ws, tmp_path, monkeypatch):
 def test_catch_up(ws, monkeypatch):
     root, asset = ws
     assert publisher.catch_up(root) == 0          # first look: remembers where it is
-    png(os.path.join(asset, "TEX", "Export", "T_Crate_BC.png"), 32, 32)
+    png(os.path.join(pc.tex_export_dir(asset), "T_Crate_BC.png"), 32, 32)
+    with open(os.path.join(asset, "TEX", "Crate.spp"), "wb") as f:
+        f.write(b"spp")
     plastic.checkin([os.path.join(asset, "TEX")], "tex")
     assert publisher.catch_up(root) == 1
     assert publisher.catch_up(root) == 0          # not twice
@@ -208,7 +212,7 @@ def test_live_push_undone_restores_publish(ws, tmp_path, monkeypatch):
     src.write_bytes(b"m")
     pub.create(root, asset, "MDL", [("SM_Crate.fbx", str(src), "mesh")])
     # Austin edits MDL (checked out) and his Blender pushed it live to his Unreal
-    mdl = os.path.join(asset, "MDL", "Crate_MDL_v001.blend")
+    mdl = os.path.join(asset, "MDL", "Crate_MDL.blend")
     open(mdl, "wb").write(b"x")
     plastic.checkout(mdl)
     pc.write_json(os.path.join(publisher.rt.app_data_dir(), publisher.LIVE_FILE),

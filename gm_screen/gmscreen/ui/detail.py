@@ -241,8 +241,8 @@ class DetailPanel(QWidget):
             bits = [e.type_label(), f"used in {n} effect{'s' if n != 1 else ''}"]
         elif e.type == "asset":
             bits = [pc.category(e.category)[1], e.mesh_type, e.data.get("engine_name", ""),
-                    f"{e.data.get('texture_size', '')} px", e.data.get("environment") and f"Unique to {e.data['environment']}"
-                    or "Library"]
+                    f"{e.data.get('texture_size', '')} px", e.data.get("environment") and f"Only in {e.data['environment']}"
+                    or "Shared asset"]
         else:
             n = sum(1 for a in project.assets.values() if a.data.get("environment") == e.name)
             bits = ["Environment", f"{n} unique asset(s)"]
@@ -305,8 +305,11 @@ class DetailPanel(QWidget):
                 short = "Unreal: " + latest
             else:
                 latest = e.latest_file(k)
-                m = (pc.VFX_ASSET_VERSION_RE if e.vfx else pc.VERSION_RE).search(latest or "")
-                short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file"
+                if e.vfx:
+                    m = pc.VFX_ASSET_VERSION_RE.search(latest or "")
+                    short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file yet"
+                else:
+                    short = os.path.basename(latest) if latest else "no file yet"
             publine = "" if e.vfx or in_ue else publish_line(e.data, k)
             name = label(f"<b>{e.task_code(k)}</b> <span style='color:#a1a1aa'>{e.task_label(k)}</span><br>"
                          f"<span style='color:#71717a'>{short}</span>")
@@ -338,7 +341,7 @@ class DetailPanel(QWidget):
             elif k == "TEX":
                 menu.addAction("Open in Painter", lambda k=k: self.actions.open_task(self.entity, k, "painter"))
                 menu.addAction("Open in Designer", lambda k=k: self.actions.open_task(self.entity, k, "designer"))
-                menu.addAction("Open TEX/Export folder", lambda: open_path(os.path.join(self.entity.dir, "TEX", "Export")))
+                menu.addAction("Open exported textures folder", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))
             else:
                 menu.addAction("Open latest in Blender", lambda k=k: self.actions.open_task(self.entity, k))
             if not in_ue:

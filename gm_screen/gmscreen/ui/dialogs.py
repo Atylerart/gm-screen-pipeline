@@ -22,7 +22,7 @@ class NewAssetDialog(QDialog):
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.name = QLineEdit(placeholderText="e.g. Crate_Wood_A")
-        self.dest = ChoiceCombo([("", "Library")] + [(e.name, f"Unique to {e.name}") for e in
+        self.dest = ChoiceCombo([("", "Shared asset (Assets folder)")] + [(e.name, f"Only in {e.name}") for e in
                                                      sorted(project.envs.values(), key=lambda e: e.name)])
         self.dest.set_value(env)
         self.cat = ChoiceCombo([(c[0], c[1]) for c in pc.CATEGORIES])
@@ -113,10 +113,10 @@ class NewAssetDialog(QDialog):
         if pc.category(v["cat"])[4]:
             lines.append(f"Engine name: {pc.engine_asset_name(v['name'] or '<Name>', v['mesh_type'])}")
             if v["build"]:
-                lines.append(f"Blender (background): MDL/{v['name'] or '<Name>'}_MDL_v001.blend with "
+                lines.append(f"Blender (background): MDL/{v['name'] or '<Name>'}_MDL.blend with "
                              f"collections, scale reference and refs")
         if refs:
-            lines.append(f"Copy {len(refs)} reference image(s) to 00_Ref")
+            lines.append(f"Copy {len(refs)} reference image(s) to Ref")
         if err:
             lines.insert(0, f"<span style='color:#ef4444'><b>{err}</b></span>")
         self.review.setText("<br>".join(lines))
@@ -167,10 +167,10 @@ class NewEnvDialog(QDialog):
         if not err and os.path.exists(d):
             err = "Environment already exists"
         tasks = ", ".join(t[1] for t in pc.ENV_TASKS)
-        lines = [f"<b>Will create:</b> {d}", "Folders: Blockout, Layout, Unique, 00_Ref, Export",
+        lines = [f"<b>Will create:</b> {d}", "Folders: Blockout, Layout, Assets, Ref",
                  f"environment.json with the tasks {tasks}"]
         if self.build.isChecked():
-            lines.append(f"Blender (background): Blockout/{n or '<Name>'}_Blockout_v001.blend")
+            lines.append(f"Blender (background): Blockout/{n or '<Name>'}_Blockout.blend")
         lines.append("Set Dressing, Lighting and Polish open the environment's level in Unreal.")
         if err:
             lines.insert(0, f"<span style='color:#ef4444'><b>{err}</b></span>")

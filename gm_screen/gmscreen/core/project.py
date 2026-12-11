@@ -240,7 +240,7 @@ class Entity:
         return sorted(vs, key=lambda x: (x[0], (self.file_info(x[1]) or (0, 0))[0]))[-1][1]
 
     def texture_sets(self):
-        """{set_name: {map: path}} from TEX/Export (game assets)."""
+        """{set_name: {map: path}} from the texture export folder (game assets)."""
         if self._tex_sets is None:
             return {} if self.vfx else pc.texture_sets(self.dir)
         return self._tex_sets
@@ -357,7 +357,7 @@ class Entity:
                 out = [(v, p, "blend") for v, p in self._game_versions(folder, ents, task, "blend")]
             self._versions[task] = out
         if not self.vfx:
-            efolder, eents = sub("TEX", pc.TEX_EXPORT_DIR) if entries.folder("TEX") else (None, None)
+            efolder, eents = sub(pc.LOCAL_DIR, "Textures") if entries.folder(pc.LOCAL_DIR) else (None, None)
             sets = {}
             for name, p in sorted(files(efolder, eents, lambda n: bool(pc.TEX_FILE_RE.match(n)))):
                 m = pc.TEX_FILE_RE.match(name)
@@ -374,17 +374,26 @@ class Entity:
         return self
 
     def _game_versions(self, folder, ents, task, ext):
-        """[(version, path)] for <name>_<task>_v###.<ext> (pipeline_core.versions), from a listing."""
-        prefix = f"{self.name}_{task}_".lower()
+        """[(version, path)] like pipeline_core.versions, from a listing: <name>_<task>.<ext> (the work file,
+        version CURRENT_VERSION) and layout 1 <name>_<task>_v###.<ext> files."""
+        stem = f"{self.name}_{task}".lower()
         out = []
         for en in (ents or {}).values():
             low = en.name.lower()
-            if not en.is_dir and low.startswith(prefix) and low.endswith("." + ext):
+            if en.is_dir:
+                continue
+            if low == f"{stem}.{ext}":
+                v = pc.CURRENT_VERSION
+            elif low.startswith(stem + "_") and low.endswith("." + ext):
                 m = pc.VERSION_RE.search(en.name)
-                if m:
-                    p = os.path.join(folder, en.name)
-                    self._files[p] = (en.mtime, en.size)
-                    out.append((int(m.group(1)), p))
+                if not m:
+                    continue
+                v = int(m.group(1))
+            else:
+                continue
+            p = os.path.join(folder, en.name)
+            self._files[p] = (en.mtime, en.size)
+            out.append((v, p))
         return sorted(out)
 
 
@@ -533,7 +542,7 @@ class Project:
         return out
 
     def _scan_entity_folder(self, kind, folder, lister):
-        """[Entity] in one folder; an environment folder also yields its unique assets (Unique/<Asset>)."""
+        """[Entity] in one folder; an environment folder also yields its own assets (Assets/<Asset>)."""
         ents = lister(folder)
         if ents is None:
             return []

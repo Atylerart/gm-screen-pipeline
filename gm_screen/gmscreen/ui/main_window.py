@@ -19,6 +19,7 @@ from .dialogs import (CastDialog, NewAssetDialog, NewEnvDialog, NewProjectDialog
 from .scanner import Scanner
 from .settings_dialog import SettingsDialog
 from .shots import ShotDetail, ShotsPage
+from .notices import JobTray, NoticeBar
 from .widgets import JobDialog, ThumbCache, button, label
 
 POLL_MS = (3000, 10000, 30000, 60000)   # change checks: more often on fast drives
@@ -102,6 +103,8 @@ class MainWindow(QMainWindow):
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
         wl.setContentsMargins(14, 12, 14, 12)
+        self.notices = NoticeBar()
+        wl.addWidget(self.notices)
         wl.addWidget(self.stack)
         h.addWidget(wrap, 1)
         self.setCentralWidget(central)
@@ -154,6 +157,8 @@ class MainWindow(QMainWindow):
 
         self._menus()
         self.status_label = QLabel()
+        self.jobs = JobTray(self.notices)
+        self.statusBar().addWidget(self.jobs)
         self.statusBar().addPermanentWidget(self.status_label)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
@@ -849,7 +854,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ game environments
     def _open_env_task(self, e, task):
-        """Blockout / Layout: the latest .blend (none yet: build v001 in background Blender). Set Dressing,
+        """Blockout / Layout: the latest .blend (none yet: build it in background Blender). Set Dressing,
         Lighting, Polish: the environment's level in Unreal."""
         if e.task_app(task) == "unreal":
             self.open_env_level(e, task)
@@ -858,7 +863,7 @@ class MainWindow(QMainWindow):
         if f:
             self.open_file(f, e, task)
             return
-        out = pc.env_task_file(e.dir, e.name, task, 1)
+        out = pc.env_task_file(e.dir, e.name, task)
         extra = ""
         if task == "LAYOUT":
             blk = e.latest_file("BLOCKOUT")
@@ -875,7 +880,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, "Set the Blender path in Settings first.")
             return
         addon = self.settings.data.get("addon_dev_path", "")
-        out = pc.env_task_file(e.dir, e.name, task, 1)
+        out = pc.env_task_file(e.dir, e.name, task)
 
         def work(log, cancelled):
             return jobs.build_env_scene(self.settings, e, log, cancelled, addon, task=task)

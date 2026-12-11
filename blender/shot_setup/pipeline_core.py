@@ -20,21 +20,32 @@ import re
 import sys
 from datetime import datetime, timezone
 
-CORE_VERSION = 3
+CORE_VERSION = 4
 SCHEMA_VERSION = 1
 
 BLENDER_PROJECT_MARKER = ".blender_project"
-LIBRARY_DIR = "Library"
+# Game project layout 2 (GM's Screen 1.6). Layout 1 names are kept below for the Upgrade project step.
+LAYOUT_VERSION = 2
+LIBRARY_DIR = "Assets"                   # <root>/Assets/<Category>/<Asset>: the asset work folders
 ENV_DIR = "Environments"
 ENV_BLOCKOUT_DIR = "Blockout"
 ENV_LAYOUT_DIR = "Layout"
-ENV_UNIQUE_DIR = "Unique"
+ENV_UNIQUE_DIR = "Assets"                # <Env>/Assets/<Asset>: assets used only in this environment
 ASSET_JSON = "asset.json"
 ENV_JSON = "environment.json"
-REF_DIR = "00_Ref"
-EXPORT_DIR = "Export"
+REF_DIR = "Ref"
+LOCAL_DIR = ".local"                     # per-person output (exports for Live in Unreal); never checked in
+EXPORT_DIR = LOCAL_DIR + "/Export"       # relative to the asset folder (also used as Blender //../.local/Export)
 TEX_BAKE_DIR = "Bake"
-TEX_EXPORT_DIR = "Export"
+TEX_EXPORT_DIR = "../" + LOCAL_DIR + "/Textures"   # relative to TEX/: Painter's T_ texture exports
+PUBLISH_DIR = "Publish"
+# Layout 1 (GM's Screen 1.0-1.5)
+OLD_LIBRARY_DIR = "Library"
+OLD_ENV_UNIQUE_DIR = "Unique"
+OLD_REF_DIR = "00_Ref"
+OLD_EXPORT_DIR = "Export"
+OLD_TEX_EXPORT_DIR = "Export"
+CURRENT_VERSION = 1_000_000              # sort key of an unversioned work file (newer than any _v### file)
 TEX_DESIGNER_DIR = "Designer"
 PIPELINE_DIR = ".pipeline"
 THUMBNAIL_FILE = "thumbnail.png"
@@ -279,26 +290,49 @@ def find_asset_dir(path):
     return None
 
 
-def task_file(asset_dir, name, task, version=1, ext="blend"):
-    return os.path.join(asset_dir, TASK_DIRS[task], f"{name}_{task}_v{version:03d}.{ext}")
+def tex_export_dir(asset_dir):
+    """Folder of the T_<Set>_<Map> textures Painter exports for this asset (per person, not checked in)."""
+    return os.path.normpath(os.path.join(asset_dir, "TEX", TEX_EXPORT_DIR))
+
+
+def export_dir(asset_dir):
+    """Per-person mesh/animation exports (Live in Unreal, Push now). Not checked in: Publish is the team's copy."""
+    return os.path.normpath(os.path.join(asset_dir, EXPORT_DIR))
+
+
+def task_file(asset_dir, name, task, version=None, ext="blend"):
+    """The work file of a task: <Task>/<Name>_<Task>.<ext>. One file per task; Plastic keeps its history.
+    version is ignored (layout 1 had _v### files; see versions())."""
+    return os.path.join(asset_dir, TASK_DIRS[task], f"{name}_{task}.{ext}")
 
 
 def painter_project(asset_dir, name):
     return os.path.join(asset_dir, "TEX", f"{name}.spp")
 
 
-def versions(asset_dir, name, task, ext="blend"):
-    """[(version, path)] sorted ascending, for <name>_<task>_v###.<ext> in the task folder."""
-    folder = os.path.join(asset_dir, TASK_DIRS[task])
+def versions(asset_dir, name, task, ext="blend", folder=None, stem=None):
+    """[(version, path)] sorted ascending: the work file <name>_<task>.<ext> (version CURRENT_VERSION) and any
+    layout 1 <name>_<task>_v###.<ext> files still in the folder (projects not upgraded yet)."""
+    folder = folder or os.path.join(asset_dir, TASK_DIRS[task])
+    stem = (stem or f"{name}_{task}").lower()
     out = []
     if os.path.isdir(folder):
-        prefix = f"{name}_{task}_".lower()
         for f in os.listdir(folder):
-            if f.lower().startswith(prefix) and f.lower().endswith("." + ext):
+            low = f.lower()
+            if low == f"{stem}.{ext}":
+                out.append((CURRENT_VERSION, os.path.join(folder, f)))
+            elif low.startswith(stem + "_") and low.endswith("." + ext):
                 m = VERSION_RE.search(f)
                 if m:
                     out.append((int(m.group(1)), os.path.join(folder, f)))
     return sorted(out)
+
+
+def version_label(version, path=""):
+    """What the UI shows for a work file: "v003" for layout 1 files, else the file name."""
+    if version and version < CURRENT_VERSION:
+        return f"v{version:03d}"
+    return os.path.basename(path) if path else "current"
 
 
 def latest_task_file(asset_dir, name, task, ext="blend"):
@@ -320,21 +354,19 @@ def next_version_path(path):
 
 
 def asset_folders(cat_id, mesh_type):
-    folders = [REF_DIR, EXPORT_DIR]
+    folders = [REF_DIR]
     for t in tasks_for(cat_id, mesh_type):
         folders.append(TASK_DIRS[t])
     if "TEX" in tasks_for(cat_id, mesh_type):
-        folders += [f"TEX/{TEX_BAKE_DIR}", f"TEX/{TEX_EXPORT_DIR}", f"TEX/{PIPELINE_DIR}"]
+        folders += [f"TEX/{TEX_BAKE_DIR}", f"TEX/{PIPELINE_DIR}"]
     if cat_id == "Material":
         folders.append(f"TEX/{TEX_DESIGNER_DIR}")
-    if mesh_type.upper() == "SKELETAL":
-        folders.append(f"{EXPORT_DIR}/Anim")
     return folders
 
 
 def texture_sets(asset_dir):
-    """{set_name: {map: path}} from TEX/Export."""
-    d = os.path.join(asset_dir, "TEX", TEX_EXPORT_DIR)
+    """{set_name: {map: path}} from the texture export folder (tex_export_dir)."""
+    d = tex_export_dir(asset_dir)
     sets = {}
     if os.path.isdir(d):
         for f in sorted(os.listdir(d)):
@@ -434,10 +466,16 @@ def migrate_env_json(data):
     return changed
 
 
-def env_task_file(env_dir, name, task, version=1):
-    """Blender work file of an environment task: <Env>/<Folder>/<Env>_<Label>_v###.blend (Blockout, Layout)."""
+def env_task_file(env_dir, name, task, version=None):
+    """Blender work file of an environment task: <Env>/<Folder>/<Env>_<Label>.blend (Blockout, Layout)."""
     t = env_task(task)
-    return os.path.join(env_dir, t[2] or task, f"{name}_{t[1].replace(' ', '')}_v{version:03d}.blend")
+    return os.path.join(env_dir, t[2] or task, f"{name}_{t[1].replace(' ', '')}.blend")
+
+
+def env_versions(env_dir, name, task):
+    t = env_task(task)
+    return versions(env_dir, name, task, "blend", folder=os.path.join(env_dir, t[2] or task),
+                    stem=f"{name}_{t[1].replace(' ', '')}")
 
 
 def create_asset_folders(root, name, cat_id, mesh_type, env="", tex_size=2048, user=None,
@@ -468,7 +506,7 @@ def create_env_folders(root, name, user=None, description="", assignee=""):
     d = env_dir_for(root, name)
     if os.path.exists(d):
         raise FileExistsError(d)
-    for sub in (ENV_BLOCKOUT_DIR, ENV_LAYOUT_DIR, ENV_UNIQUE_DIR, REF_DIR, EXPORT_DIR):
+    for sub in (ENV_BLOCKOUT_DIR, ENV_LAYOUT_DIR, ENV_UNIQUE_DIR, REF_DIR):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     write_json(os.path.join(d, ENV_JSON), new_env_json(name, user, description, assignee))
     return d

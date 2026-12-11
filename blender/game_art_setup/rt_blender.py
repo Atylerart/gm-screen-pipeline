@@ -4,7 +4,7 @@
   GM's Screen send commands here (open an asset's task file, adopt an Unreal asset into the library, sync a level).
 - Push to UE5: export and reimport in place in the open Unreal Editor (optionally on every save).
 - Sync Level with UE5: three-way merge between this environment file and its Unreal level, with a review list.
-- Blender asset library: <project>/AssetLibrary mirrors the Unreal Content Browser (meshes, Blueprints).
+- Blender asset library: <project>/.pipeline/BlenderAssetLibrary.blend mirrors the Unreal Content Browser (meshes, Blueprints).
 
 Shared, app-neutral rules live in roundtrip.py and levelsync.py (copies of GM's Screen's files).
 """
@@ -35,7 +35,6 @@ PART_PROP = "gms_part"          # child objects that draw a proxy (not synced, n
 PROXY_PROP = "gms_proxy"
 UE_MESH_PREFIX = "UE:"          # mesh datablocks imported from Unreal (proxy geometry)
 EXCLUDED_COLLECTIONS = {"Ref", "Blockout_Guide"}
-LIB_FILE_SUFFIX = "_Library.blend"
 
 
 def G():
@@ -407,7 +406,7 @@ def category_items(self, context):
 def env_items(self, context):
     root = _pending_adopt.get("root", "")
     envs = G().list_envs(root) if root else []
-    return [("", "(Library)", "Shared library asset")] + [(e, e, f"Unique to {e}") for e in envs]
+    return [("", "(Shared)", "Shared asset in the Assets folder")] + [(e, e, f"Only in {e}") for e in envs]
 
 
 class GAS_OT_rt_adopt(bpy.types.Operator):
@@ -1576,18 +1575,25 @@ def library_dir(root):
 
 
 def library_file(root):
-    name = re.sub(r"[^A-Za-z0-9_]", "_", rt.project_name(root)) or "Project"
-    return os.path.join(library_dir(root), name + LIB_FILE_SUFFIX)
+    """<project>/.pipeline/BlenderAssetLibrary.blend (generated; never edit it by hand)."""
+    return os.path.join(library_dir(root), rt.LIBRARY_FILE)
 
 
 def ensure_asset_library(root):
-    """Register <project>/AssetLibrary in Blender's Preferences > File Paths > Asset Libraries (Link)."""
+    """Register <project>/.pipeline (the generated asset library) in Blender's Preferences > File Paths > Asset Libraries (Link)."""
     if bpy.app.background or not root:
         return
     d = library_dir(root)
     if not os.path.isdir(d):
         return
     libs = bpy.context.preferences.filepaths.asset_libraries
+    old = os.path.normcase(os.path.normpath(os.path.join(root, rt.OLD_LIBRARY_DIR)))
+    for lib in list(libs):         # layout 1 library folder (moved by Upgrade project): drop its entry
+        if os.path.normcase(os.path.normpath(bpy.path.abspath(lib.path))) == old and not os.path.isdir(old):
+            try:
+                libs.remove(lib)
+            except Exception:
+                pass
     for lib in libs:
         if os.path.normcase(os.path.normpath(bpy.path.abspath(lib.path))) == os.path.normcase(os.path.normpath(d)):
             return
@@ -1727,7 +1733,7 @@ def render_preview(coll, png):
 
 
 def build_library(root):
-    """Background job: (re)build <project>/AssetLibrary/<Project>_Library.blend from the manifest Unreal wrote.
+    """Background job: (re)build <project>/.pipeline/BlenderAssetLibrary.blend from the manifest Unreal wrote.
     Every asset is a collection marked as asset, in a catalog named after its Content Browser folder; it holds
     gms_ref so level sync knows which Unreal asset an instance is."""
     lib_dir = library_dir(root)

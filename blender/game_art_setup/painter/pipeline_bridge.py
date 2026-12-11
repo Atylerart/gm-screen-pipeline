@@ -12,7 +12,7 @@ What it does
   names, save as TEX/<Asset>.spp. If that .spp exists it is opened and its mesh
   reloaded (strokes preserved) and the bake re-run.
 - Saving the project (Ctrl+S) exports T_<TextureSet>_BC / _N / _ORM (+ _E when
-  the set has an Emissive channel) to TEX/Export and writes
+  the set has an Emissive channel) to <asset>/.local/Textures and writes
   TEX/.pipeline/last_export.json, which Blender watches to reload textures.
 - File menu: "Pipeline: Export Textures" does the same export on demand.
 
@@ -486,7 +486,7 @@ def _record_live_push(asset_dir):
 def _update_asset_json(job):
     """Record the TEX task in asset.json (same rules as pipeline_core.set_task): file = the .spp,
     status Not Started/Ready -> In Progress. Other fields (assignee etc.) are kept."""
-    asset_dir = os.path.dirname(os.path.dirname(job["export_dir"]))   # <asset>/TEX/Export
+    asset_dir = os.path.dirname(os.path.dirname(job["export_dir"]))   # <asset>/.local/Textures
     path = os.path.join(asset_dir, "asset.json")
     try:
         with open(path, "r", encoding="utf-8") as f:

@@ -11,7 +11,7 @@ from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, user_c
 
 ASSET_COLS = ["Name", "Status", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees", "Updated"]
 ENV_TASK_COLS = {t[3]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
-ENV_COLS = ["Name", "Status"] + [t[3] for t in pc.ENV_TASKS] + ["Assignees", "Unique assets", "Updated"]
+ENV_COLS = ["Name", "Status"] + [t[3] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
 VFX_TASK_COLS = {t[2]: t[0] for t in pc.VFX_ASSET_TASKS}          # column (short code) -> task id
 VFX_COLS = ["Name", "Status", "Type"] + [t[2] for t in pc.VFX_ASSET_TASKS] + ["Used in", "Assignees", "Updated"]
 GAME_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
@@ -76,7 +76,7 @@ class EntityModel(QAbstractTableModel):
             if col in ("Category", "Type"):
                 return e.type_label()
             if col == "Environment":
-                return e.data.get("environment") or "Library"
+                return e.data.get("environment") or "Shared"
             if col in self.task_cols:
                 tid = self.task_cols[col]
                 t = e.task(tid)
@@ -94,7 +94,7 @@ class EntityModel(QAbstractTableModel):
             if col == "Used in":
                 n = len(self.project.used_in(e.key))
                 return n if role == SortRole else (f"{n} effect{'s' if n != 1 else ''}" if n else "")
-            if col == "Unique assets":
+            if col == "Own assets":
                 return sum(1 for a in self.project.assets.values() if a.data.get("environment") == e.name)
             if col == "Updated":
                 return (e.updated or "")[:16].replace("T", " ")

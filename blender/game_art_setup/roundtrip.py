@@ -51,7 +51,9 @@ PAINTER_JOB_ENV = "PIPELINE_PAINTER_JOB"
 ASSET_TAG = "gms.asset"            # Unreal metadata tag: asset folder, relative to the project root
 ROOT_TAG = "gms.root"              # Unreal metadata tag: project name (sanity check)
 IMPORTED_TAG = "gms.imported"      # Unreal metadata tag: time of the last pipeline import (epoch seconds)
-LIBRARY_DIR = "AssetLibrary"       # Blender asset library, generated (see the add-on's library builder)
+LIBRARY_DIR = ".pipeline"           # Blender asset library folder, generated (see the add-on's library builder)
+LIBRARY_FILE = "BlenderAssetLibrary.blend"
+OLD_LIBRARY_DIR = "AssetLibrary"    # layout 1: <root>/AssetLibrary/<Project>_Library.blend
 
 PREF_DEFAULTS = {
     "push_on_save": False,          # Blender: push the asset to Unreal on every save
@@ -353,12 +355,26 @@ def iter_assets(root):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
 
 
+def upgraded_rel_paths(rel):
+    """A project-relative path as written by layout 1 (Library/..., <Env>/Unique/...) and its layout 2 form.
+    Unreal metadata tags written before the upgrade keep working."""
+    rel = rel.replace("\\", "/")
+    out = [rel]
+    parts = rel.split("/")
+    if parts and parts[0] == pc.OLD_LIBRARY_DIR:
+        out.append("/".join([pc.LIBRARY_DIR] + parts[1:]))
+    if len(parts) > 2 and parts[0] == pc.ENV_DIR and parts[2] == pc.OLD_ENV_UNIQUE_DIR:
+        out.append("/".join(parts[:2] + [pc.ENV_UNIQUE_DIR] + parts[3:]))
+    return out
+
+
 def asset_for_ue_path(root, ue_path, tag=""):
     """Asset folder for an Unreal asset path (mesh, material instance, texture, anim), or ""."""
     if tag:
-        d = os.path.normpath(os.path.join(root, tag))
-        if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
-            return d
+        for t in upgraded_rel_paths(tag):
+            d = os.path.normpath(os.path.join(root, t))
+            if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
+                return d
     pkg = ue_path.split(".")[0]
     folder = pkg.rsplit("/", 1)[0]
     for d in iter_assets(root):
@@ -391,17 +407,12 @@ def env_level(root, env_dir):
 
 
 def env_layout_file(env_dir):
-    """The Blender file that mirrors the level: the latest Layout, else the latest Blockout."""
+    """The Blender file that mirrors the level: the Layout file, else the Blockout file."""
     name = os.path.basename(env_dir)
     for task in ("LAYOUT", "BLOCKOUT"):
-        sub = pc.ENV_LAYOUT_DIR if task == "LAYOUT" else pc.ENV_BLOCKOUT_DIR
-        d = os.path.join(env_dir, sub)
-        if not os.path.isdir(d):
-            continue
-        files = [f for f in os.listdir(d) if re.match(rf"^{re.escape(name)}_{sub}_v\d{{3,}}\.blend$", f, re.I)]
-        if files:
-            files.sort(key=lambda f: int(re.search(r"_v(\d+)\.blend$", f, re.I).group(1)))
-            return os.path.join(d, files[-1])
+        f = pc.latest_task_file(env_dir, name, task)
+        if f:
+            return f
     return ""
 
 
@@ -816,7 +827,7 @@ def write_open_job(root, asset_dir):
     path = painter_job_path(asset_dir)
     job = read_json(path, {}) or {}
     job.update({"schema": pc.SCHEMA_VERSION, "asset": name, "spp": os.path.join(tex, f"{name}.spp"),
-                "export_dir": os.path.join(tex, pc.TEX_EXPORT_DIR), "pipeline_dir": os.path.join(tex, pc.PIPELINE_DIR),
+                "export_dir": pc.tex_export_dir(asset_dir), "pipeline_dir": os.path.join(tex, pc.PIPELINE_DIR),
                 "auto_export_on_save": True, "mode": "open", "project_root": root,
                 "texture_size": int(data.get("texture_size", 2048)), "normal_format": "DirectX",
                 "sent": pc.now_iso()})
