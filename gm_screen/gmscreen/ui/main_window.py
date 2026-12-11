@@ -730,6 +730,30 @@ class MainWindow(QMainWindow):
                 text = f"{who}: {r.get('message')}"
             self.notices.show_notice(text, names.get(kind, "info"), key=f"pub:{r.get('dir')}:{r.get('task')}")
 
+    def rollback_task_file(self, e, path, cs, lbl, when, who):
+        """Versions tab: make an older check-in current again (a new check-in; history keeps everything)."""
+        from ..core import plastic
+        r = QMessageBox.question(
+            self, "Roll back",
+            f"Make {e.name} {lbl} the version {who} checked in on {when} (#{cs}) again?\n\n"
+            "• This is a new check-in with the old content. Nothing is lost: newer versions stay in the "
+            "history and you can roll back to them the same way.\n"
+            "• Close the file in Blender / Painter first, and check in or undo any changes you have in it.\n"
+            + ("• The task is published again automatically, so Unreal and the asset library follow." if not e.vfx
+               else ""),
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if r != QMessageBox.Yes:
+            return
+
+        def fn(log, _cancelled):
+            log(f"Rolling back {path} to cs:{cs}")
+            new = plastic.rollback(path, cs, f"Roll back {e.name} {lbl} to #{cs}")
+            log(f"New check-in: cs:{new}" if new else "It was already the same as that version.")
+            return new
+        self.jobs.run(f"Rolling back {e.name} {lbl}", fn,
+                      success_text=f"{e.name} {lbl} is back to the version from {when}.",
+                      on_done=lambda _r: (self.publishing.run_now(), self._after_change(e.key)))
+
     def check_in_task(self, e, task, paths=None, label=None):
         """Task menu: check in this task's files (and its status) so the team gets them."""
         from ..core import plastic

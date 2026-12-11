@@ -1,8 +1,8 @@
 """Right-hand detail panel for an asset or environment: tasks (sub-trackers), versions, notes, info."""
 import os
+import threading
 
-
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget,
@@ -11,11 +11,24 @@ from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QH
 from ..core import pipeline_core as pc
 from ..core import ue
 from ..core.util import open_path
-from .widgets import ChoiceCombo, Pill, button, label, status_choices, status_tip, user_choices
+from .widgets import ChoiceCombo, Pill, button, hbox, label, status_choices, status_tip, user_choices
 
 
 def fmt_time(iso):
     return (iso or "")[:16].replace("T", " ")
+
+
+class _HistoryLoader(QObject):
+    """Reads Plastic histories on a worker thread (cm can take seconds) and hands them to the UI thread."""
+    loaded = Signal(str, list, bool)          # entity key, [(task, label, path, [history])], in Plastic
+
+    def load(self, key, files):
+        def work():
+            from ..core import plastic
+            in_plastic = bool(files) and plastic.enabled(files[0][2])
+            res = [(k, lbl, path, plastic.history(path, 50) if in_plastic else []) for k, lbl, path in files]
+            self.loaded.emit(key, res, in_plastic)
+        threading.Thread(target=work, daemon=True).start()
 
 
 class NotesWidget(QWidget):
@@ -164,13 +177,30 @@ class DetailPanel(QWidget):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(tw)
         self.tabs.addTab(scroll, "Tasks")
-        # Versions
+        # Versions: Plastic check-in history per task (game), or the v### files (VFX)
+        vw = QWidget()
+        vl = QVBoxLayout(vw)
+        vl.setContentsMargins(0, 6, 0, 0)
+        self.versions_note = label("", wrap=True)
+        self.versions_note.setStyleSheet("color:#a1a1aa;")
+        vl.addWidget(self.versions_note)
         self.versions = QTreeWidget()
         self.versions.setHeaderLabels(["File", "Modified", "Size"])
         self.versions.setRootIsDecorated(True)
         self.versions.itemDoubleClicked.connect(self._open_version)
+        self.versions.itemSelectionChanged.connect(self._version_selected)
         self.versions.setColumnWidth(0, 240)
-        self.tabs.addTab(self.versions, "Versions")
+        vl.addWidget(self.versions, 1)
+        self.b_rollback = button("Roll back to this version", self._rollback, tip=(
+            "Make the selected check-in the current version again. This is a new check-in with the old "
+            "content, so nothing is lost: you can roll forward again the same way. The task is published "
+            "again automatically."))
+        self.b_rollback.setEnabled(False)
+        self.b_hist_refresh = button("Refresh", lambda: self._fill_versions(), tip="Read the history again")
+        vl.addLayout(hbox(self.b_rollback, self.b_hist_refresh, stretch_at=2))
+        self._hist = _HistoryLoader(self)
+        self._hist.loaded.connect(self._history_loaded)
+        self.tabs.addTab(vw, "Versions")
         # Notes
         self.notes = NotesWidget()
         self.tabs.addTab(self.notes, "Notes")
@@ -409,6 +439,14 @@ class DetailPanel(QWidget):
         open_path(d)
 
     def _fill_versions(self):
+        self.b_rollback.setEnabled(False)
+        game = not self.entity.vfx
+        self.b_rollback.setVisible(game)
+        self.b_hist_refresh.setVisible(game)
+        if game:
+            return self._fill_history()
+        self.versions_note.setText("Every saved version of each task. Double-click one to open it.")
+        self.versions.setHeaderLabels(["File", "Modified", "Size"])
         self.versions.clear()
         for k, _t in self.entity.tasks():
             if self.entity.task_app(k) == "unreal":
@@ -430,6 +468,80 @@ class DetailPanel(QWidget):
                 top.addChild(it)
             top.setExpanded(True)
 
+    # -------------------------------------------------------------- Plastic history (game projects)
+    def _history_files(self):
+        """[(task id, label, work file)] for the tasks that have a work file here."""
+        out = []
+        for k, _t in self.entity.tasks():
+            if self.entity.task_app(k) == "unreal":
+                continue
+            vs = self.entity.task_versions(k)
+            if vs:
+                out.append((k, self.entity.task_label(k), vs[-1][1]))
+        return out
+
+    def _fill_history(self):
+        self.versions.clear()
+        self.versions.setHeaderLabels(["Check-in", "When", "Who", "Comment"])
+        self.versions.setColumnWidth(0, 150)
+        files = self._history_files()
+        self.versions_note.setText("Reading the check-in history from Plastic…")
+        for k, lbl, path in files:
+            top = QTreeWidgetItem([f"{lbl}", "", "", os.path.basename(path)])
+            top.setToolTip(0, path)
+            self.versions.addTopLevelItem(top)
+        if not files:
+            self.versions_note.setText("No work files yet. Each task's check-ins show here once it has a file.")
+            return
+        self._hist.load(self.entity.key, files)
+
+    def _history_loaded(self, key, results, in_plastic):
+        if not self.entity or key != self.entity.key:
+            return                                         # the selection changed while reading
+        if not in_plastic:
+            self.versions_note.setText(
+                "This project is not in a Plastic workspace, so there is no check-in history. Each task keeps "
+                "one work file; put the project in Plastic to get history and rollback.")
+        else:
+            self.versions_note.setText(
+                "Every check-in of each task's work file, newest first. Select one and click Roll back to "
+                "make it current again. Double-click the task to open its file.")
+        for i in range(self.versions.topLevelItemCount()):
+            top = self.versions.topLevelItem(i)
+            k, lbl, path = results[i][0], results[i][1], results[i][2]
+            hist = results[i][3]
+            top.setData(0, Qt.UserRole, path)
+            top.setText(0, f"{lbl}  ({len(hist)})" if in_plastic else lbl)
+            if in_plastic and not hist:
+                ch = QTreeWidgetItem(["Not checked in yet", "", "", "Use Check in (task menu or Blender) to "
+                                                                    "share it"])
+                ch.setFlags(Qt.ItemIsEnabled)
+                top.addChild(ch)
+            for n, h in enumerate(hist):
+                ch = QTreeWidgetItem([f"#{h['changeset']}" + ("  (current)" if n == 0 else ""),
+                                      fmt_time(h.get("date", "")), h.get("owner", ""), h.get("comment", "")])
+                ch.setData(0, Qt.UserRole + 1, (path, h["changeset"], n == 0, lbl))
+                ch.setToolTip(3, h.get("comment", ""))
+                ch.setToolTip(0, f"Changeset {h['changeset']}" + (": the version you have now" if n == 0 else ""))
+                top.addChild(ch)
+            top.setExpanded(True)
+
+    def _version_selected(self):
+        it = self.versions.currentItem()
+        d = it.data(0, Qt.UserRole + 1) if it else None
+        self.b_rollback.setEnabled(bool(d) and not d[2])
+        self.b_rollback.setToolTip(
+            "Select an older check-in first" if not d or d[2] else
+            f"Make check-in #{d[1]} the current {d[3]} version again (as a new check-in; nothing is lost)")
+
+    def _rollback(self):
+        it = self.versions.currentItem()
+        d = it.data(0, Qt.UserRole + 1) if it else None
+        if not d or d[2]:
+            return
+        path, cs, _cur, lbl = d
+        self.actions.rollback_task_file(self.entity, path, cs, lbl, it.text(1), it.text(2))
+
     def _fill_activity(self):
         self.activity.clear()
         for a in self.project.activity(100, self.entity.key):
@@ -437,6 +549,8 @@ class DetailPanel(QWidget):
                                                            describe_activity(a, short=True)]))
 
     def _open_version(self, item, _col):
+        if item.data(0, Qt.UserRole + 1):
+            return                         # a check-in: select it and use Roll back (opening it is not possible)
         path = item.data(0, Qt.UserRole)
         if path:
             self.actions.open_file(path, self.entity)
