@@ -214,10 +214,14 @@ class MainWindow(QMainWindow):
         self.act_new_env = cm.addAction("New Environment…", self.new_env)
         self.act_new_issue = cm.addAction("New Issue…", lambda: (self.goto_page("dev"), self.dev.new_issue()))
         tm = mb.addMenu("&Tools")
+        tm.addAction("Search this page", self.focus_search, QKeySequence.Find)
         tm.addAction("Refresh", self.refresh, QKeySequence.Refresh)
         tm.addAction("My tasks", self.my_tasks, QKeySequence("Ctrl+M"))
         tm.addAction("Open project folder", lambda: self.project and open_path(self.project.root))
         self.act_open_ue = tm.addAction("Open Unreal project", self.open_ue)
+        vm = mb.addMenu("&Go")
+        for n in range(1, 6):
+            vm.addAction(f"Page {n}", lambda n=n: self.sidebar.setCurrentRow(n), QKeySequence(f"Ctrl+{n}"))
         hm = mb.addMenu("&Help")
         hm.addAction("About", lambda: QMessageBox.about(
             self, APP_NAME, f"{APP_NAME} {APP_VERSION}\npipeline_core v{pc.CORE_VERSION}"))
@@ -251,6 +255,14 @@ class MainWindow(QMainWindow):
             self.dashboard.refresh(self.project)
         elif key == "activity":
             self.activity_page.refresh(self.project)
+
+    def focus_search(self):
+        page = self.pages.get(self._page_key())
+        for w in ([page] + page.findChildren(QWidget)) if page is not None else []:
+            if getattr(w, "search", None) is not None:
+                w.search.setFocus()
+                w.search.selectAll()
+                return
 
     def goto_page(self, key):
         for row in range(self.sidebar.count()):

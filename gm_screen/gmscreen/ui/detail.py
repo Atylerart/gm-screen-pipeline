@@ -156,9 +156,14 @@ class DetailPanel(QWidget):
         self.tasks_grid.setColumnStretch(0, 1)
         tw = QWidget()
         tl = QVBoxLayout(tw)
+        tl.setContentsMargins(0, 6, 0, 0)
         tl.addWidget(self.tasks_w)
         tl.addStretch(1)
-        self.tabs.addTab(tw, "Tasks")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(tw)
+        self.tabs.addTab(scroll, "Tasks")
         # Versions
         self.versions = QTreeWidget()
         self.versions.setHeaderLabels(["File", "Modified", "Size"])
@@ -197,7 +202,18 @@ class DetailPanel(QWidget):
         self.activity.setColumnWidth(0, 130)
         self.tabs.addTab(self.activity, "Activity")
         lay.addWidget(self.tabs, 1)
-        self.setEnabled(False)
+        self.empty = label("Select something on the left to see its tasks, files and notes.", "Muted", wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.empty, 1)
+        self._content = [self.thumb, self.title, self.status, self.meta, self.b_folder, self.b_ue, self.b_scene,
+                         self.tabs]
+        self._set_empty(True)
+
+    def _set_empty(self, empty):
+        """Nothing selected: show only a short hint (no greyed-out leftovers of the last selection)."""
+        for w in self._content:
+            w.setVisible(not empty)
+        self.empty.setVisible(empty)
 
     # ------------------------------------------------------------------
     def _thumbs_changed(self):
@@ -226,10 +242,10 @@ class DetailPanel(QWidget):
             return
         self._shown_key = key
         self.project, self.entity = project, entity
-        self.setEnabled(entity is not None)
+        self._set_empty(entity is None)
         if entity is None:
             self.title.setText("")
-            self.meta.setText("Select an item")
+            self.meta.setText("")
             self.thumb.clear()
             return
         e = entity
@@ -311,19 +327,21 @@ class DetailPanel(QWidget):
                 else:
                     short = os.path.basename(latest) if latest else "no file yet"
             publine = "" if e.vfx or in_ue else publish_line(e.data, k)
-            name = label(f"<b>{e.task_code(k)}</b> <span style='color:#a1a1aa'>{e.task_label(k)}</span><br>"
-                         f"<span style='color:#71717a'>{short}</span>")
-            name.setToolTip(latest or "")
-            name.setMinimumWidth(10)
+            name = label(f"<b>{e.task_code(k)}</b>&nbsp; {e.task_label(k)}"
+                         f"&nbsp;&nbsp;<span style='color:#71717a'>{short}</span>", wrap=True)
+            name.setToolTip(latest or "No work file yet: Open creates it")
             st = ChoiceCombo(status_choices(self.project.mode))
-            st.setMinimumWidth(130)
+            st.setToolTip("Task status. Not Started → Ready → In Progress → Review → Approved (or Retake: "
+                          "changes asked for). The item's status is worked out from its tasks.")
             st.set_value(t.get("status", "not_started"))
             st.picked.connect(lambda v, k=k: self.actions.set_status([self.entity], k, v))
             us = ChoiceCombo(user_choices(self.project))
-            us.setMinimumWidth(120)
+            us.setToolTip("Who works on this task")
             us.set_value(t.get("assignee", ""))
             us.picked.connect(lambda v, k=k: self.actions.set_assignee([self.entity], k, v))
             open_btn = QPushButton("Open")
+            open_btn.setObjectName("Primary")
+            open_btn.setToolTip("Open the work file in its app (creates it first if there is none yet)")
             open_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k))
             if in_ue:
                 open_btn.setToolTip("Open the environment's level in Unreal")
@@ -356,19 +374,29 @@ class DetailPanel(QWidget):
                                    lambda k=k: self.actions.update_unreal_from_publish(self.entity, k))
                 menu.addAction("Publish the checked-in version now",
                                lambda k=k: self.actions.publish_now(self.entity, k))
-            more = QPushButton("⋯")
-            more.setFixedWidth(30)
+            more = QPushButton("More")
+            more.setToolTip("Other ways to open this task, its folders and its publish")
             more.setMenu(menu)
-            g.addWidget(name, row, 0)
-            g.addWidget(st, row, 1)
-            g.addWidget(us, row, 2)
-            g.addWidget(open_btn, row, 3)
-            g.addWidget(more, row, 4)
+            # Two lines per task so nothing is cut off in a narrow panel: name + file, then the controls.
+            box = QFrame()
+            box.setObjectName("TaskRow")
+            box.setStyleSheet("#TaskRow { background: #232327; border-radius: 6px; }")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(10, 6, 8, 6)
+            bl.setSpacing(4)
+            bl.addWidget(name)
+            ctl = QHBoxLayout()
+            ctl.setSpacing(6)
+            ctl.addWidget(st, 1)
+            ctl.addWidget(us, 1)
+            ctl.addWidget(open_btn)
+            ctl.addWidget(more)
+            bl.addLayout(ctl)
             if publine:
-                row += 1
                 pl = label(publine, wrap=True)
-                pl.setStyleSheet("font-size:11px; margin-bottom:4px;")
-                g.addWidget(pl, row, 0, 1, 5)
+                pl.setStyleSheet("font-size:11px;")
+                bl.addWidget(pl)
+            g.addWidget(box, row, 0)
 
     @staticmethod
     def _open_dir(d):

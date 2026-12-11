@@ -2,9 +2,9 @@
 import os
 from datetime import datetime
 
-from PySide6.QtCore import QDate, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDateEdit, QDoubleSpinBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDateEdit, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QScrollArea,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox,
                                QPlainTextEdit, QPushButton, QSpinBox, QStyle, QStyledItemDelegate, QTabWidget,
                                QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -151,7 +151,7 @@ class ShotsPage(QWidget):
         super().__init__(parent)
         self.thumbs = thumbs
         self.project = None
-        self._collapsed = set()
+        self._expanded = set()           # shots the user opened (all start collapsed)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
@@ -206,8 +206,10 @@ class ShotsPage(QWidget):
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.itemSelectionChanged.connect(lambda: self.selection_changed.emit(self.current()))
         self.tree.itemDoubleClicked.connect(self._double)
-        self.tree.itemCollapsed.connect(lambda it: self._collapsed.add(it.data(0, ObjRole).key))
-        self.tree.itemExpanded.connect(lambda it: self._collapsed.discard(it.data(0, ObjRole).key))
+        self.tree.itemCollapsed.connect(lambda it: self._filtering or self._expanded.discard(it.data(0, ObjRole).key))
+        self.tree.itemExpanded.connect(lambda it: self._filtering or self._expanded.add(it.data(0, ObjRole).key))
+        self._filtering = False
+        self.tree.viewport().installEventFilter(self)
         thumbs.changed.connect(self.tree.viewport().update)
         lay.addWidget(self.tree)
         self.count = label("", "Muted")
@@ -229,7 +231,7 @@ class ShotsPage(QWidget):
             self.tree.addTopLevelItem(top)
             for e in shot.effects:
                 top.addChild(self._item(e))
-            top.setExpanded(shot.key not in self._collapsed)
+            top.setExpanded(shot.key in self._expanded)
         self.tree.setSortingEnabled(True)
         self._apply_filter()
         if cur_key:
@@ -352,6 +354,10 @@ class ShotsPage(QWidget):
                     visible = visible and s.status() == self.f_status.value()
             top.setHidden(not visible)
             shown_shots += visible
+            # A search or filter that matches effects opens their shot; clearing it restores what you had open.
+            self._filtering = True
+            top.setExpanded(bool(visible and (words or effect_filters) and any_child) or s.key in self._expanded)
+            self._filtering = False
         total = self.tree.topLevelItemCount()
         self.count.setText(f"{shown_shots} of {total} shots, {shown_effects} effects shown")
 
@@ -395,9 +401,16 @@ class ShotsPage(QWidget):
         return False
 
     def _double(self, it, _col):
-        obj = it.data(0, ObjRole)
-        if obj.type == "effect":
-            self.open_requested.emit(obj)
+        """Double-click opens or closes a shot's effect list. Tasks open only from the task list on the right."""
+        if it.childCount():
+            it.setExpanded(not it.isExpanded())
+
+    def eventFilter(self, obj, ev):
+        # A click on empty space clears the selection (and the panel on the right).
+        if obj is self.tree.viewport() and ev.type() == QEvent.MouseButtonPress and \
+                not self.tree.itemAt(ev.position().toPoint()):
+            self.tree.clearSelection()
+        return super().eventFilter(obj, ev)
 
     def _menu(self, pos):
         objs = self.selected()
@@ -486,8 +499,18 @@ class ShotDetail(QWidget):
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self._tab_changed)
         lay.addWidget(self.tabs, 1)
+        self.empty = label("Select a shot or an effect on the left to see its tasks, files and notes.", "Muted",
+                           wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.empty, 1)
         thumbs.changed.connect(self._thumbs_changed)
-        self.setEnabled(False)
+        self._set_empty(True)
+
+    def _set_empty(self, empty):
+        """Nothing selected: only a short hint (no greyed-out leftovers of the last selection)."""
+        for w in (self.thumb, self.title, self.status, self.meta, self.tabs):
+            w.setVisible(not empty)
+        self.empty.setVisible(empty)
 
     # ------------------------------------------------------------------ build
     def _clear_layout(self, lay):
@@ -526,7 +549,7 @@ class ShotDetail(QWidget):
             return
         self._shown_key = key
         self.project, self.obj = project, obj
-        self.setEnabled(obj is not None)
+        self._set_empty(obj is None)
         self._building = True
         self._task_thumbs = []
         try:
@@ -753,8 +776,9 @@ class ShotDetail(QWidget):
     def _tasks_tab(self, e):
         w = QWidget()
         outer = QVBoxLayout(w)
-        g = QGridLayout()
-        g.setColumnStretch(1, 1)
+        outer.setContentsMargins(0, 6, 0, 0)
+        g = QVBoxLayout()
+        g.setSpacing(6)
         for row, t in enumerate(pc.SHOT_TASKS):
             tid, tlabel, _rel, _code, app = t
             task = e.task(tid)
@@ -769,17 +793,19 @@ class ShotDetail(QWidget):
             m = pc.SHOT_VERSION_RE.search(latest or "")
             short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file yet"
             derived = " <span style='color:#f59e0b'>(from files)</span>" if task.get("derived") and task["status"] != "not_started" else ""
-            name = label(f"<b>{tlabel}</b>{derived}<br><span style='color:#71717a'>{short}</span>")
+            name = label(f"<b>{tlabel}</b>{derived}&nbsp;&nbsp;<span style='color:#71717a'>{short}</span>", wrap=True)
             name.setToolTip(latest or pc.shot_task_dir(e.dir, tid))
             st = ChoiceCombo(status_choices(pc.MODE_VFX))
-            st.setMinimumWidth(120)
+            st.setToolTip("Task status. Not Started → Ready → In Progress → Review → Approved → Delivered "
+                          "(or Retake: changes asked for).")
             st.set_value(task.get("status", "not_started"))
             st.picked.connect(lambda v, tid=tid: self.actions.set_status([self.obj], tid, v))
             us = ChoiceCombo(user_choices(self.project))
-            us.setMinimumWidth(110)
+            us.setToolTip("Who works on this task")
             us.set_value(task.get("assignee", ""))
             us.picked.connect(lambda v, tid=tid: self.actions.set_assignee([self.obj], tid, v))
             open_btn = QPushButton("Open")
+            open_btn.setObjectName("Primary")
             open_btn.setToolTip(("Open the latest file" if latest else "Create the first version and open it")
                                 + (" in Nuke" if app == "nuke" else " in Blender"))
             open_btn.clicked.connect(lambda _=False, tid=tid: self.actions.open_shot_task(self.obj, tid))
@@ -790,18 +816,35 @@ class ShotDetail(QWidget):
                            lambda tid=tid: self._open_dir(os.path.join(pc.shot_task_dir(e.dir, tid), pc.OUTPUT_DIR)))
             menu.addSeparator()
             menu.addAction("Set thumbnail from image…", lambda tid=tid, th=th: self._set_task_thumb(e, tid))
-            more = QPushButton("⋯")
-            more.setFixedWidth(30)
+            more = QPushButton("More")
+            more.setToolTip("Task folders, Output folder and thumbnail")
             more.setMenu(menu)
-            g.addWidget(th, row, 0)
-            g.addWidget(name, row, 1)
-            g.addWidget(st, row, 2)
-            g.addWidget(us, row, 3)
-            g.addWidget(open_btn, row, 4)
-            g.addWidget(more, row, 5)
+            # Two lines per task so nothing is cut off in a narrow panel.
+            box = QFrame()
+            box.setObjectName("TaskRow")
+            box.setStyleSheet("#TaskRow { background: #232327; border-radius: 6px; }")
+            h = QHBoxLayout(box)
+            h.setContentsMargins(8, 6, 8, 6)
+            h.addWidget(th, 0, Qt.AlignTop)
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.addWidget(name)
+            ctl = QHBoxLayout()
+            ctl.setSpacing(6)
+            ctl.addWidget(st, 1)
+            ctl.addWidget(us, 1)
+            ctl.addWidget(open_btn)
+            ctl.addWidget(more)
+            col.addLayout(ctl)
+            h.addLayout(col, 1)
+            g.addWidget(box)
         outer.addLayout(g)
         outer.addStretch(1)
-        return w
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(w)
+        return scroll
 
     def _open_dir(self, d):
         os.makedirs(d, exist_ok=True)

@@ -1,5 +1,5 @@
 """Asset / environment browser: filter bar, grid and table views, bulk actions."""
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt,
                             Signal)
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHeaderView, QLineEdit,
@@ -236,7 +236,7 @@ class Browser(QWidget):
         cats = [(t[0], t[1]) for t in pc.VFX_ASSET_TYPES] if mode == "vfx" else [(c[0], c[1]) for c in pc.CATEGORIES]
         self.f_cat = ChoiceCombo(cats, allow_any="All types" if mode == "vfx" else "All categories")
         self.f_cat.picked.connect(lambda v: self.proxy.set(category=v))
-        self.f_env = ChoiceCombo([], allow_any="Library + environments")
+        self.f_env = ChoiceCombo([], allow_any="Shared + environment assets")
         self.f_env.picked.connect(lambda v: self.proxy.set(env=v))
         self.f_status = ChoiceCombo(status_choices(pc.MODE_VFX if mode == "vfx" else None), allow_any="Any status")
         self.f_status.picked.connect(lambda v: self.proxy.set(status=v))
@@ -299,7 +299,7 @@ class Browser(QWidget):
             v.setEditTriggers(QAbstractItemView.NoEditTriggers)
             v.setContextMenuPolicy(Qt.CustomContextMenu)
             v.customContextMenuRequested.connect(self._menu)
-            v.doubleClicked.connect(lambda idx: self.open_requested.emit(idx.data(EntityRole)))
+            v.viewport().installEventFilter(self)
             v.selectionModel().selectionChanged.connect(self._sel)
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.table)
@@ -323,8 +323,8 @@ class Browser(QWidget):
         self.model.set_items(project, items)
         self.f_user.set_choices([(u, n, c) for u, n, c in user_choices(project, None)], allow_any="Anyone")
         envs = sorted(project.envs.values(), key=lambda e: e.name.lower())
-        self.f_env.set_choices([("__library__", "Library only")] + [(e.name, e.name) for e in envs],
-                               allow_any="Library + environments")
+        self.f_env.set_choices([("__library__", "Shared assets only")] + [(e.name, e.name) for e in envs],
+                               allow_any="Shared + environment assets")
         if cur:
             self.select_key(cur.key)
 
@@ -353,6 +353,14 @@ class Browser(QWidget):
                 v.scrollTo(idx)
                 return True
         return False
+
+    def eventFilter(self, obj, ev):
+        # A click on empty space clears the selection (and the panel on the right).
+        if ev.type() == QEvent.MouseButtonPress:
+            for v in (self.grid, self.table):
+                if obj is v.viewport() and not v.indexAt(ev.position().toPoint()).isValid():
+                    v.selectionModel().clearSelection()
+        return super().eventFilter(obj, ev)
 
     def _sel(self, *_):
         self.selection_changed.emit(self.current())
