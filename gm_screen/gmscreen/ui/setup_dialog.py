@@ -60,8 +60,8 @@ class SetupCheckDialog(QDialog):
             t.setTextFormat(Qt.RichText)
             g.addWidget(m, i, 0)
             g.addWidget(t, i, 1)
-            if r["fix"] and (not r["ok"] or r["level"] == "info" or r["id"] == "name"):
-                b = QPushButton(r["fix_text"] if not r["ok"] or r["level"] == "info" else "Change")
+            if r["fix"] and (not r["ok"] or r["level"] == "info" or r["id"] in ("name", "vcs")):
+                b = QPushButton(r["fix_text"] if not r["ok"] or r["level"] == "info" or r["id"] == "vcs" else "Change")
                 if not r["ok"] and r["level"] == "required":
                     b.setObjectName("Primary")
                 b.setToolTip("Fix this now. This window stays open and checks again afterwards.")

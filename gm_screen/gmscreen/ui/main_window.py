@@ -1717,6 +1717,12 @@ class MainWindow(QMainWindow):
             ws = plastic.workspace_root(p.root)
             ok, msg = plastic.install_trigger(publisher.app_command(), ws)
             (QMessageBox.information if ok else QMessageBox.warning)(par, "Publish on check-in", msg)
+        elif fix == "vcs" and p:
+            from .vcs_dialog import VcsDialog
+            if VcsDialog(p, par).exec():
+                self.publishing.set_project(p)
+                self.team.set_project(p)
+                self.refresh()
         elif fix == "locks":
             from .settings_dialog import LOCK_RULES_HELP
             QMessageBox.information(par, "Lock rules", LOCK_RULES_HELP)

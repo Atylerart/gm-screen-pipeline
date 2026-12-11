@@ -7,8 +7,8 @@ Each row: {"id", "title", "ok", "level", "detail", "fix", "fix_text"}
 """
 import os
 
+from . import vcs
 from . import integrations, plastic
-from . import pipeline_core as pc
 from . import roundtrip as rt
 
 APPS = [  # (settings key, name, needed in game, needed in vfx, what for)
@@ -78,26 +78,41 @@ def run(settings, project):
             rows.append(_row("uproject", "Unreal project", False, "required",
                              "Choose this project's .uproject so Push to Unreal and levels know where to go.",
                              "settings:uproject", "Choose…"))
-    # Plastic
-    have_cm = plastic.available()
-    rows.append(_row("cm", "Plastic (Unity Version Control)", have_cm, "recommended",
-                     "The cm command line was found." if have_cm else
-                     "Not found. Install the Unity Version Control client to share work, lock files and "
-                     "publish.", "", ""))
-    if have_cm and project is not None:
-        ws = plastic.workspace_root(project.root)
-        rows.append(_row("ws", "Project in a Plastic workspace", bool(ws), "recommended",
-                         f"Workspace: {ws}" if ws else "This project folder is not in a Plastic workspace, so "
-                         "nothing is shared, locked or published.", "", ""))
-        if ws and game:
-            trig = plastic.trigger_installed(ws)
-            rows.append(_row("trigger", "Publish on check-in", trig, "recommended",
-                             "Every check-in publishes, even while GM's Screen is closed." if trig else
-                             "Without it, check-ins are published only while GM's Screen is open.",
-                             "trigger", "Install"))
-            rows.append(_row("locks", "Lock rules", True, "info",
-                             "Can't be checked from here: an org admin sets them once on the Unity dashboard "
-                             "(*.blend, *.spp, *.sbs, *.uasset, *.umap).", "locks", "How?"))
+    # Version control (Plastic for now; core/vcs.py lists the providers)
+    if project is not None:
+        choice = vcs.chosen(project)
+        prov = vcs.provider(choice)
+        if not choice:
+            rows.append(_row("vcs", "Version control", False, "required",
+                             "Choose how this project is shared with the team (Plastic). Without it nothing is "
+                             "shared, locked or published.", "vcs", "Connect…"))
+        elif choice == vcs.NONE:
+            rows.append(_row("vcs", "Version control", True, "recommended",
+                             "Not used for this project (your choice): nothing is shared, locked or published.",
+                             "vcs", "Change…"))
+        elif prov is not None:
+            have = prov.available()
+            ws = prov.workspace(project.root) if have else ""
+            if not have:
+                rows.append(_row("vcs", prov.name, False, "required",
+                                 "This project uses Plastic, but its client (the cm command) isn't installed on "
+                                 "this PC.", "vcs", "Install…"))
+            elif not ws:
+                rows.append(_row("vcs", prov.name, False, "required",
+                                 "This project uses Plastic, but this folder isn't connected to a repository "
+                                 "yet.", "vcs", "Connect…"))
+            else:
+                rows.append(_row("vcs", prov.name, True, "required", f"Connected. Workspace: {ws}", "vcs",
+                                 "Change…"))
+            if ws and game and prov.id == "plastic":
+                trig = plastic.trigger_installed(ws)
+                rows.append(_row("trigger", "Publish on check-in", trig, "recommended",
+                                 "Every check-in publishes, even while GM's Screen is closed." if trig else
+                                 "Without it, check-ins are published only while GM's Screen is open.",
+                                 "trigger", "Install"))
+                rows.append(_row("locks", "Lock rules", True, "info",
+                                 "Can't be checked from here: an org admin sets them once on the Unity dashboard "
+                                 "(*.blend, *.spp, *.sbs, *.uasset, *.umap).", "locks", "How?"))
     return rows
 
 

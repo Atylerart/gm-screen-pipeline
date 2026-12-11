@@ -1,0 +1,245 @@
+"""Connect a project to version control: pick a provider from the list (Plastic for now), then a repository."""
+import os
+import webbrowser
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QVBoxLayout, QWidget)
+
+from ..core import plastic, vcs
+from .widgets import Job, JobDialog
+
+
+class VcsDialog(QDialog):
+    def __init__(self, project, parent=None):
+        super().__init__(parent)
+        self.project = project
+        self.setWindowTitle("Connect to version control")
+        self.resize(640, 520)
+        self._jobs = []
+        lay = QVBoxLayout(self)
+        intro = QLabel("Version control shares this project with the team, keeps every version, and stops two "
+                       "people editing the same file. Choose the system your team uses:")
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+
+        self.list = QListWidget()
+        self.list.setToolTip("The version control systems GM's Screen can work with")
+        self.list.setMaximumHeight(110)
+        for p in vcs.PROVIDERS:
+            it = QListWidgetItem(p.name)
+            it.setData(Qt.UserRole, p.id)
+            it.setToolTip(p.description)
+            self.list.addItem(it)
+        it = QListWidgetItem("None: keep this project on this PC only")
+        it.setData(Qt.UserRole, vcs.NONE)
+        it.setToolTip("Nothing is shared, locked or published. You can connect later from Help > Setup check.")
+        self.list.addItem(it)
+        lay.addWidget(self.list)
+
+        self.desc = QLabel()
+        self.desc.setWordWrap(True)
+        self.desc.setStyleSheet("color:#a1a1aa;")
+        lay.addWidget(self.desc)
+
+        # Plastic panel
+        self.pl = QGroupBox("Plastic (Unity Version Control)")
+        f = QFormLayout(self.pl)
+        self.client = QLabel()
+        self.client.setWordWrap(True)
+        self.get_client = QPushButton("Download Plastic…")
+        self.get_client.setToolTip("Open the Unity Version Control download page. Install it, sign in once, "
+                                   "then click Check again.")
+        self.get_client.clicked.connect(lambda: webbrowser.open(vcs.provider("plastic").install_url))
+        self.recheck = QPushButton("Check again")
+        self.recheck.setToolTip("Look for the Plastic client and your sign-in again")
+        self.recheck.clicked.connect(self._plastic_state)
+        row = QHBoxLayout()
+        row.addWidget(self.client, 1)
+        row.addWidget(self.get_client)
+        row.addWidget(self.recheck)
+        cw = QWidget()
+        cw.setLayout(row)
+        row.setContentsMargins(0, 0, 0, 0)
+        f.addRow("Client:", cw)
+        self.server = QLineEdit()
+        self.server.setPlaceholderText("e.g. myorganization@cloud, or myserver:8087")
+        self.server.setToolTip("Your Plastic server. For Unity Cloud it is <organization>@cloud. Filled in from "
+                               "your Plastic client when it is set up.")
+        load = QPushButton("List repositories")
+        load.setToolTip("Read the repositories on this server")
+        load.clicked.connect(self._load_repos)
+        srow = QHBoxLayout()
+        srow.setContentsMargins(0, 0, 0, 0)
+        srow.addWidget(self.server, 1)
+        srow.addWidget(load)
+        sw = QWidget()
+        sw.setLayout(srow)
+        f.addRow("Server:", sw)
+        self.repo = QComboBox()
+        self.repo.setToolTip("The repository this project goes into. Pick an empty one or make a new one.")
+        new = QPushButton("New repository…")
+        new.setToolTip("Create a new, empty repository on the server for this project")
+        new.clicked.connect(self._new_repo)
+        rrow = QHBoxLayout()
+        rrow.setContentsMargins(0, 0, 0, 0)
+        rrow.addWidget(self.repo, 1)
+        rrow.addWidget(new)
+        rw = QWidget()
+        rw.setLayout(rrow)
+        f.addRow("Repository:", rw)
+        self.checkin = QCheckBox("Check in the project's files now (first check-in)")
+        self.checkin.setChecked(True)
+        self.checkin.setToolTip("Adds every project file to Plastic and checks it in, so the team can get it. "
+                                "Personal folders (.local) are ignored.")
+        f.addRow("", self.checkin)
+        self.connected = QLabel()
+        self.connected.setWordWrap(True)
+        f.addRow("", self.connected)
+        lay.addWidget(self.pl, 1)
+
+        bb = QDialogButtonBox()
+        self.go = bb.addButton("Connect", QDialogButtonBox.AcceptRole)
+        self.go.setObjectName("Primary")
+        self.go.setToolTip("Connect this project folder to the chosen version control")
+        self.go.clicked.connect(self._connect)
+        cancel = bb.addButton("Cancel", QDialogButtonBox.RejectRole)
+        cancel.clicked.connect(self.reject)
+        lay.addWidget(bb)
+
+        self.list.currentItemChanged.connect(self._choice)
+        cur = vcs.chosen(project) or "plastic"
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.UserRole) == cur:
+                self.list.setCurrentRow(i)
+        self._plastic_state()
+
+    # ------------------------------------------------------------------ state
+    def _bg(self, fn, done):
+        job = Job(lambda _log, _c: fn())
+        job.finished.connect(done)
+        job.failed.connect(lambda msg: done({"error": msg}))
+        self._jobs.append(job)
+        job.start()
+
+    def pid(self):
+        it = self.list.currentItem()
+        return it.data(Qt.UserRole) if it else ""
+
+    def _choice(self, *_):
+        pid = self.pid()
+        p = vcs.provider(pid)
+        self.desc.setText(p.description if p else
+                          "This project stays on this PC. Nothing is shared, locked or published.")
+        self.pl.setVisible(pid == "plastic")
+        self.go.setText("Connect" if pid != vcs.NONE else "Use no version control")
+        self._update_go()
+
+    def _update_go(self):
+        if self.pid() != "plastic":
+            self.go.setEnabled(True)
+            return
+        ws = plastic.workspace_root(self.project.root)
+        self.go.setEnabled(bool(plastic.available()) and (bool(ws) or bool(self.repo.currentText().strip())))
+
+    def _plastic_state(self):
+        prov = vcs.provider("plastic")
+        plastic._cm_cache.clear()
+        plastic._me.clear()
+        ws = plastic.workspace_root(self.project.root)
+        if not prov.available():
+            self.client.setText("<b style='color:#ef4444'>Not installed.</b> Install Unity Version Control "
+                                "(Plastic), sign in once, then click Check again.")
+            self.get_client.show()
+            self._update_go()
+            return
+        self.get_client.hide()
+        self.client.setText("Installed. Checking your sign-in…")
+
+        def got(res):
+            me, server = res if isinstance(res, tuple) else ("", "")
+            self.client.setText(f"Installed. Signed in as <b>{me}</b>." if me else
+                                "<b style='color:#f59e0b'>Installed, but not signed in.</b> Open Plastic, sign in "
+                                "once, then click Check again.")
+            if server and not self.server.text().strip():
+                self.server.setText(server)
+                self._load_repos()
+        self._bg(lambda: (plastic.whoami(), prov.default_server()), got)
+        if ws:
+            self.connected.setText(f"<b>Already connected.</b> This folder is the Plastic workspace {ws}. "
+                                   "Click Connect to keep it.")
+            self.checkin.hide()
+        self._update_go()
+
+    def _load_repos(self):
+        server = self.server.text().strip()
+        self.repo.clear()
+        self.repo.addItem("Loading…")
+        self.repo.setEnabled(False)
+
+        def got(res):
+            self.repo.clear()
+            self.repo.setEnabled(True)
+            if isinstance(res, dict):
+                self.repo.setPlaceholderText("Could not list repositories")
+                QMessageBox.warning(self, "Plastic", f"Could not list the repositories:\n{res['error']}")
+            else:
+                self.repo.addItems(res)
+            self._update_go()
+        self._bg(lambda: vcs.provider("plastic").list_repos(server), got)
+
+    def _new_repo(self):
+        server = self.server.text().strip()
+        base = os.path.basename(os.path.normpath(self.project.root))
+        name, ok = QInputDialog.getText(self, "New repository",
+                                        f"Name of the new repository on {server or 'the default server'}:",
+                                        text=base)
+        if not ok or not name.strip():
+            return
+        try:
+            spec = vcs.provider("plastic").create_repo(server, name.strip())
+        except plastic.PlasticError as e:
+            QMessageBox.warning(self, "Plastic", f"Could not create the repository:\n{e}")
+            return
+        self.repo.addItem(spec)
+        self.repo.setCurrentText(spec)
+        self._update_go()
+
+    # ------------------------------------------------------------------ connect
+    def _connect(self):
+        pid = self.pid()
+        if pid == vcs.NONE:
+            vcs.set_choice(self.project, vcs.NONE)
+            self.accept()
+            return
+        prov = vcs.provider(pid)
+        root = self.project.root
+        if prov.workspace(root):
+            vcs.set_choice(self.project, pid)
+            self.accept()
+            return
+        spec = self.repo.currentText().strip()
+        if not spec or spec == "Loading…":
+            return
+        has = prov.repo_has_content(spec)
+        if has is not False:
+            msg = ("That repository already has files in it." if has else
+                   "GM's Screen couldn't tell whether that repository is empty.")
+            if QMessageBox.question(
+                    self, "Repository not empty", msg + "\n\nConnecting a project folder to a repository that "
+                    "holds another project mixes the two. To join a project a teammate already checked in, get it "
+                    "with Plastic into an empty folder and open that folder in GM's Screen instead.\n\n"
+                    "Connect anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+        do_ci = self.checkin.isChecked()
+        def work(log, _cancelled):
+            msg = prov.connect(root, spec, log, check_in=do_ci)
+            log(msg)
+            return {"ok": True, "message": msg}
+        dlg = JobDialog(f"Connecting to {spec}", work, self, auto_close=lambda r: bool(r and r.get("ok")))
+        dlg.exec()
+        res = dlg.result_value or {}
+        if res.get("ok"):
+            vcs.set_choice(self.project, pid)
+            self.accept()

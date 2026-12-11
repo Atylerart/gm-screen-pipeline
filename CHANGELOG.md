@@ -26,7 +26,9 @@ Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.
 - Delete assets and environments (Plastic remove, references cleaned).
 - Check in per task (GM's Screen and Blender, keeps the lock); automatic check-in of tracker data; "N new from the team"
   badge; publish result notices.
-- Setup check with Fix buttons.
+- Setup check with Fix buttons; it stays open while you fix things.
+- Connect to version control from the Setup check: choose the system (Plastic for now), server and repository (or
+  create one); makes the folder a workspace, adds ignore rules and does the first check-in.
 - Show in GM's Screen from Unreal (asset and actor menus) and Blender.
 - Remembered window size, page, splitters, filters and view per project; "Since you were last here"; Activity in plain
   sentences, clickable, with filters.

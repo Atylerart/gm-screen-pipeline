@@ -54,6 +54,34 @@ def main(argv):
     if cmd == "whoami":
         print(me)
         return 0
+    server_file = os.environ.get("FAKE_CM_SERVER", "")
+    if cmd in ("repo", "wk") or (cmd == "find" and "repository" in args):
+        srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else \
+            {"server": "testorg@cloud", "repos": {}}
+        if cmd == "repo" and args[0] in ("ls", "list"):
+            fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--format=")), "{repname}")
+            for name in sorted(srv["repos"]):
+                print(fmt.replace("{repname}", name).replace("{repserver}", srv["server"]))
+            return 0
+        if cmd == "repo" and args[0] in ("mk", "create"):
+            srv["repos"][args[-1]] = srv["repos"].get(args[-1], 0)
+        elif cmd == "wk" and args[0] in ("mk", "create"):
+            name, path, spec = args[1], args[2], args[3]
+            if os.path.isdir(os.path.join(path, ".plastic")):
+                print("The workspace already exists", file=sys.stderr)
+                return 1
+            os.makedirs(os.path.join(path, ".plastic"), exist_ok=True)
+            json.dump({"locks": {}, "checkedout": [], "changesets": [], "triggers": [], "controlled": {},
+                       "repo": spec, "name": name}, open(os.path.join(path, ".plastic", "fake.json"), "w"))
+        elif cmd == "find":
+            spec = next(a for a in args if a.startswith("'")).strip("'")
+            print("0")
+            for i in range(srv["repos"].get(spec.split("@")[0], 0)):
+                print(i + 1)
+            return 0
+        if server_file:
+            json.dump(srv, open(server_file, "w"))
+        return 0
     ws = ws_of(os.getcwd()) or (ws_of(args[0]) if args and os.path.exists(args[0]) else "")
     if cmd == "trigger":
         st = load(ws) if ws else {"triggers": []}

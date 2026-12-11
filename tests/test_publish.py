@@ -321,3 +321,34 @@ def test_delete_asset_from_project(ws):
     binned = os.listdir(os.path.join(root, ".local", "Deleted"))
     assert len(binned) == 1 and binned[0].startswith("Crate_")
     assert key not in p.assets
+
+
+def test_connect_version_control(ws, tmp_path, monkeypatch):
+    """Setup check asks for version control; connecting makes the folder a workspace and checks it in."""
+    import shutil
+    from gmscreen.core import vcs, setupcheck
+    from gmscreen.core.project import Project
+    from gmscreen.core.settings import Settings
+    root, _asset = ws
+    shutil.rmtree(os.path.join(root, ".plastic"))          # a project not in Plastic yet
+    plastic._ws_cache.clear()
+    monkeypatch.setenv("FAKE_CM_SERVER", str(tmp_path / "server.json"))
+    p = Project(root)
+    rows = {r["id"]: r for r in setupcheck.run(Settings(), p)}
+    assert rows["vcs"]["ok"] is False and rows["vcs"]["fix"] == "vcs"
+    prov = vcs.provider("plastic")
+    assert prov.default_server() == ""                       # no repos yet
+    spec = prov.create_repo("testorg@cloud", "Demo")
+    assert spec in prov.list_repos("testorg@cloud")
+    assert prov.repo_has_content(spec) is False
+    msg = prov.connect(root, spec, log=lambda *_: None)
+    assert "changeset 1" in msg
+    assert plastic.workspace_root(root) == root
+    ignore = open(os.path.join(root, "ignore.conf")).read()
+    assert "**/.local" in ignore
+    vcs.set_choice(p, "plastic")
+    rows = {r["id"]: r for r in setupcheck.run(Settings(), Project(root))}
+    assert rows["vcs"]["ok"] is True
+    # choosing "none" also satisfies the check
+    vcs.set_choice(p, vcs.NONE)
+    assert {r["id"]: r for r in setupcheck.run(Settings(), Project(root))}["vcs"]["ok"] is True

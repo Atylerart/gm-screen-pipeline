@@ -137,7 +137,12 @@ until checked in), cleans the references to them, and moves files Plastic does n
 - **Incoming:** the toolbar shows "N new from the team" when the workspace is behind; click to update.
 - **Publish notices:** when a publish finishes, fails or waits on someone, a notice says so.
 - **Setup check** (Help > Setup check, and on project open): your name, app paths, add-ons and plugin, Unreal
-  project, Plastic (`cm`, workspace, trigger, lock rules). Each problem has a Fix button.
+  project, version control, publish trigger, lock rules. Each problem has a Fix button; the window stays open and
+  updates as you fix things.
+- **Connect to version control** (Setup check > Version control > Connect…): pick the system from a list (Plastic
+  now; `core/vcs.py` takes more providers), then the server and repository (or New repository…). It makes the
+  project folder a Plastic workspace, adds the ignore rules (`.local`, staging folders) and can do the first
+  check-in. "None" keeps the project on this PC. The choice is stored in `.gmscreen/project.json` (`vcs`).
 - **Show in GM's Screen:** from Unreal (asset or actor right-click menu) and Blender (Pipeline panel). Brings
   GM's Screen forward on that item, starting it if needed.
 
