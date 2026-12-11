@@ -103,12 +103,16 @@ Default since 1.6.0 (every name below can be changed per project, see below):
 <Project>/
   Assets/<Category>/<Asset>/          asset.json, Ref/, MDL/, TEX/, RIG/, ANIM/, Publish/<TASK>/
   Environments/<Env>/                 environment.json, Ref/, Blockout/, Layout/, Assets/<Asset>/..., Publish/
+  Ref/  Documents/  Story/            project-wide reference, documents and story
   .pipeline/BlenderAssetLibrary.blend the Blender asset library (mirrors Unreal's Content Browser)
   .gmscreen/                          tracker data (project.json, users, notes, issues, activity, layout.json)
   **/.local/                          per-person exports (Live in Unreal, Painter textures); not checked in
 ```
 Work files have one name per task, no version number: `MDL/<Asset>_MDL.blend`, `TEX/<Asset>.spp`,
 `Blockout/<Env>_Blockout.blend`. Plastic keeps the history (detail panel > Versions). VFX projects keep `_v###`.
+
+**Project folders:** `Ref/`, `Documents/` and `Story/` at the project root, for project-wide material. GM's Screen
+creates them (new projects, and on opening older ones); Tools > Open folder opens them. They are renamable too.
 
 **Changing names:** Settings > Folder Layout (Game projects) has a field per folder and file name, a preview, and
 checks (no empty, duplicate or invalid names; the work file, Publish and Unreal link roles cannot be removed, only
@@ -270,8 +274,9 @@ are shown from your work file instead of the publish; the layout is still saved 
 your changes in Plastic, GM's Screen puts your Unreal back to the publish within a minute.
 
 **In GM's Screen:** each task row shows its publish ("Published #3 · austin · date", a warning, "Publish failed", or
-"Waiting on <name>"). The `⋯` menu has Open published files, Update Unreal from the publish, and Publish the checked-in
-version now (only when the task has nothing pending, so nothing unshared is published). Settings > Project > Publishing
+"Waiting on <name>"). The More menu has Check in to Plastic (that publishes), Open published files and Update Unreal from the
+publish. There is no publish button: a failed publish shows a notice with **Try again** (only when the task has
+nothing pending, so nothing unshared is published). Settings > Project > Publishing
 shows whether publishing is on (the project must be in a Plastic workspace, with `cm` installed) and installs the trigger.
 
 ## VFX projects

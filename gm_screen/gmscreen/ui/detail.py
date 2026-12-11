@@ -407,10 +407,8 @@ class DetailPanel(QWidget):
                 if e.type == "asset" and k in ("MDL", "RIG", "ANIM", "TEX") and os.path.isdir(pub_dir):
                     menu.addAction("Update Unreal from the publish",
                                    lambda k=k: self.actions.update_unreal_from_publish(self.entity, k))
-                menu.addAction("Publish the checked-in version now",
-                               lambda k=k: self.actions.publish_now(self.entity, k))
             more = QPushButton("More")
-            more.setToolTip("Check in to Plastic, other ways to open this task, its folders and its publish")
+            more.setToolTip("Check in to Plastic (this also publishes it), other ways to open this task, its folders")
             more.setMenu(menu)
             # Two lines per task so nothing is cut off in a narrow panel: name + file, then the controls.
             box = QFrame()

@@ -262,6 +262,10 @@ class MainWindow(QMainWindow):
         tm.addAction("Refresh", self.refresh, QKeySequence.Refresh)
         tm.addAction("My tasks", self.my_tasks, QKeySequence("Ctrl+M"))
         tm.addAction("Open project folder", lambda: self.project and open_path(self.project.root))
+        self.folders_menu = tm.addMenu("Open folder")
+        self.folders_menu.setToolTip("Open one of the project-wide folders (Ref, Documents, Story) in your file browser")
+        self.folders_menu.aboutToShow.connect(self._fill_folders_menu)
+        tm.setToolTipsVisible(True)
         self.act_open_ue = tm.addAction("Open Unreal project", self.open_ue)
         vm = mb.addMenu("&Go")
         for n in range(1, 6):
@@ -349,8 +353,7 @@ class MainWindow(QMainWindow):
             if not pc.find_project_root(root):
                 pc.create_blender_project(root, dlg.name.text().strip() or os.path.basename(root))
             if dlg.mode() == pc.MODE_GAME:
-                for d in (pc.LIBRARY_DIR, pc.ENV_DIR):
-                    os.makedirs(os.path.join(root, d), exist_ok=True)
+                pc.ensure_project_folders(root)
         except OSError as e:
             QMessageBox.warning(self, APP_NAME, f"Cannot create the project: {e}")
             return
@@ -445,6 +448,27 @@ class MainWindow(QMainWindow):
             self._check_upgrade(p)
         QTimer.singleShot(1500, self.setup_check)
 
+    def _fill_folders_menu(self):
+        m = self.folders_menu
+        m.clear()
+        m.setToolTipsVisible(True)
+        p = self.project
+        if not p or p.vfx:
+            a = m.addAction("(Game projects only)")
+            a.setEnabled(False)
+            return
+        for _role, what, path in pc.project_folders(p.root):
+            a = m.addAction(os.path.basename(path), lambda path=path: self._open_project_folder(path))
+            a.setToolTip(f"{what}\n{path}")
+
+    def _open_project_folder(self, path):
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            QMessageBox.warning(self, APP_NAME, f"Cannot create {path}:\n{e}")
+            return
+        open_path(path)
+
     # ------------------------------------------------------------------ upgrade (projects from GM's Screen 1.5-)
     def _check_upgrade(self, p):
         from ..core import upgrade
@@ -459,7 +483,10 @@ class MainWindow(QMainWindow):
                   "See every change before anything is moved")], key="upgrade")
 
         def look(_log, _c):
-            return {"moves": upgrade.plan(p.root)["moves"]} if upgrade.detect(p.root) else {}
+            if upgrade.detect(p.root):
+                return {"moves": upgrade.plan(p.root)["moves"]}
+            pc.ensure_project_folders(p.root)       # Ref / Documents / Story for projects made before they existed
+            return {}
         self.jobs.run("Checking the project's folder layout", look, on_done=found, quiet=True)
 
     def _review_upgrade(self, p, moves):
@@ -790,7 +817,8 @@ class MainWindow(QMainWindow):
         self.jobs.run(f"Updating Unreal: {e.name}", fn, on_done=lambda _r: self._after_change(e.key))
 
     def publish_now(self, e, task):
-        """Task menu: publish what is checked in now (same as a check-in would)."""
+        """"Try again" on a failed-publish notice: publish what is checked in now (same as a check-in would).
+        Publishing is otherwise automatic, so there is no publish button anywhere."""
         from ..core import plastic, publisher
         if plastic.enabled(e.dir) and plastic.has_pending(e.task_dir(task)):
             QMessageBox.information(self, "Publish", f"{e.name} {task} has changes that are not checked in.\n\n"
@@ -854,7 +882,21 @@ class MainWindow(QMainWindow):
                 text = f"{who} was not published: {r.get('message')}. The previous publish stays in use."
             else:
                 text = f"{who}: {r.get('message')}"
-            self.notices.show_notice(text, names.get(kind, "info"), key=f"pub:{r.get('dir')}:{r.get('task')}")
+            actions = []
+            if kind == "failed":
+                actions = [("Try again", lambda d=r.get("dir"), t=r.get("task"): self._retry_publish(d, t),
+                            "Publish the checked-in version of this task again (after fixing the problem)")]
+            self.notices.show_notice(text, names.get(kind, "info"), actions,
+                                     key=f"pub:{r.get('dir')}:{r.get('task')}")
+
+    def _retry_publish(self, d, task):
+        p = self.project
+        e = next((x for x in list(p.assets.values()) + list(p.envs.values())
+                  if os.path.normcase(x.dir) == os.path.normcase(d or "")), None) if p else None
+        if e is None:
+            QMessageBox.information(self, "Publish", "That item is not in the open project any more.")
+            return
+        self.publish_now(e, task)
 
     def delete_entities(self, ents):
         """Delete assets / environments from the project, after a clear confirmation."""

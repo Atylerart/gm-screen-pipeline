@@ -43,6 +43,7 @@ def preview(names):
         f"    {n['ref']}/",
         f"    {n['publish']}/",
         f"  {n['asset_library']}",
+        f"  {n['project_ref']}/   {n['documents']}/   {n['story']}/   (project-wide folders)",
     ])
 
 

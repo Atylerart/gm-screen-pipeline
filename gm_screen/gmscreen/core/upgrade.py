@@ -353,6 +353,8 @@ def apply(root, moves, log=print, cancelled=lambda: False, remap_blend=None, aft
         remap = remap_blend(job)
     if not errors:
         mark_upgraded(root)
+        for d in pc.ensure_project_folders(root):
+            log(f"Created {os.path.relpath(d, root)}/")
     return {"ok": not errors, "moved": moved, "errors": errors, "remap": remap}
 
 
@@ -455,6 +457,9 @@ def plan_layout_change(root, old, new):
             moves.append({"src": lib_old, "dst": lib_new, "why": "Blender asset library"})
         _rename(moves, root, old["assets"], new["assets"], "shared assets folder")
         _rename(moves, root, old["environments"], new["environments"], "environments folder")
+        for role, why in (("project_ref", "project reference folder"), ("documents", "documents folder"),
+                          ("story", "story folder")):
+            _rename(moves, root, old.get(role, pc.DEFAULT_LAYOUT[role]), new[role], why)
     finally:
         pc.apply_layout(keep)
     return {"moves": moves}

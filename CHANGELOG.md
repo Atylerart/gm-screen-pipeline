@@ -18,6 +18,8 @@ Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.
 - Per-project folder layout (`.gmscreen/layout.json`) read by every tool; Settings > Folder Layout with preview and
   validation; changing it moves the files through Plastic, fixes `.blend` links and checks in as one change.
 - Upgrade project (only for projects from 1.5 and older) to the new Game layout.
+- Project-wide `Ref/`, `Documents/` and `Story/` folders in Game projects (created on new and existing projects,
+  renamable, Tools > Open folder).
 - Background jobs with a job tray; open in the Blender that is already running.
 - Status key (Help menu, button on each page) and tooltips on every control, in GM's Screen and Blender.
 - Versions tab = Plastic check-in history with Roll back.
@@ -29,6 +31,8 @@ Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.
 - Remembered window size, page, splitters, filters and view per project; "Since you were last here"; Activity in plain
   sentences, clickable, with filters.
 ### Changed
+- "Publish the checked-in version now" is gone from the task menu (publishing is automatic on check-in); a failed
+  publish notice has Try again instead.
 - Game layout: `Assets/<Cat>/<Asset>/{Ref,MDL,TEX,RIG,ANIM,Publish}`, `Environments/<Env>/{Ref,Blockout,Layout,Assets,Publish}`,
   `.pipeline/BlenderAssetLibrary.blend`, per-person exports in `.local`. One work file per task, no `_v###` (VFX keeps versions).
 - Clicking an item only selects it; tasks open from the task rows. Deselecting clears the detail panel. Tree rows

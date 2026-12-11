@@ -100,3 +100,21 @@ def test_show_in_gmscreen_handoff(tmp_path, monkeypatch):
     assert rt.show_in_gmscreen("/p/Assets/Prop/Box") == "shown in GM's Screen" and len(started) == 1
     assert rt.take_show_request() == "/p/Assets/Prop/Box"
     assert rt.take_show_request() == ""
+
+
+def test_project_top_folders(tmp_path):
+    from gmscreen.core import pipeline_core as pc
+    from gmscreen.core import upgrade
+    root = str(tmp_path)
+    pc.use_layout(root)
+    made = {os.path.basename(d) for d in pc.ensure_project_folders(root)}
+    assert {"Assets", "Environments", "Ref", "Documents", "Story"} <= made
+    assert [os.path.basename(p) for _r, _w, p in pc.project_folders(root)] == ["Ref", "Documents", "Story"]
+    # top folder names must differ
+    bad = dict(pc.DEFAULT_LAYOUT, documents="story", story="Story")
+    assert any("top folders" in e for e in pc.validate_layout(bad))
+    # renaming a top folder moves it
+    old = pc.read_layout(root)
+    new = dict(old, documents="Docs")
+    moves = upgrade.plan_layout_change(root, old, new)["moves"]
+    assert any(m["src"].endswith("Documents") and m["dst"].endswith("Docs") for m in moves)

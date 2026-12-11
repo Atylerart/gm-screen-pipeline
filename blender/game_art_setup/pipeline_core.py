@@ -83,6 +83,9 @@ LAYOUT_FILE = "layout.json"
 LAYOUT_ROLES = [
     ("assets",        "Assets",        "Shared assets (one folder per category, then per asset)", "top"),
     ("environments",  "Environments",  "Environments (one folder each)", "top"),
+    ("project_ref",   "Ref",           "Project reference (mood boards, concept art, style guides)", "top"),
+    ("documents",     "Documents",     "Project documents (design docs, schedules, briefs)", "top"),
+    ("story",         "Story",         "Story (script, storyboards, lore)", "top"),
     ("env_assets",    "Assets",        "Inside an environment: the assets only it uses", "entity"),
     ("ref",           "Ref",           "Reference images (in every asset and environment)", "entity"),
     ("publish",       "Publish",       "Published files (what Unreal and the asset library use)", "entity"),
@@ -127,9 +130,10 @@ def validate_layout(names):
                 errs.append(f"{what}: only {{asset}}, {{env}} and {{task}} can be used in braces.")
         if kind == "path" and not v.lower().endswith(".blend"):
             errs.append(f"{what}: must end in .blend.")
-    tops = [names.get("assets"), names.get("environments")]
-    if tops[0] and tops[0] == tops[1]:
-        errs.append("Assets and Environments need different folder names.")
+    tops = [str(names.get(r[0], "")).strip().lower() for r in LAYOUT_ROLES if r[3] == "top"]
+    tops = [t for t in tops if t]
+    if len(set(tops)) != len(tops):
+        errs.append("The top folders (Assets, Environments, Ref, Documents, Story) need different names.")
     inside = [names.get(r) for r in ("env_assets", "ref", "publish", "BLOCKOUT", "LAYOUT")]
     if len(set(inside)) != len(inside):
         errs.append("Inside an environment, Assets, Ref, Publish, Blockout and Layout need different names.")
@@ -185,6 +189,32 @@ def save_layout(root, names, previous=None):
         hist = (hist + [{k: previous.get(k) for k in DEFAULT_LAYOUT}])[-10:]
     write_json(os.path.join(root, ".gmscreen", LAYOUT_FILE),
                {"schema": 1, "names": {k: names[k] for k in DEFAULT_LAYOUT if k in names}, "previous": hist})
+
+
+PROJECT_FOLDER_ROLES = ("project_ref", "documents", "story")   # plain folders at the project root (Game)
+
+
+def project_folders(root):
+    """[(role, description, path)] of the plain project folders (Ref, Documents, Story by default)."""
+    _ensure(os.path.join(root, ".gmscreen"))
+    what = {r[0]: r[2] for r in LAYOUT_ROLES}
+    return [(r, what[r], os.path.join(root, LAYOUT[r])) for r in PROJECT_FOLDER_ROLES]
+
+
+def ensure_project_folders(root):
+    """Create the top folders of a Game project that are missing (new projects, and projects made before they
+    existed). Returns the folders it created."""
+    made = []
+    _ensure(os.path.join(root, ".gmscreen"))
+    for role in ("assets", "environments") + PROJECT_FOLDER_ROLES:
+        d = os.path.join(root, LAYOUT[role])
+        if not os.path.isdir(d):
+            try:
+                os.makedirs(d, exist_ok=True)
+                made.append(d)
+            except OSError:
+                pass
+    return made
 
 
 def use_layout(root):
