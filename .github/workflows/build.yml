@@ -53,6 +53,11 @@ jobs:
             Get-Content "$env:LOCALAPPDATA\GMScreen\logs\gmscreen.log" -ErrorAction SilentlyContinue
             throw "no self-test screenshot"
           }
+          $log = Get-Content "$env:LOCALAPPDATA\GMScreen\logs\gmscreen.log" -Raw -ErrorAction SilentlyContinue
+          if ($log -notmatch "GMS_SELFTEST subprocess ok") {
+            Write-Output $log
+            throw "background commands fail without a console (The handle is invalid)"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
