@@ -1,0 +1,398 @@
+"""Talking to Unreal Editor: run Python inside it, import assets, open or create levels.
+
+Two ways in:
+- An editor that is open: Epic's Python remote execution (remote_execution.py from the engine install). The Unreal
+  project needs the Python Editor Script Plugin and Project Settings > Plugins > Python > Enable Remote Execution
+  (GM's Screen > Settings > Project > Set up Unreal project turns both on).
+- No editor open: the command-line editor (UnrealEditor-Cmd <uproject> -run=pythonscript -script=...), no window.
+
+Code run inside Unreal answers by printing one line "GMS_UE_RESULT {json}". The editor prints its own log lines
+too, so the answer is found by that tag, not by position.
+"""
+import glob
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import time
+
+from . import model, project, ue_paths
+from .util import IS_MAC, IS_WIN, app_binary, detached_kwargs, no_window_flags, norm, now_iso, process_running, rel
+
+RESULT_TAG = "GMS_UE_RESULT "
+
+
+class NoEditor(RuntimeError):
+    """No open Unreal Editor answered (or none with this project)."""
+
+
+# ---------------------------------------------------------------------------
+# Finding the engine
+# ---------------------------------------------------------------------------
+def engine_dir(ue_exe):
+    """<UE>/Engine from the editor's path (.exe or .app)."""
+    p = os.path.normpath(ue_exe)
+    if p.endswith(".app"):
+        p = os.path.join(p, "Contents", "MacOS", "x")
+    for _ in range(8):
+        p = os.path.dirname(p)
+        if os.path.basename(p) == "Engine":
+            return p
+    return ""
+
+
+def editor_cmd_exe(ue_exe):
+    """UnrealEditor-Cmd next to UnrealEditor (the console build used to run scripts without a window)."""
+    exe = app_binary(ue_exe)
+    if IS_MAC and ue_exe.rstrip("/").lower().endswith(".app"):
+        cmd = os.path.join(os.path.dirname(ue_exe.rstrip("/")), "UnrealEditor-Cmd")
+        return cmd if os.path.isfile(cmd) else exe
+    d, base = os.path.split(exe)
+    stem, ext = os.path.splitext(base)
+    cmd = os.path.join(d, stem + "-Cmd" + ext)
+    return cmd if os.path.isfile(cmd) else exe
+
+
+def editor_running():
+    return process_running("UnrealEditor.exe")
+
+
+_rx_cache = {}
+
+
+def load_remote_execution(ue_exe=None):
+    """Epic's remote_execution.py from the engine install, loaded as a module."""
+    ue_exe = ue_exe or project.tool("ue_editor_exe")
+    if ue_exe in _rx_cache:
+        return _rx_cache[ue_exe]
+    eng = engine_dir(ue_exe) if ue_exe else ""
+    hits = []
+    if eng:
+        hits = glob.glob(os.path.join(eng, "Plugins", "Experimental", "PythonScriptPlugin", "Content", "Python",
+                                      "remote_execution.py"))
+        hits = hits or glob.glob(os.path.join(eng, "Plugins", "**", "PythonScriptPlugin", "Content", "Python",
+                                              "remote_execution.py"), recursive=True)
+    if not hits:
+        raise NoEditor("Unreal's remote_execution.py was not found. Set the Unreal Editor path in "
+                       "GM's Screen > Settings > Applications.")
+    spec = importlib.util.spec_from_file_location("ue_remote_execution", hits[0])
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    _rx_cache[ue_exe] = mod
+    return mod
+
+
+# ---------------------------------------------------------------------------
+# Running code
+# ---------------------------------------------------------------------------
+def parse_result(lines):
+    """The dict printed after RESULT_TAG, or None."""
+    for line in lines:
+        for part in str(line).splitlines():
+            i = part.find(RESULT_TAG)
+            if i >= 0:
+                try:
+                    return json.loads(part[i + len(RESULT_TAG):])
+                except ValueError:
+                    pass
+    return None
+
+
+def run_in_editor(code, uproject="", ue_exe=None, wait=3.0, strict=False, unattended=True, log=None):
+    """Run Python code in an open editor. Returns (ok, output lines). strict: only an editor with this .uproject
+    open (else NoEditor). unattended=False lets Unreal show its dialogs (e.g. save changes)."""
+    # rx.start() joins the UDP multicast group editors answer on; every editor with remote execution on shows up in
+    # rx.remote_nodes with its project_root. We pick the one with this project, open a TCP command connection to it
+    # and run the code as a file; everything it prints comes back in res["output"].
+    mod = load_remote_execution(ue_exe)
+    rx = mod.RemoteExecution()
+    rx.start()
+    try:
+        t0 = time.time()
+        while time.time() - t0 < wait and not rx.remote_nodes:
+            time.sleep(0.1)
+        time.sleep(0.3)
+        nodes = list(rx.remote_nodes)
+        if not nodes:
+            raise NoEditor("No Unreal Editor answered. Open the project in Unreal with Python remote execution on "
+                           "(GM's Screen > Settings > Project > Set up Unreal project).")
+        node = None if (strict and uproject) else nodes[0]
+        if uproject:
+            want = norm(os.path.dirname(uproject))
+            for n in nodes:
+                if norm(n.get("project_root", "")) == want:
+                    node = n
+                    break
+        if node is None:
+            raise NoEditor("No Unreal Editor with this project open answered.")
+        if log:
+            log(f"Connected to Unreal ({node.get('project_name', '?')})")
+        rx.open_command_connection(node["node_id"])
+        res = rx.run_command(code, unattended=unattended, exec_mode=mod.MODE_EXEC_FILE)
+        lines = [o.get("output", "") for o in res.get("output", [])]
+        if not res.get("success") and res.get("result"):
+            lines.append(str(res.get("result")))
+        return bool(res.get("success")), lines
+    finally:
+        rx.stop()
+
+
+def _short_path(path):
+    """Windows 8.3 path (no spaces) when the drive has them: -script="..." breaks on some paths otherwise."""
+    if not IS_WIN:
+        return path
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, 1024)
+        return buf.value if 0 < n < 1024 else path
+    except Exception:  # noqa: BLE001
+        return path
+
+
+def run_offline(code, uproject, ue_exe=None, log=print, cancelled=lambda: False):
+    """Run code with the command-line editor (no window; a minute or more). Returns the result dict or None."""
+    ue_exe = ue_exe or project.tool("ue_editor_exe")
+    fd, script = tempfile.mkstemp(prefix="gms_ue_", suffix=".py")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(code)
+    exe = editor_cmd_exe(ue_exe)
+    args = ["-run=pythonscript", "-unattended", "-nopause", "-nosplash", "-nosound", "-stdout", "-FullStdOutLogOutput"]
+    if IS_WIN:      # the quotes must sit around the value only (-script="...")
+        cmd = " ".join([subprocess.list2cmdline([exe, uproject])] + args + [f'-script="{_short_path(script)}"'])
+    else:
+        cmd = [exe, uproject] + args + [f"-script={script}"]
+    log(f"Running Unreal without a window ({os.path.basename(exe)}); this can take a minute…")
+    res, tail = None, []
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                             errors="replace", cwd=os.path.dirname(uproject), creationflags=no_window_flags(),
+                             stdin=subprocess.DEVNULL)
+        for line in p.stdout:
+            line = line.rstrip()
+            r = parse_result([line])
+            if r is not None:
+                res = r
+            tail = (tail + [line])[-15:]
+            if cancelled():
+                p.kill()
+                return {"ok": False, "error": "Cancelled"}
+        p.wait()
+    finally:
+        try:
+            os.remove(script)
+        except OSError:
+            pass
+    if res is None:
+        log("Unreal output:\n" + "\n".join(tail))
+    return res
+
+
+def run(code, uproject, ue_exe=None, log=print, offline=True, wait=2.0):
+    """Run code in the editor that has the project open, else (offline=True) with the command-line editor.
+    Returns the result dict ({"ok": False, "error"} when nothing answered)."""
+    try:
+        _ok, lines = run_in_editor(code, uproject, ue_exe=ue_exe, wait=wait, strict=True)
+        res = parse_result(lines)
+        if res is None:
+            res = {"ok": False, "error": "No answer from Unreal: " + " | ".join(str(x) for x in lines[-5:])}
+        return res
+    except NoEditor:
+        if not offline:
+            raise
+    if not uproject or not os.path.isfile(uproject):
+        return {"ok": False, "error": "The Unreal project (.uproject) is not set (GM's Screen > Settings > Project)."}
+    return run_offline(code, uproject, ue_exe, log) or {"ok": False, "error": "No result from Unreal"}
+
+
+def bridge_call(func, params, root="", wait=3.0, log=print):
+    """Call gms_bridge.ops.<func>(params) inside the open editor (needs the GM's Screen Unreal bridge, installed
+    per user in Documents/UnrealEngine/Python). Returns the function's result dict."""
+    code = ("import json\n"
+            "try:\n    import gms_bridge.ops as _gms_ops\nexcept ImportError as _e:\n"
+            f"    print({RESULT_TAG!r} + json.dumps({{'ok': False, 'error': 'The GM\\'s Screen Unreal bridge is not "
+            "installed for this user (GM\\'s Screen > Settings > Integrations): ' + str(_e)}))\n"
+            "else:\n"
+            f"    _gms_ops.remote({func!r}, {json.dumps(json.dumps(params))})\n")
+    uproject = ue_paths.uproject_for_root(root) if root else ""
+    _ok, lines = run_in_editor(code, uproject, wait=wait)
+    res = parse_result(lines)
+    if res is None:
+        res = {"ok": False, "error": "No answer from Unreal: " + " | ".join(str(x) for x in lines[-5:])}
+    for m in res.get("log", []) or []:
+        log(m)
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Importing assets (ue_import.py runs inside Unreal)
+# ---------------------------------------------------------------------------
+def import_code(params):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_import.py"), "r", encoding="utf-8") as f:
+        return f.read().replace("__PARAMS__", json.dumps(params))
+
+
+def import_params(root, asset_dir, mesh="", textures=None, anims=None):
+    """What ue_import.py needs to import into an asset's Unreal folder (reimports keep the same paths)."""
+    data = model.entity_data(asset_dir)
+    ue = data.get("ue") or {}
+    return {"asset": model.entity_name(asset_dir, data), "engine_name": ue_paths.asset_engine_name(data),
+            "mesh_type": data.get("mesh_type", "static"), "dest": ue_paths.asset_ue_dir(root, asset_dir, data),
+            "master_material": ue_paths.master_material(root), "asset_tag": rel(asset_dir, root),
+            "project": project.name(root), "skeleton": ue.get("skeleton", ""), "anim_dest": ue.get("anim_dir", ""),
+            "anim_names": ue.get("anims", {}), "mesh": mesh or "", "textures": textures or {}, "anims": anims or []}
+
+
+def import_asset(root, asset_dir, params, offline=False, log=print):
+    """Import into Unreal (open editor; with offline=True also without one). Records the import in asset.json.
+    Returns the result dict."""
+    if not (params.get("mesh") or params.get("textures") or params.get("anims")):
+        return {"ok": False, "error": "Nothing to send: no mesh, textures or animations."}
+    uproject = ue_paths.uproject_for_root(root)
+    log(f"Sending {params['asset']} to Unreal ({params['dest']})")
+    res = run(import_code(params), uproject, log=log, offline=offline)
+    for m in res.get("log", []) or []:
+        log(m)
+    if res.get("ok"):
+        try:
+            model.record_export(asset_dir, "ue", {"path": params["dest"], "time": now_iso()})
+        except OSError:
+            pass
+    return res
+
+
+# ---------------------------------------------------------------------------
+# Levels
+# ---------------------------------------------------------------------------
+# (id, label, template level or "" for a blank level, World Partition, what it holds): the choices of Unreal's
+# File > New Level.
+LEVEL_TEMPLATES = [
+    ("basic", "Basic", "/Engine/Maps/Templates/Template_Default", False, "sun, sky, fog and a floor"),
+    ("open_world", "Open World", "/Engine/Maps/Templates/OpenWorld", True, "World Partition with a landscape"),
+    ("empty", "Empty Level", "", False, "nothing in it"),
+    ("empty_open_world", "Empty Open World", "", True, "World Partition, nothing in it"),
+]
+
+LEVEL_CODE = r'''
+import json
+import unreal
+
+P = json.loads(__PARAMS__)
+res = {"ok": False, "level": P["level"], "created": False, "loaded": False}
+
+
+def current_level():
+    try:
+        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+        return world.get_outermost().get_name() if world else ""
+    except Exception:
+        return ""
+
+
+def run():
+    les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+    level = P["level"]
+    exists = unreal.EditorAssetLibrary.does_asset_exist(level)
+    if exists and P.get("load") and current_level() == level:
+        res.update(ok=True, loaded=True, note="already open")
+        return
+    if P.get("save_first") and (unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()
+                                or unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()):
+        # Unreal's own Save Content dialog; Cancel keeps the current level open
+        if not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):
+            res["error"] = "Cancelled in Unreal (unsaved changes)"
+            return
+    if not exists:
+        if not P.get("template_id"):
+            res["error"] = "The level does not exist: " + level
+            return
+        if P.get("template"):
+            ok = les.new_level_from_template(level, P["template"])
+        else:
+            ok = les.new_level(level, bool(P.get("partitioned")))
+        if not ok:
+            res["error"] = "Unreal could not create " + level
+            return
+        les.save_current_level()
+        res.update(created=True, loaded=True)
+    elif P.get("load"):
+        if not les.load_level(level):
+            res["error"] = "Unreal could not load " + level
+            return
+        res["loaded"] = True
+    res["ok"] = True
+
+
+try:
+    run()
+except Exception as e:
+    res["error"] = str(e)
+print("GMS_UE_RESULT " + json.dumps(res))
+'''
+
+
+def level_template(tid):
+    for t in LEVEL_TEMPLATES:
+        if t[0] == tid:
+            return t
+    return LEVEL_TEMPLATES[0]
+
+
+def level_code(level, template_id=None, load=True, save_first=True):
+    t = level_template(template_id) if template_id else None
+    params = {"level": level, "load": load, "save_first": save_first, "template_id": template_id or "",
+              "template": t[2] if t else "", "partitioned": bool(t and t[3])}
+    return LEVEL_CODE.replace("__PARAMS__", repr(json.dumps(params)))
+
+
+def level_exists(uproject, level):
+    return bool(uproject) and level.startswith("/Game/") and os.path.isfile(ue_paths.level_file(uproject, level))
+
+
+def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: False, allow_second=False):
+    """Open an environment's level in Unreal; create it first from template_id when it doesn't exist.
+    Returns {"ok", "level", "created", "via": "editor" | "launch", "error"?, "running"?}. "running": an editor is
+    open but didn't answer; call again with allow_second=True to start another one."""
+    ue_exe = project.tool("ue_editor_exe")
+    uproject = ue_paths.uproject_for_root(root)
+    if not uproject:
+        return {"ok": False, "error": "Set the Unreal project in Settings > Project first."}
+    level = ue_paths.env_level(root, env_dir)
+    exists = level_exists(uproject, level)
+    if not exists and not template_id:
+        return {"ok": False, "level": level, "missing": True, "error": f"{level} does not exist"}
+    try:            # 1. the editor that already has the project open
+        _ok, lines = run_in_editor(level_code(level, None if exists else template_id), uproject, ue_exe, wait=2.0,
+                                   strict=True, unattended=False)
+        res = parse_result(lines) or {"ok": False, "error": "No answer from Unreal"}
+        res.update(level=level, via="editor")
+        return res
+    except NoEditor:
+        pass
+    except Exception as e:  # noqa: BLE001  (remote_execution.py missing, socket errors): start the editor instead
+        log(f"Remote execution: {e}")
+    if not allow_second and editor_running():
+        return {"ok": False, "level": level, "running": True,
+                "error": "Unreal Editor is open, but GM's Screen can't reach it. Turn on Remote Execution in Project "
+                         "Settings > Plugins > Python, or close Unreal and try again."}
+    created = False
+    if not exists:  # 2. create it without opening the editor
+        res = run_offline(level_code(level, template_id, load=False, save_first=False), uproject, ue_exe, log,
+                          cancelled) or {"ok": False, "error": "Unreal's command-line tool gave no result. Is the "
+                                                               "Python Editor Script Plugin on in the project?"}
+        if not res.get("ok"):
+            res.update(level=level, via="launch")
+            return res
+        created = bool(res.get("created"))
+    log("Starting Unreal Editor…")
+    launch_editor(uproject, level, ue_exe)
+    return {"ok": True, "level": level, "created": created, "via": "launch"}
+
+
+def launch_editor(uproject, level="", ue_exe=None):
+    exe = app_binary(ue_exe or project.tool("ue_editor_exe"))
+    if not exe or not os.path.isfile(exe):
+        raise RuntimeError("Unreal Editor not found. Set its path in GM's Screen > Settings > Applications.")
+    args = [exe, uproject] + ([level] if level else [])
+    subprocess.Popen(args, cwd=os.path.dirname(uproject), **detached_kwargs())

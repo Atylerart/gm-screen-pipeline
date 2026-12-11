@@ -1,0 +1,307 @@
+"""Where pipeline assets and environment levels live in Unreal, and the link between the two projects.
+
+Defaults follow the UE style guide (one folder per asset, grouped by category, maps in one folder):
+    shared asset        <content root>/<Category>/<Asset>/SM_<Asset>, MI_<Set>, T_<Set>_<Map>
+    environment asset   <content root>/Environments/<Env>/<Asset>/...
+    environment mesh    <content root>/Environments/<Env>/Layout/SM_<Env>_<Mesh>   (meshes made in a layout file)
+    level               <content root>/Maps/<Env>
+    content root        /Game/<ProjectName> (no spaces)
+The project can change these in project.json "ue": {"content_root", "asset_dir", "env_asset_dir", "maps_dir"}
+(patterns with {root}, {category}, {env}, {asset}).
+
+The Unreal project points at the pipeline project with <UE project>/GMScreen.json, and the pipeline project records
+the .uproject in project.json "ue.uproject_rel" (both shared with the team). Each user can also set the .uproject in
+GM's Screen > Settings > Project (per computer).
+"""
+import json
+import os
+
+from . import layout, model, project
+from .util import IS_WIN, norm, read_json, write_json
+
+UE_LINK_FILE = "GMScreen.json"
+ASSET_TAG = "gms.asset"          # Unreal metadata: asset folder, relative to the project root
+ROOT_TAG = "gms.root"            # Unreal metadata: project name
+IMPORTED_TAG = "gms.imported"    # Unreal metadata: time of the last pipeline import (epoch seconds)
+
+DEFAULT_PATTERNS = {
+    "asset_dir": "{root}/{category}/{asset}",
+    "env_asset_dir": "{root}/Environments/{env}/{asset}",
+    "env_mesh_dir": "{root}/Environments/{env}/Layout",
+    "maps_dir": "{root}/Maps",
+}
+
+
+def ue_config(root):
+    return project.config(root).get("ue") or {}
+
+
+def content_root(root):
+    cr = ue_config(root).get("content_root") or "/Game/" + project.name(root).replace(" ", "")
+    return cr.rstrip("/")
+
+
+def pattern(root, key):
+    return ue_config(root).get(key) or DEFAULT_PATTERNS[key]
+
+
+def master_material(root):
+    return ue_config(root).get("master_material") or content_root(root) + "/Materials/M_Master_Standard"
+
+
+# ---------------------------------------------------------------------------
+# Assets
+# ---------------------------------------------------------------------------
+def asset_ue_dir(root, asset_dir, data=None):
+    data = data if data is not None else model.entity_data(asset_dir)
+    ue = data.get("ue") or {}
+    if ue.get("dir"):
+        return ue["dir"].rstrip("/")
+    if ue.get("mesh"):                       # adopted from Unreal: stays where it was
+        return ue["mesh"].rsplit("/", 1)[0]
+    name = data.get("name") or os.path.basename(asset_dir)
+    values = {"root": content_root(root), "category": data.get("category", "Prop"), "asset": name,
+              "env": data.get("environment", "")}
+    key = "env_asset_dir" if data.get("environment") else "asset_dir"
+    return pattern(root, key).format(**values).rstrip("/")
+
+
+def asset_engine_name(data):
+    ue = data.get("ue") or {}
+    if ue.get("mesh"):
+        return ue["mesh"].rsplit("/", 1)[-1]
+    return data.get("engine_name") or model.engine_asset_name(data.get("name", ""), data.get("mesh_type", "static"))
+
+
+def asset_ue_mesh(root, asset_dir, data=None):
+    data = data if data is not None else model.entity_data(asset_dir)
+    return asset_ue_dir(root, asset_dir, data) + "/" + asset_engine_name(data)
+
+
+def _tag_candidates(root, tag):
+    """A project-relative path from an Unreal tag, plus the same path under the project's earlier folder names
+    (Settings > Folder Layout renames), so assets tagged before a rename still resolve."""
+    tag = tag.replace("\\", "/")
+    out = [tag]
+    lay = layout.load(root)
+    parts = tag.split("/")
+    for prev in reversed(layout.previous(root)):
+        q = list(parts)
+        if q and q[0] == prev.get("assets"):
+            q[0] = lay.assets
+        elif q and q[0] == prev.get("environments"):
+            q[0] = lay.environments
+            if len(q) > 2 and q[2] == prev.get("env_assets"):
+                q[2] = lay.env_assets
+        t = "/".join(q)
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def asset_for_ue_path(root, ue_path, tag=""):
+    """Asset folder for an Unreal asset (mesh, material instance, texture, animation), or ""."""
+    if tag:
+        for t in _tag_candidates(root, tag):
+            d = os.path.normpath(os.path.join(root, t))
+            if os.path.isfile(os.path.join(d, model.ASSET_JSON)):
+                return d
+    folder = ue_path.split(".")[0].rsplit("/", 1)[0]
+    for d in model.iter_assets(root):
+        ue_dir = asset_ue_dir(root, d)
+        if folder == ue_dir or folder.startswith(ue_dir + "/"):
+            return d
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Environments
+# ---------------------------------------------------------------------------
+def default_level(root, env_name):
+    return pattern(root, "maps_dir").format(root=content_root(root), env=env_name).rstrip("/") + "/" + env_name
+
+
+def env_level(root, env_dir):
+    data = model.entity_data(env_dir)
+    return data.get("ue_level") or default_level(root, model.entity_name(env_dir, data))
+
+
+def env_mesh_dir(root, env_name):
+    return pattern(root, "env_mesh_dir").format(root=content_root(root), env=env_name).rstrip("/")
+
+
+def env_for_level(root, level_path):
+    """Environment folder whose level is level_path, or ""."""
+    want = level_path.split(".")[0]
+    for d in model.iter_envs(root):
+        if env_level(root, d).split(".")[0] == want:
+            return d
+    return ""
+
+
+def env_layout_file(env_dir):
+    """The Blender file that mirrors the level: the Layout file, else the Blockout file, else ""."""
+    for task in ("LAYOUT", "BLOCKOUT"):
+        f = model.existing_work_file(env_dir, task)
+        if f:
+            return f
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Unreal project <-> pipeline project
+# ---------------------------------------------------------------------------
+def uproject_for_root(root):
+    """The .uproject: this user's setting, else the one recorded in project.json."""
+    up = project.project_settings(root).get("uproject", "")
+    if up and os.path.isfile(up):
+        return up
+    rel_path = ue_config(root).get("uproject_rel", "")
+    if rel_path:
+        p = os.path.normpath(os.path.join(root, rel_path))
+        if os.path.isfile(p):
+            return p
+    return up or ""
+
+
+def root_for_uproject(uproject):
+    """Pipeline project root for an Unreal project (GMScreen.json next to the .uproject, else GM's Screen
+    settings), or ""."""
+    ue_dir = os.path.dirname(uproject) if uproject.lower().endswith(".uproject") else uproject
+    link = read_json(os.path.join(ue_dir, UE_LINK_FILE), {}) or {}
+    r = link.get("pipeline_root", "")
+    if r:
+        r = r if os.path.isabs(r) else os.path.normpath(os.path.join(ue_dir, r))
+        if os.path.isdir(r):
+            return r
+    for root, d in (project.user_settings().get("projects") or {}).items():
+        up = (d or {}).get("uproject", "")
+        if up and norm(os.path.dirname(up)) == norm(ue_dir) and os.path.isdir(root):
+            return root
+    return ""
+
+
+def ue_content_dir(uproject, ue_path):
+    """Disk folder of a /Game/... path."""
+    rel_path = ue_path.strip("/")
+    if rel_path.startswith("Game/"):
+        rel_path = rel_path[5:]
+    return os.path.join(os.path.dirname(uproject), "Content", rel_path.replace("/", os.sep))
+
+
+def level_file(uproject, level):
+    """The .umap file of a /Game/... level path."""
+    return ue_content_dir(uproject, level.split(".")[0]) + ".umap"
+
+
+def level_from_file(uproject, path):
+    """/Game/... level path of a .umap inside the project's Content folder, or ""."""
+    content = os.path.join(os.path.dirname(uproject), "Content")
+    try:
+        r = os.path.relpath(os.path.splitext(path)[0], content)
+    except ValueError:
+        return ""
+    if r.startswith(".."):
+        return ""
+    return "/Game/" + r.replace("\\", "/")
+
+
+def write_ue_link(uproject, root):
+    """Point the Unreal project at the pipeline project (relative when possible, so it works for everyone), and
+    record the .uproject in project.json."""
+    ue_dir = os.path.dirname(uproject)
+    try:
+        r = os.path.relpath(root, ue_dir)
+    except ValueError:              # another drive
+        r = root
+    data = read_json(os.path.join(ue_dir, UE_LINK_FILE), {}) or {}
+    data.update({"pipeline_root": r.replace("\\", "/"), "project": project.name(root)})
+    write_json(os.path.join(ue_dir, UE_LINK_FILE), data)
+
+    def fn(cfg):
+        try:
+            cfg.setdefault("ue", {})["uproject_rel"] = os.path.relpath(uproject, root).replace("\\", "/")
+        except ValueError:
+            cfg.setdefault("ue", {})["uproject_rel"] = uproject
+    project.update_config(root, fn)
+
+
+def setup_ue_project(uproject, root, log=print):
+    """Turn on what the pipeline needs in the Unreal project: the Python Editor Script Plugin, Editor Scripting
+    Utilities and Python remote execution; write GMScreen.json. Returns the changed files."""
+    changed = []
+    data = read_json(uproject)
+    if data is None:
+        raise RuntimeError(f"Cannot read {uproject}")
+    plugins = data.setdefault("Plugins", [])
+    for name in ("PythonScriptPlugin", "EditorScriptingUtilities"):
+        hit = next((p for p in plugins if p.get("Name") == name), None)
+        if hit is None:
+            plugins.append({"Name": name, "Enabled": True})
+        elif not hit.get("Enabled"):
+            hit["Enabled"] = True
+        else:
+            continue
+        log(f"Turned on the plugin {name}")
+        if uproject not in changed:
+            changed.append(uproject)
+    if uproject in changed:
+        with open(uproject, "w", encoding="utf-8", newline="\r\n" if IS_WIN else "\n") as f:
+            json.dump(data, f, indent="\t")
+            f.write("\n")
+    ini = os.path.join(os.path.dirname(uproject), "Config", "DefaultEngine.ini")
+    if ini_set(ini, "/Script/PythonScriptPlugin.PythonScriptPluginSettings", "bRemoteExecution", "True"):
+        log("Turned on Python remote execution in Config/DefaultEngine.ini")
+        changed.append(ini)
+    write_ue_link(uproject, root)
+    changed.append(os.path.join(os.path.dirname(uproject), UE_LINK_FILE))
+    return changed
+
+
+def remote_execution_on(uproject):
+    """True when the project's DefaultEngine.ini turns on Python remote execution."""
+    ini = os.path.join(os.path.dirname(uproject), "Config", "DefaultEngine.ini")
+    try:
+        with open(ini, "r", encoding="utf-8-sig") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return "bRemoteExecution=True" in text.replace(" ", "")
+
+
+def ini_set(path, section, key, value):
+    """Set key=value in an Unreal .ini section, keeping everything else. Returns True when the file changed."""
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    head = f"[{section}]"
+    out, in_sec, found, done = [], False, False, False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if in_sec and not done:
+                out.append(f"{key}={value}")
+                done = True
+            in_sec = s == head
+            found = found or in_sec
+            out.append(line)
+            continue
+        if in_sec and s.split("=", 1)[0].strip() == key:
+            if s == f"{key}={value}":
+                return False
+            out.append(f"{key}={value}")
+            done = True
+            continue
+        out.append(line)
+    if in_sec and not done:
+        out.append(f"{key}={value}")
+    if not found:
+        if out and out[-1].strip():
+            out.append("")
+        out += [head, f"{key}={value}"]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\r\n" if IS_WIN else "\n") as f:
+        f.write("\n".join(out) + "\n")
+    return True

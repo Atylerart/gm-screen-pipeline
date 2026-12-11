@@ -1,0 +1,186 @@
+"""A project: its root folder, .gmscreen/project.json, users, and the per-user settings every app shares.
+
+Project data (in the project folder, shared with the team):
+    .gmscreen/project.json   {"name", "issue_prefix", "ue": {"content_root", "uproject_rel", "master_material"},
+                              "roundtrip": {prefs}}
+    .gmscreen/users.json     {"users": [{"id", "name", "role"}]}
+Per-user data (this computer only), in util.app_data_dir():
+    settings.json            app paths, recent projects, {"projects": {root: {"user_id", "uproject"}}},
+                             "live_update_ue"
+"""
+import os
+import re
+
+from . import layout
+from .util import app_data_dir, norm, os_user, read_json, write_json
+
+PROJECT_JSON = "project.json"
+USERS_JSON = "users.json"
+
+ROUNDTRIP_DEFAULTS = {
+    "auto_push_textures": True,       # Painter: push textures to Unreal after the export on save (Live update UE)
+    "sync_deletes": False,            # level sync: deletes start ticked in the review list
+    "library_engine_content": False,  # asset library: also list /Engine content
+}
+
+
+# ---------------------------------------------------------------------------
+# Root
+# ---------------------------------------------------------------------------
+def find_root(path):
+    return layout.find_root(path)
+
+
+def create(root, name, issue_prefix=""):
+    """Make root a project: .gmscreen/project.json, the Blender project marker, the top folders. Returns root."""
+    os.makedirs(os.path.join(root, layout.GMS_DIR), exist_ok=True)
+    cfg_path = os.path.join(root, layout.GMS_DIR, PROJECT_JSON)
+    cfg = read_json(cfg_path, {}) or {}
+    cfg.setdefault("schema", 2)
+    cfg.setdefault("name", name)
+    cfg.setdefault("issue_prefix", issue_prefix or default_issue_prefix(name))
+    write_json(cfg_path, cfg)
+    _write_blender_marker(root, name)
+    layout.forget_roots()
+    ensure_folders(root)
+    return root
+
+
+def _write_blender_marker(root, name):
+    """Blender 5.x treats the folder as a project (File > Project), which the add-on uses as the asset library
+    root."""
+    marker = os.path.join(root, layout.BLENDER_PROJECT_MARKER)
+    os.makedirs(marker, exist_ok=True)
+    toml = os.path.join(marker, "project.toml")
+    if not os.path.exists(toml):
+        safe = name.replace("\\", "\\\\").replace('"', '\\"')
+        with open(toml, "w", encoding="utf-8") as f:
+            f.write(f'schema_version = 1\nname = "{safe}"\n')
+
+
+def ensure_folders(root):
+    """Create the top folders that are missing. Returns the folders created."""
+    lay = layout.load(root)
+    made = []
+    for role in ("assets", "environments") + layout.PROJECT_FOLDER_ROLES:
+        d = os.path.join(root, lay[role])
+        if not os.path.isdir(d):
+            try:
+                os.makedirs(d, exist_ok=True)
+                made.append(d)
+            except OSError:
+                pass
+    return made
+
+
+def default_issue_prefix(name):
+    letters = re.sub(r"[^A-Za-z]", "", name).upper()
+    return (letters[:3] or "GMS")
+
+
+# ---------------------------------------------------------------------------
+# project.json
+# ---------------------------------------------------------------------------
+def config_path(root):
+    return os.path.join(root, layout.GMS_DIR, PROJECT_JSON)
+
+
+def config(root):
+    if not root:
+        return {}
+    return read_json(config_path(root), {}) or {}
+
+
+def save_config(root, cfg):
+    write_json(config_path(root), cfg)
+
+
+def update_config(root, fn):
+    cfg = config(root)
+    fn(cfg)
+    save_config(root, cfg)
+    return cfg
+
+
+def name(root):
+    return config(root).get("name") or os.path.basename(os.path.normpath(root))
+
+
+def roundtrip_prefs(root):
+    p = dict(ROUNDTRIP_DEFAULTS)
+    p.update(config(root).get("roundtrip") or {})
+    return p
+
+
+def set_roundtrip_pref(root, key, value):
+    update_config(root, lambda c: c.setdefault("roundtrip", {}).__setitem__(key, value))
+
+
+# ---------------------------------------------------------------------------
+# Users (the team list, shared)
+# ---------------------------------------------------------------------------
+def users(root):
+    data = read_json(os.path.join(root, layout.GMS_DIR, USERS_JSON), {}) or {}
+    return [u for u in data.get("users", []) if isinstance(u, dict) and u.get("id")]
+
+
+def save_users(root, user_list):
+    write_json(os.path.join(root, layout.GMS_DIR, USERS_JSON), {"users": user_list})
+
+
+def user_name(root, uid, user_list=None):
+    for u in (user_list if user_list is not None else users(root)):
+        if u.get("id") == uid:
+            return u.get("name") or uid
+    return uid or ""
+
+
+def current_user(root):
+    """This computer's user id for the project (settings), else the OS login."""
+    return (user_settings().get("projects", {}).get(_key(root), {}) or {}).get("user_id") or os_user()
+
+
+# ---------------------------------------------------------------------------
+# Per-user settings (settings.json in the app data folder). GM's Screen owns the file; the plugins read it and
+# change only their own keys.
+# ---------------------------------------------------------------------------
+def settings_path():
+    return os.path.join(app_data_dir(), "settings.json")
+
+
+def user_settings():
+    return read_json(settings_path(), {}) or {}
+
+
+def set_user_setting(key, value):
+    s = user_settings()
+    s[key] = value
+    write_json(settings_path(), s)
+
+
+def tool(key):
+    """Path of an app from GM's Screen settings: blender_exe, painter_exe, designer_exe, ue_editor_exe."""
+    return user_settings().get(key, "") or ""
+
+
+def _key(root):
+    return os.path.normpath(root)
+
+
+def project_settings(root):
+    """This user's settings for one project: {"user_id", "uproject"}."""
+    projects = user_settings().get("projects") or {}
+    for r, d in projects.items():
+        if norm(r) == norm(root):
+            return d or {}
+    return {}
+
+
+def set_project_setting(root, key, value):
+    s = user_settings()
+    projects = s.setdefault("projects", {})
+    for r in list(projects):
+        if norm(r) == norm(root) and r != _key(root):
+            projects[_key(root)] = projects.pop(r)
+    projects.setdefault(_key(root), {})[key] = value
+    write_json(settings_path(), s)
