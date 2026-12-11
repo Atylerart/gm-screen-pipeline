@@ -8,6 +8,7 @@ from .util import IS_MAC, IS_WIN, app_data_dir, natural_key, read_json, write_js
 
 DEFAULTS = {
     "recent_projects": [],
+    "vcs_servers": [],                 # Plastic servers/organizations used before (newest first)
     "last_project": "",
     "blender_exe": "",
     "painter_exe": "",

@@ -35,10 +35,13 @@ except ImportError:  # loaded as a top-level module (Unreal bridge, Blender add-
     import pipeline_core as pc
 
 PUBLISH_VERSION = 1
-PUBLISH_DIR = "Publish"
+PUBLISH_DIR = "Publish"           # default; the project's folder layout may rename it (pc.PUBLISH_DIR)
 STAGING_PREFIX = ".gms_"
 RECORD = "publish.json"
 COMMENT_TAG = "[GMS publish]"        # check-ins made by the publisher; the check-in watcher ignores them
+TRACKER_TAG = "[GMS tracker]"        # automatic check-ins of tracker data (statuses, notes); also ignored
+LAYOUT_TAG = "[GMS layout]"          # folder layout changes (moves only, nothing to publish)
+AUTO_TAGS = (COMMENT_TAG, TRACKER_TAG, LAYOUT_TAG)
 ENTITY_JSONS = (pc.ASSET_JSON, pc.ENV_JSON, "effect.json")
 
 # Files inside a publish keep fixed names so they can be linked / reimported from:
@@ -133,9 +136,10 @@ def find_entity_dir(path, root=""):
 # ---------------------------------------------------------------------------
 def publish_base(root, entity_dir):
     """Folder holding the task folders of one entity's publishes."""
+    pc._ensure(root)
     if project_settings(root).get("layout") == "tree":
-        return os.path.join(root, PUBLISH_DIR, entity_rel(root, entity_dir))
-    return os.path.join(entity_dir, PUBLISH_DIR)
+        return os.path.join(root, pc.PUBLISH_DIR, entity_rel(root, entity_dir))
+    return os.path.join(entity_dir, pc.PUBLISH_DIR)
 
 
 def task_dir(root, entity_dir, task):
@@ -144,8 +148,9 @@ def task_dir(root, entity_dir, task):
 
 def is_publish_path(root, path):
     """True for anything inside a Publish area (so check-ins of publishes never publish again)."""
+    pc._ensure(root)
     parts = os.path.relpath(path, root).replace("\\", "/").split("/")
-    return PUBLISH_DIR in parts or any(p.startswith(STAGING_PREFIX) for p in parts)
+    return pc.PUBLISH_DIR in parts or any(p.startswith(STAGING_PREFIX) for p in parts)
 
 
 def record(root, entity_dir, task):
@@ -306,8 +311,9 @@ def state(entity_dir, task):
 # ---------------------------------------------------------------------------
 # What a changed file means
 # ---------------------------------------------------------------------------
-GAME_TASK_FOLDERS = {"MDL": "MDL", "RIG": "RIG", "ANIM": "ANIM", "TEX": "TEX",
-                     pc.ENV_BLOCKOUT_DIR: "BLOCKOUT", pc.ENV_LAYOUT_DIR: "LAYOUT"}
+def game_task_folders():
+    """{folder name: task id} for the project's folder layout."""
+    return {pc.TASK_DIRS[t]: t for t in ("MDL", "RIG", "ANIM", "TEX", "BLOCKOUT", "LAYOUT")}
 
 
 def task_of_path(root, path):
@@ -324,7 +330,7 @@ def task_of_path(root, path):
     kind = entity_kind(ed)
     if kind not in ("asset", "environment"):
         return ed, ""          # VFX (effects, VFX assets) are not published (game projects only)
-    t = GAME_TASK_FOLDERS.get(parts[0], "")
+    t = game_task_folders().get(parts[0], "")
     if kind == "asset" and t in ("BLOCKOUT", "LAYOUT"):
         t = ""
     if kind == "environment" and t not in ("BLOCKOUT", "LAYOUT"):

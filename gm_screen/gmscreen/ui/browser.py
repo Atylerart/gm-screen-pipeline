@@ -1,5 +1,5 @@
 """Asset / environment browser: filter bar, grid and table views, bulk actions."""
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt,
+from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt,
                             Signal)
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHeaderView, QLineEdit,
@@ -7,11 +7,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHe
                                QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from ..core import pipeline_core as pc
-from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, user_choices
+from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
 ASSET_COLS = ["Name", "Status", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees", "Updated"]
 ENV_TASK_COLS = {t[3]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
-ENV_COLS = ["Name", "Status"] + [t[3] for t in pc.ENV_TASKS] + ["Assignees", "Unique assets", "Updated"]
+ENV_COLS = ["Name", "Status"] + [t[3] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
 VFX_TASK_COLS = {t[2]: t[0] for t in pc.VFX_ASSET_TASKS}          # column (short code) -> task id
 VFX_COLS = ["Name", "Status", "Type"] + [t[2] for t in pc.VFX_ASSET_TASKS] + ["Used in", "Assignees", "Updated"]
 GAME_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
@@ -54,6 +54,19 @@ class EntityModel(QAbstractTableModel):
             return pc.TASK_LABELS.get(tid, tid)
         return None
 
+    def _name_tip(self, e):
+        """Hover text for a card or name: what it is, then every task's status in words."""
+        lines = [f"<b>{e.name}</b> ({e.type_label()})"]
+        if e.description:
+            lines.append(e.description)
+        for k, t in e.tasks():
+            s = t.get("status", "not_started")
+            who = self.project.user_name(t.get("assignee", "")) if self.project else ""
+            lines.append(f"{e.task_code(k)} {e.task_label(k)}: <b>{pc.STATUS_LABEL.get(s, s)}</b>"
+                         + (f" ({who})" if who else ""))
+        lines.append("<i>Click to see its tasks on the right. Open tasks from there.</i>")
+        return "<br>".join(lines)
+
     def _users(self, e):
         return ", ".join(self.project.user_name(u) for u in e.assignees())
 
@@ -69,14 +82,18 @@ class EntityModel(QAbstractTableModel):
                 if self.parent() and getattr(self.parent(), "table_mode", False) else self.thumbs.get(e)
         if role in (Qt.DisplayRole, SortRole, Qt.ToolTipRole):
             if col == "Name":
-                return e.name if role != Qt.ToolTipRole else f"{e.key}\n{e.description}".strip()
+                if role != Qt.ToolTipRole:
+                    return e.name
+                return self._name_tip(e)
             if col == "Status":
                 s = e.status()
+                if role == Qt.ToolTipRole:
+                    return status_tip(s) + "<br><i>Overall status, worked out from the tasks.</i>"
                 return pc.STATUS_IDS.index(s) if role == SortRole else pc.STATUS_LABEL.get(s, s)
             if col in ("Category", "Type"):
                 return e.type_label()
             if col == "Environment":
-                return e.data.get("environment") or "Library"
+                return e.data.get("environment") or "Shared"
             if col in self.task_cols:
                 tid = self.task_cols[col]
                 t = e.task(tid)
@@ -86,15 +103,15 @@ class EntityModel(QAbstractTableModel):
                 if role == SortRole:
                     return pc.STATUS_IDS.index(s) if s in pc.STATUS_IDS else 0
                 if role == Qt.ToolTipRole:
-                    who = self.project.user_name(t.get("assignee", ""))
-                    return f"{e.task_label(tid)}: {pc.STATUS_LABEL.get(s, s)}" + (f" ({who})" if who else "")
+                    who = self.project.user_name(t.get("assignee", "")) or "nobody yet"
+                    return status_tip(s, e.task_label(tid)) + f"<br>Assigned to: {who}"
                 return pc.STATUS_LABEL.get(s, s)
             if col == "Assignees":
                 return self._users(e)
             if col == "Used in":
                 n = len(self.project.used_in(e.key))
                 return n if role == SortRole else (f"{n} effect{'s' if n != 1 else ''}" if n else "")
-            if col == "Unique assets":
+            if col == "Own assets":
                 return sum(1 for a in self.project.assets.values() if a.data.get("environment") == e.name)
             if col == "Updated":
                 return (e.updated or "")[:16].replace("T", " ")
@@ -213,6 +230,7 @@ class Browser(QWidget):
     selection_changed = Signal(object)     # Entity or None
     open_requested = Signal(object)        # double click
     bulk_status = Signal(list, str, str)   # entities, task, status
+    delete_requested = Signal(list)        # entities
     bulk_assign = Signal(list, str, str)   # entities, task, user
     new_requested = Signal()
 
@@ -236,7 +254,7 @@ class Browser(QWidget):
         cats = [(t[0], t[1]) for t in pc.VFX_ASSET_TYPES] if mode == "vfx" else [(c[0], c[1]) for c in pc.CATEGORIES]
         self.f_cat = ChoiceCombo(cats, allow_any="All types" if mode == "vfx" else "All categories")
         self.f_cat.picked.connect(lambda v: self.proxy.set(category=v))
-        self.f_env = ChoiceCombo([], allow_any="Library + environments")
+        self.f_env = ChoiceCombo([], allow_any="Shared + environment assets")
         self.f_env.picked.connect(lambda v: self.proxy.set(env=v))
         self.f_status = ChoiceCombo(status_choices(pc.MODE_VFX if mode == "vfx" else None), allow_any="Any status")
         self.f_status.picked.connect(lambda v: self.proxy.set(status=v))
@@ -255,8 +273,21 @@ class Browser(QWidget):
         filters = [self.f_cat, self.f_env] if mode == "asset" else ([self.f_cat] if mode == "vfx" else [])
         for w in filters + [self.f_status, self.f_task, self.f_tstatus, self.f_user]:
             bar.addWidget(w)
+        what = {"vfx": "assets", "env": "environments"}.get(mode, "assets")
+        self.search.setToolTip(f"Type to show only {what} whose name, tag or description contains this text.")
+        self.f_cat.setToolTip("Show one category only.")
+        self.f_env.setToolTip("Shared assets can be used anywhere. Environment assets belong to one environment "
+                              "(they live in its Assets folder). Pick an environment to see only its own assets.")
+        self.f_status.setToolTip(f"Show {what} with this overall status.")
+        self.f_task.setToolTip(f"Pick a task, then a task status, to find e.g. every {what[:-1]} whose "
+                               "texturing is in Review.")
+        self.f_tstatus.setToolTip("Show items where the chosen task (or any task) has this status.")
+        self.f_user.setToolTip("Show only work assigned to this person.")
+        bar.addWidget(status_key_button(lambda: pc.MODE_VFX if mode == "vfx" else None, self))
         self.btn_grid = QToolButton(text="Grid", checkable=True, checked=True)
+        self.btn_grid.setToolTip("Show thumbnails.")
         self.btn_list = QToolButton(text="List", checkable=True)
+        self.btn_list.setToolTip("Show a table you can sort by any column (click a column title).")
         g = QButtonGroup(self)
         g.addButton(self.btn_grid)
         g.addButton(self.btn_list)
@@ -264,6 +295,7 @@ class Browser(QWidget):
         bar.addWidget(self.btn_grid)
         bar.addWidget(self.btn_list)
         new_btn = QToolButton(text="+ New")
+        new_btn.setToolTip(f"Create a new {what[:-1]}: makes the folders and the first work file, then opens it.")
         new_btn.clicked.connect(self.new_requested.emit)
         bar.addWidget(new_btn)
         lay.addLayout(bar)
@@ -299,8 +331,12 @@ class Browser(QWidget):
             v.setEditTriggers(QAbstractItemView.NoEditTriggers)
             v.setContextMenuPolicy(Qt.CustomContextMenu)
             v.customContextMenuRequested.connect(self._menu)
-            v.doubleClicked.connect(lambda idx: self.open_requested.emit(idx.data(EntityRole)))
+            v.viewport().installEventFilter(self)
             v.selectionModel().selectionChanged.connect(self._sel)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        for v in (self.grid, self.table):
+            sc = QShortcut(QKeySequence.Delete, v, context=Qt.WidgetShortcut)
+            sc.activated.connect(lambda: self.selected() and self.delete_requested.emit(self.selected()))
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.table)
         lay.addWidget(self.stack)
@@ -323,8 +359,8 @@ class Browser(QWidget):
         self.model.set_items(project, items)
         self.f_user.set_choices([(u, n, c) for u, n, c in user_choices(project, None)], allow_any="Anyone")
         envs = sorted(project.envs.values(), key=lambda e: e.name.lower())
-        self.f_env.set_choices([("__library__", "Library only")] + [(e.name, e.name) for e in envs],
-                               allow_any="Library + environments")
+        self.f_env.set_choices([("__library__", "Shared assets only")] + [(e.name, e.name) for e in envs],
+                               allow_any="Shared + environment assets")
         if cur:
             self.select_key(cur.key)
 
@@ -354,6 +390,14 @@ class Browser(QWidget):
                 return True
         return False
 
+    def eventFilter(self, obj, ev):
+        # A click on empty space clears the selection (and the panel on the right).
+        if ev.type() == QEvent.MouseButtonPress:
+            for v in (self.grid, self.table):
+                if obj is v.viewport() and not v.indexAt(ev.position().toPoint()).isValid():
+                    v.selectionModel().clearSelection()
+        return super().eventFilter(obj, ev)
+
     def _sel(self, *_):
         self.selection_changed.emit(self.current())
 
@@ -377,4 +421,11 @@ class Browser(QWidget):
                 tm.addAction(name, lambda t=t, u=uid: self.bulk_assign.emit(ents, t, u))
         m.addSeparator()
         m.addAction("Open folder", lambda: self.open_requested.emit(("folder", ents[0])))
+        m.addSeparator()
+        what = "environment" if self.mode == "env" else "asset"
+        d = m.addAction(f"Delete from project… ({len(ents)})" if len(ents) > 1 else f"Delete {what} from project…",
+                        lambda: self.delete_requested.emit(ents))
+        d.setToolTip("Removes it from the project (Plastic remove: you can undo it in Plastic until you check in). "
+                     "You are asked to confirm first.")
+        m.setToolTipsVisible(True)
         m.exec(self.view().viewport().mapToGlobal(pos))

@@ -1,7 +1,7 @@
 """GM's Screen bridge for the Unreal Editor (per-user install, Documents/UnrealEngine/Python/gms_bridge).
 
 Holds copies of pipeline_core.py, roundtrip.py, levelsync.py and ue_import.py (owned by GM's Screen)."""
-BRIDGE_VERSION = "1.0.0"
+BRIDGE_VERSION = "1.1.0"
 
 _started = False
 

@@ -7,6 +7,7 @@ Modes:
   shot         VFX: the startup scene (the user's startup.blend, untouched) + the tracking import of the
                Shot Setup add-on (Tracking collection, scene camera, frame range, ref movie background).
   blank        VFX assets: the startup scene saved as the first version.
+  remap_paths  Upgrade project: fix the paths inside .blend files that moved (links, images, exporters).
 GM's Screen has already made the folders and json. Prints one line "GMS_RESULT {json}" at the end.
 """
 import importlib
@@ -81,6 +82,76 @@ def load_bundled_game_art_setup():
     return mod
 
 
+def remap_paths(cmd):
+    """Upgrade project: rewrite paths inside moved .blend files (linked libraries, images, exporter targets).
+    cmd: {"files": [[current path, path before the upgrade]], "pairs": [[old absolute, new absolute]]}.
+    A relative path (//...) is resolved from where the file USED to be, mapped, then made relative to where the file
+    is now. Logs one line per file; returns [{file, changed, error?}]."""
+    pairs = sorted(((os.path.normcase(os.path.normpath(a)), os.path.normpath(b)) for a, b in cmd.get("pairs", [])),
+                   key=lambda x: -len(x[0]))
+
+    def map_abs(p):
+        for _ in range(4):
+            key = os.path.normcase(os.path.normpath(p))
+            for a, b in pairs:
+                if key == a or key.startswith(a + os.sep):
+                    p = b + os.path.normpath(p)[len(a):]
+                    break
+            else:
+                return os.path.normpath(p)
+        return os.path.normpath(p)
+
+    def fix(path, old_dir, new_dir):
+        if not path:
+            return path
+        rel = path.startswith("//")
+        abs_old = os.path.normpath(os.path.join(old_dir, path[2:])) if rel else os.path.normpath(path)
+        abs_new = map_abs(abs_old)
+        if rel:
+            try:
+                out = "//" + os.path.relpath(abs_new, new_dir).replace("\\", "/")
+            except ValueError:            # another drive on Windows
+                out = abs_new
+        else:
+            out = abs_new
+        return out
+
+    results = []
+    for cur, old in cmd.get("files", []):
+        res = {"file": cur, "changed": 0}
+        try:
+            bpy.ops.wm.open_mainfile(filepath=cur, load_ui=False)
+            old_dir, new_dir = os.path.dirname(old), os.path.dirname(cur)
+            n = 0
+            for coll in (bpy.data.libraries, bpy.data.images, bpy.data.cache_files, bpy.data.movieclips,
+                         bpy.data.sounds, bpy.data.fonts):
+                for idb in coll:
+                    fp = getattr(idb, "filepath", "")
+                    if not fp or (coll is bpy.data.fonts and fp == "<builtin>"):
+                        continue
+                    nf = fix(fp, old_dir, new_dir)
+                    if nf != fp:
+                        idb.filepath = nf
+                        n += 1
+            for c in bpy.data.collections:
+                for ex in getattr(c, "exporters", []) or []:
+                    props = getattr(ex, "export_properties", None)
+                    fp = getattr(props, "filepath", "") if props is not None else ""
+                    if fp:
+                        nf = fix(fp, old_dir, new_dir)
+                        if nf != fp:
+                            props.filepath = nf
+                            n += 1
+            if n:
+                bpy.ops.wm.save_mainfile(filepath=cur, relative_remap=False)
+            res["changed"] = n
+        except Exception as e:  # noqa: BLE001 - report and go on with the other files
+            res["error"] = str(e)
+        print(f"{os.path.basename(cur)}: {res.get('error') or str(res['changed']) + ' path(s) fixed'}", flush=True)
+        results.append(res)
+    return results
+
+
 def clear_startup():
     for ob in list(bpy.context.scene.objects):
         if ob.name in ("Cube", "Light", "Camera"):
@@ -91,6 +162,11 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     with open(argv[0], "r", encoding="utf-8") as f:
         job = json.load(f)
+    if job["mode"] == "remap_paths":
+        files = remap_paths(job)
+        result(not any(f.get("error") for f in files), files=files,
+               error="; ".join(f"{os.path.basename(f['file'])}: {f['error']}" for f in files if f.get("error")))
+        return
     out = job["out_file"]
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if job["mode"] == "shot":
@@ -121,7 +197,11 @@ def main():
         bpy.context.scene["gas_ref_height"] = h
         scale_ref = gas.add_scale_reference(ref)
         o = g = 0
-        ref_dir = os.path.join(job["asset_dir"], gas.REF_DIR)
+        core = getattr(gas, "pc", None)          # the add-on's pipeline_core (follows the project's folder layout)
+        if core is not None and hasattr(core, "ref_dir"):
+            ref_dir = core.ref_dir(job["asset_dir"])
+        else:                                    # older add-on
+            ref_dir = os.path.join(job["asset_dir"], getattr(gas, "REF_DIR", None) or getattr(core, "REF_DIR", "Ref"))
         if os.path.isdir(ref_dir) and os.listdir(ref_dir):
             o, g = gas.load_reference_images(bpy.data.collections[gas.COLL_REF], ref_dir, h)
         bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)

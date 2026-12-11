@@ -4,7 +4,7 @@
   GM's Screen send commands here (open an asset's task file, adopt an Unreal asset into the library, sync a level).
 - Push to UE5: export and reimport in place in the open Unreal Editor (optionally on every save).
 - Sync Level with UE5: three-way merge between this environment file and its Unreal level, with a review list.
-- Blender asset library: <project>/AssetLibrary mirrors the Unreal Content Browser (meshes, Blueprints).
+- Blender asset library: <project>/.pipeline/BlenderAssetLibrary.blend mirrors the Unreal Content Browser (meshes, Blueprints).
 
 Shared, app-neutral rules live in roundtrip.py and levelsync.py (copies of GM's Screen's files).
 """
@@ -35,7 +35,6 @@ PART_PROP = "gms_part"          # child objects that draw a proxy (not synced, n
 PROXY_PROP = "gms_proxy"
 UE_MESH_PREFIX = "UE:"          # mesh datablocks imported from Unreal (proxy geometry)
 EXCLUDED_COLLECTIONS = {"Ref", "Blockout_Guide"}
-LIB_FILE_SUFFIX = "_Library.blend"
 
 
 def G():
@@ -232,15 +231,17 @@ _pending_switch = {}
 
 
 class GAS_OT_rt_switch_file(bpy.types.Operator):
-    """Save the open file, then open another one (requested from Unreal)"""
+    """Save the open file, then open another one (asked for by GM's Screen or Unreal)"""
     bl_idname = "gameart.rt_switch_file"
-    bl_label = "Open File from Unreal"
+    bl_label = "Open Another File"
 
-    save: EnumProperty(name="Unsaved changes", items=[("SAVE", "Save", ""), ("DISCARD", "Don't Save", "")],
+    save: EnumProperty(name="Unsaved changes", items=[("SAVE", "Save", "Save your changes, then open the other file"),
+                                                      ("DISCARD", "Don't Save", "Throw your changes away")],
+                       description="What to do with the changes in the file you have open",
                        default="SAVE")
 
     def invoke(self, context, event):
-        return G().props_dialog(context, self, 480, "Unreal wants to open a file", "Open")
+        return G().props_dialog(context, self, 480, "Open another file", "Open")
 
     def draw(self, context):
         col = self.layout.column()
@@ -407,7 +408,7 @@ def category_items(self, context):
 def env_items(self, context):
     root = _pending_adopt.get("root", "")
     envs = G().list_envs(root) if root else []
-    return [("", "(Library)", "Shared library asset")] + [(e, e, f"Unique to {e}") for e in envs]
+    return [("", "(Shared)", "Shared asset in the Assets folder")] + [(e, e, f"Only in {e}") for e in envs]
 
 
 class GAS_OT_rt_adopt(bpy.types.Operator):
@@ -415,10 +416,12 @@ class GAS_OT_rt_adopt(bpy.types.Operator):
     bl_idname = "gameart.rt_adopt"
     bl_label = "Bring into Library"
 
-    asset_name: StringProperty(name="Name")
-    category: EnumProperty(name="Category", items=category_items)
-    env: EnumProperty(name="Environment", items=env_items)
-    save_current: BoolProperty(name="Save the open file first", default=True)
+    asset_name: StringProperty(name="Name", description="Name of the new pipeline asset (letters, numbers, _)")
+    category: EnumProperty(name="Category", items=category_items, description="Category folder of the new asset")
+    env: EnumProperty(name="Environment", items=env_items,
+                      description="Leave on Shared for an asset any environment can use")
+    save_current: BoolProperty(name="Save the open file first", default=True,
+                               description="Save your open file before switching to the new asset")
 
     def invoke(self, context, event):
         c = _pending_adopt
@@ -478,7 +481,7 @@ def adopt(c, name, cat_id, env, save_current=True):
     G().update_asset_json(asset_dir, lambda d: (d.__setitem__("ue", ue), d.__setitem__(
         "adopted", {"from": c["ue_path"], "time": pc.now_iso(), "by": pc.os_user()}),
         d.__setitem__("engine_name", c["ue_path"].rsplit("/", 1)[-1])))
-    ref_dir = os.path.join(asset_dir, pc.REF_DIR, "ue_source")
+    ref_dir = os.path.join(pc.ref_dir(asset_dir), "ue_source")
     os.makedirs(ref_dir, exist_ok=True)
     shutil.copy2(c["fbx"], os.path.join(ref_dir, os.path.basename(c["fbx"])))
     for t in c.get("textures", []):
@@ -669,7 +672,7 @@ class GAS_OT_rt_push(bpy.types.Operator):
     """Save, export and reimport this asset in the open Unreal Editor (same Unreal path, references kept).
     MDL/RIG: mesh and textures. ANIM: the animations"""
     bl_idname = "gameart.rt_push"
-    bl_label = "Push to UE5"
+    bl_label = "Push to Unreal Now"
 
     def execute(self, context):
         return {"FINISHED"} if push_current(context, self.report) else {"CANCELLED"}
@@ -1053,7 +1056,7 @@ def move_to_folder(scene, ob, folder):
 
 
 def cache_dir(root):
-    return os.path.join(root, rt.LIBRARY_DIR, ".cache")
+    return os.path.join(rt.library_dir(root), ".cache")
 
 
 def ue_mesh_data(root, ue_path):
@@ -1325,7 +1328,7 @@ def subprocess_export(mdl):
     try:
         out = subprocess.run([bpy.app.binary_path, "-b", "-noaudio", mdl, "--python-expr",
                               "import bpy; bpy.ops.gameart.export_mesh()"],
-                             capture_output=True, text=True, timeout=600, creationflags=rt.no_window_flags())
+                             capture_output=True, text=True, timeout=600, creationflags=rt.no_window_flags(), stdin=subprocess.DEVNULL)
         if out.returncode != 0:
             return f"{os.path.basename(mdl)}: background export failed"
     except Exception as e:  # noqa: BLE001
@@ -1337,10 +1340,11 @@ class GMS_RT_Change(bpy.types.PropertyGroup):
     key: StringProperty()
     label: StringProperty()
     detail: StringProperty()
-    apply: BoolProperty(name="Apply", default=True)
+    apply: BoolProperty(name="Apply", default=True, description="Tick to apply this change, untick to skip it")
     conflict: BoolProperty()
     winner: EnumProperty(name="Keep", items=[("blender", "Blender", "Keep Blender's version"),
-                                              ("ue", "Unreal", "Keep Unreal's version")])
+                                              ("ue", "Unreal", "Keep Unreal's version")],
+                          description="Both sides changed this: which version to keep")
 
 
 class GMS_UL_rt_changes(bpy.types.UIList):
@@ -1376,7 +1380,7 @@ def cmd_level_sync(cmd):
     run_op("wm.read_homefile")
 
 
-def prepare_sync(context, prefer):
+def prepare_sync(context, prefer, create=False):
     """Read both sides and compute the changes. Returns (status, message): error | in_sync | review."""
     g = G()
     env_dir, data = g.current_env()
@@ -1390,7 +1394,12 @@ def prepare_sync(context, prefer):
     _cursor(context, "WAIT")
     try:
         bstate, env_meshes = blender_state(scene, root, env_name)
-        ue = rt.ue_call("level_state", {"root": root, "env_dir": env_dir}, root, log=log, wait=3.0)
+        ue = rt.ue_call("level_state", {"root": root, "env_dir": env_dir, "create": create}, root, log=log,
+                        wait=3.0)
+        if not ue.get("ok") and ue.get("code") == "no_level":
+            _level_pick.clear()
+            _level_pick.update(env_dir=env_dir, level=ue.get("level", ""), current=ue.get("current", ""))
+            return "no_level", ue.get("error", "")
         if not ue.get("ok"):
             raise RuntimeError(ue.get("error", "Unreal did not answer"))
         missing = [p for p in ue.get("ue_meshes", []) if bpy.data.meshes.get(UE_MESH_PREFIX + p) is None]
@@ -1457,18 +1466,87 @@ def _cursor(context, kind):
         context.window.cursor_set(kind)
 
 
+_level_pick = {}
+
+
+def _level_choices(self, context):
+    lvl, cur = _level_pick.get("level", ""), _level_pick.get("current", "")
+    items = [("create", f"Create {lvl}", "Make a new level at this path in Unreal (sun, sky, fog and a floor) and "
+              "send the layout into it")]
+    if cur and cur != lvl and not cur.startswith("/Temp/"):
+        items.append(("current", f"Use the level open in Unreal: {cur}",
+                      "Link this environment to the level you have open in Unreal now"))
+    items.append(("path", "Another level (type its path)", "Link this environment to an existing level, e.g. "
+                  "/Game/Elixir/Maps/Harbor"))
+    return items
+
+
+class GAS_OT_rt_level_pick(bpy.types.Operator):
+    """This environment's Unreal level doesn't exist yet: create it, or link the environment to another level"""
+    bl_idname = "gameart.rt_level_pick"
+    bl_label = "Which Unreal level?"
+
+    choice: EnumProperty(name="Level", items=_level_choices)
+    path: StringProperty(name="Level path", description="Unreal path of the level, e.g. /Game/Elixir/Maps/Harbor "
+                         "(right-click the level in Unreal's Content Browser > Copy Reference also works)")
+    prefer: StringProperty(default="blender", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self, width=560)
+
+    def draw(self, context):
+        col = self.layout.column()
+        col.label(text=f"Unreal has no level at {_level_pick.get('level', '?')}.", icon="INFO")
+        col.prop(self, "choice", expand=True)
+        if self.choice == "path":
+            col.prop(self, "path")
+        col.label(text="The choice is saved in the environment, so GM's Screen and Sync use the same level.")
+
+    def execute(self, context):
+        env_dir = _level_pick.get("env_dir")
+        if not env_dir:
+            return {"CANCELLED"}
+        if self.choice == "create":
+            status, msg = prepare_sync(context, self.prefer, create=True)
+            if status == "error":
+                self.report({"ERROR"}, msg)
+                return {"CANCELLED"}
+            return self._sync()
+        lvl = _level_pick.get("current", "") if self.choice == "current" else self.path.strip()
+        lvl = lvl.split("'")[1] if "'" in lvl else lvl            # pasted "World'/Game/Maps/X.X'"
+        lvl = lvl.split(".")[0].rstrip("/")
+        if not lvl.startswith("/"):
+            self.report({"ERROR"}, "Type the level's Unreal path, starting with /Game/")
+            return {"CANCELLED"}
+        pc.update_json(os.path.join(env_dir, pc.ENV_JSON), lambda d: d.__setitem__("ue_level", lvl))
+        self.report({"INFO"}, f"This environment now uses {lvl}")
+        return self._sync()
+
+    def _sync(self):
+        try:
+            bpy.ops.gameart.rt_level_sync("INVOKE_DEFAULT", prefer=self.prefer)
+        except RuntimeError as e:          # the sync reports its own errors; don't fail the level choice
+            self.report({"WARNING"}, str(e).replace("Error: ", ""))
+        return {"FINISHED"}
+
+
 class GAS_OT_rt_level_sync(bpy.types.Operator):
     """Sync this environment file with its Unreal level both ways: a review list shows what changes where"""
     bl_idname = "gameart.rt_level_sync"
     bl_label = "Sync Level with UE5"
 
-    prefer: EnumProperty(name="Conflicts", items=[("blender", "Blender wins", ""), ("ue", "Unreal wins", "")],
+    prefer: EnumProperty(name="Conflicts", description="When both sides changed the same object, which wins by default "
+                         "(you can still pick per object in the review list)",
+                         items=[("blender", "Blender wins", ""), ("ue", "Unreal wins", "")],
                          default="blender")
     select: StringProperty(default="[]", options={"HIDDEN"})
     index: IntProperty(options={"HIDDEN"})
 
     def invoke(self, context, event):
         status, msg = prepare_sync(context, self.prefer)
+        if status == "no_level":
+            bpy.ops.gameart.rt_level_pick("INVOKE_DEFAULT", prefer=self.prefer)
+            return {"CANCELLED"}
         if status == "error":
             self.report({"ERROR"}, msg)
             return {"CANCELLED"}
@@ -1493,8 +1571,9 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
         if not _sync:   # scripted call without the review list: apply the default choices
             status, msg = prepare_sync(context, self.prefer)
             if status != "review":
-                self.report({"ERROR"} if status == "error" else {"INFO"}, msg)
-                return {"CANCELLED"} if status == "error" else {"FINISHED"}
+                bad = status in ("error", "no_level")
+                self.report({"ERROR"} if bad else {"INFO"}, msg)
+                return {"CANCELLED"} if bad else {"FINISHED"}
         rows = {r.key: r for r in context.window_manager.gms_rt_changes}
         changes = _sync["all_changes"]
         for c in changes:
@@ -1572,22 +1651,29 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
 # Blender asset library mirroring the Unreal Content Browser
 # ---------------------------------------------------------------------------
 def library_dir(root):
-    return os.path.join(root, rt.LIBRARY_DIR)
+    return rt.library_dir(root)
 
 
 def library_file(root):
-    name = re.sub(r"[^A-Za-z0-9_]", "_", rt.project_name(root)) or "Project"
-    return os.path.join(library_dir(root), name + LIB_FILE_SUFFIX)
+    """<project>/.pipeline/BlenderAssetLibrary.blend (generated; never edit it by hand)."""
+    return rt.library_file(root)
 
 
 def ensure_asset_library(root):
-    """Register <project>/AssetLibrary in Blender's Preferences > File Paths > Asset Libraries (Link)."""
+    """Register <project>/.pipeline (the generated asset library) in Blender's Preferences > File Paths > Asset Libraries (Link)."""
     if bpy.app.background or not root:
         return
     d = library_dir(root)
     if not os.path.isdir(d):
         return
     libs = bpy.context.preferences.filepaths.asset_libraries
+    old = os.path.normcase(os.path.normpath(os.path.join(root, rt.OLD_LIBRARY_DIR)))
+    for lib in list(libs):         # layout 1 library folder (moved by Upgrade project): drop its entry
+        if os.path.normcase(os.path.normpath(bpy.path.abspath(lib.path))) == old and not os.path.isdir(old):
+            try:
+                libs.remove(lib)
+            except Exception:
+                pass
     for lib in libs:
         if os.path.normcase(os.path.normpath(bpy.path.abspath(lib.path))) == os.path.normcase(os.path.normpath(d)):
             return
@@ -1727,7 +1813,7 @@ def render_preview(coll, png):
 
 
 def build_library(root):
-    """Background job: (re)build <project>/AssetLibrary/<Project>_Library.blend from the manifest Unreal wrote.
+    """Background job: (re)build <project>/.pipeline/BlenderAssetLibrary.blend from the manifest Unreal wrote.
     Every asset is a collection marked as asset, in a catalog named after its Content Browser folder; it holds
     gms_ref so level sync knows which Unreal asset an instance is."""
     lib_dir = library_dir(root)
@@ -1938,7 +2024,7 @@ def startup_job():
 
     def go():
         try:
-            if cmd.get("op") == "open_asset" and bpy.data.filepath:
+            if cmd.get("op") == "open_asset" and bpy.data.filepath and not cmd.get("create"):
                 post_open(cmd)
             elif cmd.get("op") == "level_sync" and bpy.data.filepath:
                 run_op("gameart.rt_level_sync", "INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),
@@ -1954,36 +2040,67 @@ def startup_job():
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+class GAS_OT_show_in_gmscreen(bpy.types.Operator):
+    """Select this file's asset or environment in GM's Screen (statuses, notes, versions). Starts GM's Screen if
+    it is closed"""
+    bl_idname = "gameart.show_in_gmscreen"
+    bl_label = "Show in GM's Screen"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(bpy.data.filepath)
+
+    def execute(self, context):
+        try:
+            self.report({"INFO"}, rt.show_in_gmscreen(bpy.data.filepath))
+        except Exception as e:  # noqa: BLE001
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class GAS_PT_unreal(bpy.types.Panel):
-    bl_label = "Unreal Round Trip"
+    """Everything Unreal in one place: live updates, push, level / library sync."""
+    bl_label = "Unreal"
     bl_idname = "GAS_PT_unreal"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Pipeline"
+    bl_parent_id = "GAS_PT_panel"
+
+    @classmethod
+    def poll(cls, context):
+        g = G()
+        return g.project_mode_of_open_file() != pc.MODE_VFX
+
+    def draw_header(self, context):
+        self.layout.label(icon="LINKED" if _server else "UNLINKED")
 
     def draw(self, context):
         g = G()
         layout = self.layout
         scene = context.scene
-        if scene.get("gas_env"):
+        if g.env_name(context):
             col = layout.column(align=True)
             col.operator("gameart.rt_level_sync", icon="UV_SYNC_SELECT").prefer = "blender"
-            col.label(text="Both ways, with a review list. Blender wins conflicts.", icon="INFO")
+            col.label(text="Sends your layout to the Unreal level and brings", icon="INFO")
+            col.label(text="Unreal's changes back. You review every change first.")
         else:
             asset_dir, data = g.current_asset()
             if data:
                 col = layout.column(align=True)
-                col.operator("gameart.rt_push", icon="EXPORT")
                 col.prop(scene, "gms_push_on_save_ui")
+                col.operator("gameart.rt_push", icon="EXPORT")
                 if _push_state["last"]:
                     col.label(text=_push_state["last"])
         layout.operator("gameart.rt_library_sync", icon="ASSET_MANAGER")
-        layout.label(text=("Unreal link: listening" if _server else "Unreal link: another Blender has it"),
-                       icon="LINKED" if _server else "UNLINKED")
+        layout.label(text=("Unreal can reach this Blender" if _server
+                           else "Unreal is talking to another open Blender"),
+                     icon="CHECKMARK" if _server else "INFO")
 
 
-classes = (GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,
-           GAS_OT_rt_level_sync, GAS_OT_rt_library_sync, GAS_PT_unreal)
+classes = (GAS_OT_show_in_gmscreen, GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,
+           GAS_OT_rt_level_pick, GAS_OT_rt_level_sync, GAS_OT_rt_library_sync, GAS_PT_unreal)
 
 
 def register():

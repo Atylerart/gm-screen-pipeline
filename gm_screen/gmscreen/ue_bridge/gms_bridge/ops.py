@@ -339,6 +339,31 @@ def edit_in_blender(mode="mesh"):
           rt.latest_task_file(asset_dir, task) or rt.latest_task_file(asset_dir, "MDL"))
 
 
+def show_in_gmscreen():
+    """Select the chosen asset (or the selected actor's asset, or this level's environment) in GM's Screen."""
+    root = project_root()
+    if not root:
+        return
+    target = None
+    actors = selected_actors() if not selected_assets_focus() else []
+    if actors:
+        mesh, _kind = actor_mesh(actors[0])
+        target = mesh
+    else:
+        objs = selected_assets()
+        target = objs[0] if objs else None
+    if target is not None and asset_class(target) in ("MaterialInstanceConstant", "Material", "Texture2D"):
+        target = mesh_using(target) or target
+    d = asset_dir_for(root, target) if target is not None else ""
+    if not d:
+        level = current_level()
+        d = rt.env_for_level(root, level) if level else ""
+    if not d:
+        message("This isn't part of a GM's Screen project yet (no pipeline asset or environment found).")
+        return
+    notify(rt.show_in_gmscreen(d))
+
+
 def selected_assets_focus():
     """True when the Content Browser selection should win over the viewport selection (the menu that was
     clicked sets this before calling)."""
@@ -797,9 +822,15 @@ def level_state(p):
     want = p.get("level") or rt.env_level(root, env_dir)
     if current_level() != want:
         if not eal.does_asset_exist(want):
-            return {"ok": False, "error": f"The level {want} does not exist in Unreal. Open the environment's "
-                                          "Set Dressing task in GM's Screen to create it, or open the level and "
-                                          "use Edit Level in Blender."}
+            if not p.get("create"):
+                return {"ok": False, "code": "no_level", "level": want, "current": current_level(),
+                        "error": f"The level {want} does not exist in Unreal yet."}
+            les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+            ok = les.new_level_from_template(want, "/Engine/Maps/Templates/Template_Default") \
+                if eal.does_asset_exist("/Engine/Maps/Templates/Template_Default") else les.new_level(want, False)
+            if not ok:
+                return {"ok": False, "error": f"Unreal could not create the level {want}"}
+            les.save_current_level()
         dirty = unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages() or \
             unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()
         if dirty and not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):
@@ -1185,7 +1216,7 @@ def library_manifest(p):
             data += list(reg.get_assets_by_path(base, recursive=True))
         except Exception:
             pass
-    lib_dir = os.path.join(root, rt.LIBRARY_DIR)
+    lib_dir = rt.library_dir(root)
     cache = os.path.join(lib_dir, ".cache")
     items, exported = [], 0
     todo = []
@@ -1282,7 +1313,7 @@ def blueprint_parts(bp, root, cache):
             else:
                 if not (os.path.isfile(f) and _fresh(m, f)):
                     export_asset(m, f, "StaticMesh")
-                part["fbx"] = os.path.relpath(f, os.path.join(root, rt.LIBRARY_DIR)).replace("\\", "/")
+                part["fbx"] = os.path.relpath(f, rt.library_dir(root)).replace("\\", "/")
             rel = comp.get_world_transform().make_relative(base)
             loc, q, s = rel.translation, rel.rotation, rel.scale3d
             part["xf"] = {"t": [loc.x, loc.y, loc.z], "q": ls.q_norm([q.x, q.y, q.z, q.w]), "s": [s.x, s.y, s.z]}

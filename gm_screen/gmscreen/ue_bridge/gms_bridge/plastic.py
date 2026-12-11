@@ -15,6 +15,10 @@ Commands used (cm 11.x):
     cm diff cs:<n> --format={path}       paths a changeset changed
     cm whoami
     cm trigger create|list               the after-clientcheckin trigger that starts publishing
+    cm move / cm remove --nodisk         Upgrade project (keeps history) / stop versioning per-person files
+    cm history <path> --format=...       the Versions tab
+    cm revert <path>#cs:<n> + cm ci      Roll back (a new check-in; later versions stay in the history)
+    cm status --header / cm wi / cm update   "new changes from the team" badge and Update workspace
 """
 import os
 import re
@@ -33,7 +37,8 @@ CM_PATHS = [
     "/Applications/PlasticSCM.app/Contents/Applications/cm.app/Contents/MacOS/cm",
 ]
 WORKSPACE_MARKER = ".plastic"
-TRIGGER_NAME = "GM's Screen publish"
+TRIGGER_NAME = "GMScreenPublish"          # Plastic refuses @#/:"?' and line breaks in trigger names
+OLD_TRIGGER_NAMES = ("GM's Screen publish",)
 TRIGGER_TYPE = "after-clientcheckin"
 TIMEOUT = 120
 
@@ -76,12 +81,16 @@ def run(args, cwd=None, timeout=TIMEOUT, stdin=None):
     if not cm:
         raise PlasticError("Plastic's cm command was not found")
     try:
+        extra = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}   # never a console
         p = subprocess.run([cm] + list(args), cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                           input=stdin, creationflags=_flags(), encoding="utf-8", errors="replace")
+                           creationflags=_flags(), encoding="utf-8", errors="replace", **extra)
     except subprocess.TimeoutExpired:
         raise PlasticError(f"cm {args[0]} took longer than {timeout} s")
     except OSError as e:
         raise PlasticError(f"cm could not run: {e}")
+    if p.returncode != 0 and "handle is invalid" in (p.stderr or p.stdout or "").lower():
+        raise PlasticError("cm wanted a console window (\"The handle is invalid\"). It usually asks to sign in: "
+                           "open the Plastic app, sign in to your organization, then try again.")
     return p.returncode, p.stdout or "", p.stderr or ""
 
 
@@ -127,6 +136,12 @@ def whoami():
         name = _ok(["whoami"], timeout=30).strip()
     except PlasticError:
         name = ""
+    if not name:          # whoami only asks the default server (it can be an old organization): use a profile's user
+        try:
+            out = _ok(["profile", "list", "--format={user}"], timeout=30)
+            name = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+        except PlasticError:
+            name = ""
     if name:
         _me.append(name)
     return name
@@ -259,6 +274,18 @@ def checkin(paths, comment):
     return int(m.group(1)) if m else 0
 
 
+def checkin_keep_lock(paths, comment, keep_open=""):
+    """Check in, then check keep_open out again so the person who still has it open keeps the lock
+    (a check-in releases it). Returns the changeset number (0 = nothing to check in)."""
+    cs = checkin(paths, comment)
+    if keep_open and os.path.isfile(keep_open):
+        try:
+            checkout(keep_open)
+        except PlasticError:
+            pass
+    return cs
+
+
 def undo(paths):
     paths = [p for p in paths if p]
     if not paths:
@@ -278,6 +305,213 @@ def remove(path):
             shutil.rmtree(path)
         else:
             os.remove(path)
+
+
+def is_controlled(path):
+    """True when Plastic knows the item (it has history). Private (never checked in) items are False."""
+    ws = workspace_root(path)
+    if not ws:
+        return False
+    try:
+        rc, out, _err = run(["history", path, "--format={changesetid}", "--limit=1"], cwd=ws)
+    except PlasticError:
+        return False
+    return rc == 0 and bool(out.strip())
+
+
+def move(src, dst):
+    """Move or rename keeping history (cm move); private items are moved on disk. Creates dst's parent."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    ws = workspace_root(src)
+    if ws and available():
+        try:
+            rc, _o, _e = run(["move", src, dst], cwd=ws)
+            if rc == 0 and os.path.exists(dst):
+                return
+        except PlasticError:
+            pass
+    shutil.move(src, dst)
+
+
+def untrack(path):
+    """Stop versioning path but keep it on disk (cm remove --nodisk). No-op for private items."""
+    ws = workspace_root(path)
+    if not ws or not available():
+        return
+    try:
+        run(["remove", path, "--nodisk"], cwd=ws)
+    except PlasticError:
+        pass
+
+
+IGNORE_FILE = "ignore.conf"
+
+
+def ensure_ignore_rules(path, rules):
+    """Add rules (lines) to the workspace's ignore.conf if missing. Returns the rules added."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    f = os.path.join(ws, IGNORE_FILE)
+    try:
+        with open(f, "r", encoding="utf-8") as fh:
+            have = {ln.strip() for ln in fh}
+    except OSError:
+        have = set()
+    new = [r for r in rules if r.strip() not in have]
+    if new:
+        with open(f, "a", encoding="utf-8") as fh:
+            fh.write("\n# GM's Screen: per-person files, never checked in\n" + "\n".join(new) + "\n")
+    return new
+
+
+# ---------------------------------------------------------------------------
+# History, rollback, workspace update
+# ---------------------------------------------------------------------------
+HIST_SEP = "#~#"
+
+
+def history(path, limit=50):
+    """[{changeset, owner, date, comment}] of a file, newest first. [] when not controlled or cm is missing."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    fmt = HIST_SEP.join(["{changesetid}", "{owner}", "{date}", "{comment}"]) + HIST_SEP + "|"
+    try:
+        rc, out, _err = run(["history", path, f"--format={fmt}", f"--limit={int(limit)}"], cwd=ws, timeout=120)
+    except PlasticError:
+        return []
+    if rc != 0:
+        return []
+    res = []
+    for rec in out.split(HIST_SEP + "|"):
+        rec = rec.strip()
+        if not rec:
+            continue
+        parts = rec.split(HIST_SEP)
+        if len(parts) < 4 or not parts[0].strip().isdigit():
+            continue
+        res.append({"changeset": int(parts[0]), "owner": parts[1].strip(), "date": parts[2].strip(),
+                    "comment": parts[3].strip()})
+    res.sort(key=lambda r: -r["changeset"])
+    return res
+
+
+def rollback(path, changeset, comment):
+    """Make the file's content at changeset the newest version: cm revert path#cs:N, then check it in.
+    Nothing is lost: every later version stays in the history. Returns the new changeset (0 if nothing changed).
+    Raises PlasticError with cm's message (for example: the file has changes that are not checked in)."""
+    ws = workspace_root(path)
+    if not ws:
+        raise PlasticError("Not in a Plastic workspace")
+    if has_pending(path):
+        raise PlasticError(f"{os.path.basename(path)} has changes that are not checked in. Check them in or "
+                           "undo them first, so they are not lost.")
+    _ok(["revert", f"{path}#cs:{int(changeset)}"], cwd=ws, timeout=600)
+    return checkin([path], comment)
+
+
+def update_workspace(path):
+    """Bring the workspace up to date with the server (cm update). Returns cm's output."""
+    ws = workspace_root(path)
+    if not ws:
+        raise PlasticError("Not in a Plastic workspace")
+    return _ok(["update"], cwd=ws, timeout=3600)
+
+
+def controlled_changes(path):
+    """Controlled items under path with changes (checked out, changed, moved, deleted, added); private files are
+    left out. Falls back to pending() if this cm has no --controlledchanged (untested against a real cm)."""
+    ws = workspace_root(path)
+    if not ws:
+        return []
+    try:
+        rc, out, _e = run(["status", path, "--short", "--controlledchanged"], cwd=ws)
+    except PlasticError:
+        rc, out = 1, ""
+    if rc != 0:
+        return pending(path)
+    return [os.path.normpath(ln.strip() if os.path.isabs(ln.strip()) else os.path.join(ws, ln.strip()))
+            for ln in out.splitlines() if ln.strip()]
+
+
+def checkin_all_changes(path, comment, also_add=()):
+    """Check in every controlled change under path (moves included) plus the files in also_add, without adding
+    private files. Returns the changeset number (0 = nothing)."""
+    ws = workspace_root(path)
+    if also_add:
+        try:
+            add(list(also_add))
+        except PlasticError:
+            pass
+    rc, out, err = run(["ci", path, "-c", comment, "--all"], cwd=ws, timeout=3600)
+    text = out + "\n" + err
+    if rc != 0:
+        if "no changes" in text.lower() or "nothing to check" in text.lower():
+            return 0
+        raise PlasticError(text.strip())
+    m = re.search(r"cs:(\d+)", text)
+    return int(m.group(1)) if m else 0
+
+
+TRACKER_FILES = ("asset.json", "environment.json", "effect.json", "shot.json", "vfx_asset.json")
+
+
+def is_tracker_file(root, path):
+    """GM's Screen's own data: everything in <root>/.gmscreen and the per-item json files. Never work files."""
+    rel = os.path.relpath(path, root).replace("\\", "/")
+    if rel.startswith("../"):
+        return False
+    if rel == ".gmscreen/layout.json":
+        return False       # goes in with the folder moves it describes (Settings > Folder Layout)
+    return rel.startswith(".gmscreen/") or os.path.basename(path).lower() in TRACKER_FILES
+
+
+def tracker_pending(root):
+    """Tracker files under root with changes that are not checked in."""
+    return [p for p in pending(root) if os.path.isfile(p) and is_tracker_file(root, p)]
+
+
+def checkin_tracker(root, who=""):
+    """Check in tracker data only (statuses, assignees, notes, issues, activity). Returns (changeset, count)."""
+    files = tracker_pending(root)
+    if not files:
+        return 0, 0
+    from .publish import TRACKER_TAG
+    cs = checkin(files, f"{TRACKER_TAG} statuses and notes" + (f" ({who})" if who else ""))
+    return cs, len(files)
+
+
+def _workspace_head(ws):
+    """(changeset the workspace is on, branch name like /main) or (0, "")."""
+    cur, branch = 0, ""
+    try:
+        rc, out, _e = run(["status", "--header"], cwd=ws, timeout=60)
+        m = re.search(r"cs:(\d+)", out) if rc == 0 else None
+        cur = int(m.group(1)) if m else 0
+        rc, out, _e = run(["wi"], cwd=ws, timeout=60)
+        m = re.search(r"(?:br:)?(/[^@\s]*)@", out) if rc == 0 else None
+        branch = m.group(1) if m else ""
+    except PlasticError:
+        pass
+    return cur, branch
+
+
+def incoming(path):
+    """Number of changesets on the server, on the workspace's branch, newer than the workspace. 0 if unknown.
+    (Untested against a real server: anything unexpected in cm's output gives 0, so the badge just hides.)"""
+    ws = workspace_root(path)
+    if not ws or not available():
+        return 0
+    cur, branch = _workspace_head(ws)
+    if not cur or not branch:
+        return 0
+    q = f"where branch = '{branch}' and changesetid > {cur}"
+    try:
+        rc, out, _e = run(["find", "changeset", q, "--format={changesetid}", "--nototal"], cwd=ws, timeout=60)
+    except PlasticError:
+        return 0
+    return len([ln for ln in out.splitlines() if ln.strip().isdigit()]) if rc == 0 else 0
 
 
 # ---------------------------------------------------------------------------
@@ -350,20 +584,45 @@ def trigger_command(app_cmd):
     return " ".join(f'"{p}"' if " " in p else p for p in parts + ["--publish-trigger"])
 
 
+def workspace_server(cwd):
+    """Server of the workspace's repository (e.g. myorg@cloud or host:8087), from `cm wi`; "" if unknown.
+    Triggers live on a server, so they must be made on this one, not the client's default server."""
+    try:
+        rc, out, _err = run(["wi"], cwd=cwd, timeout=30)
+    except PlasticError:
+        return ""
+    if rc != 0:
+        return ""
+    for ln in out.splitlines():
+        ln = ln.strip()
+        if "@" in ln:
+            parts = ln.split()[-1].split("@")        # br:/main@rep@org@cloud -> [br:/main, rep, org, cloud]
+            if len(parts) >= 3:
+                return "@".join(parts[2:])
+    return ""
+
+
+def _server_args(cwd):
+    srv = workspace_server(cwd) if cwd else ""
+    return [f"--server={srv}"] if srv else []
+
+
 def trigger_installed(cwd=None):
     try:
-        rc, out, _err = run(["trigger", "list", TRIGGER_TYPE], cwd=cwd, timeout=30)
+        rc, out, _err = run(["trigger", "list", TRIGGER_TYPE] + _server_args(cwd), cwd=cwd, timeout=30)
     except PlasticError:
         return False
-    return rc == 0 and TRIGGER_NAME.lower() in out.lower()
+    low = out.lower()
+    return rc == 0 and any(n.lower() in low for n in (TRIGGER_NAME,) + OLD_TRIGGER_NAMES)
 
 
 def install_trigger(app_cmd, cwd=None):
-    """Register the after-clientcheckin trigger for this client. Returns (ok, message)."""
+    """Register the after-clientcheckin trigger on the workspace's server. Returns (ok, message)."""
     if trigger_installed(cwd):
         return True, "The check-in trigger is already installed."
+    srv = _server_args(cwd)
     try:
-        rc, out, err = run(["trigger", "create", TRIGGER_TYPE, TRIGGER_NAME, trigger_command(app_cmd)],
+        rc, out, err = run(["trigger", "create", TRIGGER_TYPE, TRIGGER_NAME, trigger_command(app_cmd)] + srv,
                            cwd=cwd, timeout=60)
     except PlasticError as e:
         return False, str(e)

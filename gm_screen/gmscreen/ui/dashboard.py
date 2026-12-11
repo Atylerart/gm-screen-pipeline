@@ -1,10 +1,25 @@
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QHeaderView, QLabel, QProgressBar, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..core import pipeline_core as pc
-from .detail import describe_activity, fmt_time
+from .detail import ago, describe_activity, fmt_time
+
+
+def activity_item(project, a, new=False):
+    """Tree row for an activity entry: When (relative, exact on hover) · Who · What; click goes to the item."""
+    it = QTreeWidgetItem([ago(a.get("time")), project.user_name(a.get("user")) or a.get("user", ""),
+                          describe_activity(a, project=project)])
+    it.setToolTip(0, fmt_time(a.get("time")))
+    it.setToolTip(2, describe_activity(a, project=project) + "\n\nClick to go to it.")
+    it.setData(0, Qt.UserRole, a.get("entity", ""))
+    if new:
+        f = QFont()
+        f.setBold(True)
+        for c in range(3):
+            it.setFont(c, f)
+    return it
 from .widgets import card, label
 
 
@@ -47,21 +62,24 @@ class Dashboard(QWidget):
         self.progress_title = label("", "H2")
         self.c_progress = card(self.progress_title, self.progress)
         self.my = self._tree(["Item", "Task", "Status", "Updated"])
-        self.my.itemDoubleClicked.connect(self._open)
+        self.my.itemClicked.connect(self._open)
         self.c_my = card(label("My open work", "H2"), self.my)
         self.review = self._tree(["Item", "Task", "Assignee", "Updated"])
-        self.review.itemDoubleClicked.connect(self._open)
+        self.review.itemClicked.connect(self._open)
         self.c_review = card(label("Waiting for review", "H2"), self.review)
         self.due = self._tree(["Shot", "Due", "Status"])
         self.due.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.due.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.due.itemDoubleClicked.connect(self._open)
+        self.due.itemClicked.connect(self._open)
         self.c_due = card(label("Due soon and overdue", "H2"), self.due)
-        self.act = self._tree(["Time", "Who", "What"])
+        self.act = self._tree(["When", "Who", "What"])
         self.act.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.act.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.act.header().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.c_act = card(label("Recent activity", "H2"), self.act)
+        self.act.itemClicked.connect(self._open)
+        self.act_title = label("Recent activity", "H2")
+        self.c_act = card(self.act_title, self.act)
+        self.last_seen = ""          # set by the main window: when you last had this project open
         lay.addLayout(self.grid, 1)
 
     def _layout(self, vfx):
@@ -141,9 +159,17 @@ class Dashboard(QWidget):
         else:
             self._refresh_game(project)
         self.act.clear()
-        for a in project.activity(60):
-            self.act.addTopLevelItem(QTreeWidgetItem([fmt_time(a.get("time")), project.user_name(a.get("user")),
-                                                      describe_activity(a)]))
+        acts = project.activity(60)
+        me = project.user_id
+        new = [a for a in acts if self.last_seen and a.get("time", "") > self.last_seen and a.get("user") != me]
+        if new:
+            self.act_title.setText(f"Since you were last here ({len(new)} change{'s' if len(new) != 1 else ''} "
+                                   "by the team, in bold)")
+        else:
+            self.act_title.setText("Recent activity")
+        self.act_title.setToolTip("What the team did. Click a row to go to that item.")
+        for a in acts:
+            self.act.addTopLevelItem(activity_item(project, a, a in new))
 
     def _fill_my_review(self, project, tasks, label_of):
         """tasks: [(name, key, task_label, task dict)]."""
@@ -240,19 +266,70 @@ class Dashboard(QWidget):
 
 
 class ActivityPage(QWidget):
+    goto_entity = Signal(str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.project = None
+        self._rows = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(label("Activity", "Title"))
-        self.tree = Dashboard._tree(["Time", "Who", "What"])
+        bar = QHBoxLayout()
+        self.search = QLineEdit(placeholderText="Search (item, task, note text…)")
+        self.search.setClearButtonEnabled(True)
+        self.search.setToolTip("Show only entries containing this text")
+        self.search.textChanged.connect(self._fill)
+        self.who = QComboBox()
+        self.who.setToolTip("Show only what one person did")
+        self.who.currentIndexChanged.connect(self._fill)
+        self.kind = QComboBox()
+        for text, key in (("Everything", ""), ("Status changes", "status"), ("Notes", "note"),
+                          ("Assignments", "assign"), ("Created / deleted", "create,delete"),
+                          ("Opened files", "open")):
+            self.kind.addItem(text, key)
+        self.kind.setToolTip("Show only one kind of change")
+        self.kind.currentIndexChanged.connect(self._fill)
+        bar.addWidget(self.search, 2)
+        bar.addWidget(self.who)
+        bar.addWidget(self.kind)
+        lay.addLayout(bar)
+        self.tree = Dashboard._tree(["When", "Who", "What"])
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree.header().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.tree.setToolTip("Click a row to go to that item")
+        self.tree.itemClicked.connect(lambda it, _c: it.data(0, Qt.UserRole) and
+                                      self.goto_entity.emit(it.data(0, Qt.UserRole)))
         lay.addWidget(self.tree)
 
     def refresh(self, project):
+        self.project = project
+        self._rows = project.activity(1000)
+        cur = self.who.currentData()
+        self.who.blockSignals(True)
+        self.who.clear()
+        self.who.addItem("Anyone", "")
+        for uid in sorted({a.get("user", "") for a in self._rows if a.get("user")},
+                          key=lambda u: (project.user_name(u) or u).lower()):
+            self.who.addItem(project.user_name(uid) or uid, uid)
+        i = self.who.findData(cur)
+        self.who.setCurrentIndex(max(i, 0))
+        self.who.blockSignals(False)
+        self._fill()
+
+    def _fill(self, *_):
+        if self.project is None:
+            return
+        text = self.search.text().strip().lower()
+        who = self.who.currentData() or ""
+        kinds = [k for k in (self.kind.currentData() or "").split(",") if k]
         self.tree.clear()
-        for a in project.activity(1000):
-            self.tree.addTopLevelItem(QTreeWidgetItem([fmt_time(a.get("time")), project.user_name(a.get("user")),
-                                                       describe_activity(a)]))
+        for a in self._rows:
+            if who and a.get("user") != who:
+                continue
+            if kinds and a.get("action") not in kinds:
+                continue
+            if text and text not in (describe_activity(a, project=self.project) + " " + a.get("entity", "")).lower():
+                continue
+            self.tree.addTopLevelItem(activity_item(self.project, a))

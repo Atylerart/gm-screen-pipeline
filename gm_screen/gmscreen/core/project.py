@@ -18,6 +18,7 @@ write bumps a counter so a snapshot that was read before the write is not applie
 import glob
 import json
 import os
+import shutil
 import re
 import threading
 import time
@@ -211,7 +212,7 @@ class Entity:
                 out.append((0, spp, "spp"))
             for v, p in pc.versions(self.dir, self.name, "TEX", "spp"):
                 out.append((v, p, "spp"))
-            ddir = os.path.join(self.dir, "TEX", pc.TEX_DESIGNER_DIR)
+            ddir = os.path.join(pc.task_dir(self.dir, "TEX"), pc.TEX_DESIGNER_DIR)
             if os.path.isdir(ddir):
                 for f in sorted(os.listdir(ddir)):
                     if f.lower().endswith(".sbs"):
@@ -240,7 +241,7 @@ class Entity:
         return sorted(vs, key=lambda x: (x[0], (self.file_info(x[1]) or (0, 0))[0]))[-1][1]
 
     def texture_sets(self):
-        """{set_name: {map: path}} from TEX/Export (game assets)."""
+        """{set_name: {map: path}} from the texture export folder (game assets)."""
         if self._tex_sets is None:
             return {} if self.vfx else pc.texture_sets(self.dir)
         return self._tex_sets
@@ -249,6 +250,8 @@ class Entity:
         if self.scanned:
             return self._ref_image
         ref = os.path.join(self.dir, pc.VFX_REF_DIR if self.vfx else pc.REF_DIR)
+        if not self.vfx and not os.path.isdir(ref):
+            ref = os.path.join(self.dir, pc.OLD_REF_DIR)
         if os.path.isdir(ref):
             for f in sorted(os.listdir(ref)):
                 if f.lower().endswith(pc.IMAGE_EXT) and not f.lower().endswith(".exr"):
@@ -357,7 +360,7 @@ class Entity:
                 out = [(v, p, "blend") for v, p in self._game_versions(folder, ents, task, "blend")]
             self._versions[task] = out
         if not self.vfx:
-            efolder, eents = sub("TEX", pc.TEX_EXPORT_DIR) if entries.folder("TEX") else (None, None)
+            efolder, eents = sub(pc.LOCAL_DIR, "Textures") if entries.folder(pc.LOCAL_DIR) else (None, None)
             sets = {}
             for name, p in sorted(files(efolder, eents, lambda n: bool(pc.TEX_FILE_RE.match(n)))):
                 m = pc.TEX_FILE_RE.match(name)
@@ -366,6 +369,8 @@ class Entity:
         else:
             self._tex_sets = {}
         rfolder, rents = sub(pc.VFX_REF_DIR if self.vfx else pc.REF_DIR)
+        if rents is None and not self.vfx:
+            rfolder, rents = sub(pc.OLD_REF_DIR)
         refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(pc.IMAGE_EXT) and not n.lower().endswith(".exr")))
         self._ref_image = (refs[0][1], self._files[refs[0][1]]) if refs else None
         self.scanned = True
@@ -374,17 +379,26 @@ class Entity:
         return self
 
     def _game_versions(self, folder, ents, task, ext):
-        """[(version, path)] for <name>_<task>_v###.<ext> (pipeline_core.versions), from a listing."""
-        prefix = f"{self.name}_{task}_".lower()
+        """[(version, path)] like pipeline_core.versions, from a listing: <name>_<task>.<ext> (the work file,
+        version CURRENT_VERSION) and layout 1 <name>_<task>_v###.<ext> files."""
+        stem = f"{self.name}_{task}".lower()
         out = []
         for en in (ents or {}).values():
             low = en.name.lower()
-            if not en.is_dir and low.startswith(prefix) and low.endswith("." + ext):
+            if en.is_dir:
+                continue
+            if low == f"{stem}.{ext}":
+                v = pc.CURRENT_VERSION
+            elif low.startswith(stem + "_") and low.endswith("." + ext):
                 m = pc.VERSION_RE.search(en.name)
-                if m:
-                    p = os.path.join(folder, en.name)
-                    self._files[p] = (en.mtime, en.size)
-                    out.append((int(m.group(1)), p))
+                if not m:
+                    continue
+                v = int(m.group(1))
+            else:
+                continue
+            p = os.path.join(folder, en.name)
+            self._files[p] = (en.mtime, en.size)
+            out.append((v, p))
         return sorted(out)
 
 
@@ -430,8 +444,10 @@ class Project:
                 "created": now_iso(),
             }
             if self.config["mode"] == pc.MODE_GAME:
+                self.config["layout"] = pc.LAYOUT_VERSION
                 self.config["ue"] = {"content_root": "/Game/" + re.sub(r"[^A-Za-z0-9_]", "", name.title().replace(" ", ""))}
             write_json(cfg_path, self.config)
+        pc.use_layout(self.root)          # this project's folder names (Settings > Folder Layout)
         self.users = self._load_users()
         self.user_id = user_id if user_id in self.users else None
         self.assets = {}
@@ -527,13 +543,14 @@ class Project:
             for t in subdirs(os.path.join(r, pc.VFX_ASSET_DIR)):
                 out += [("asset", a) for a in subdirs(t)]
         else:
-            for c in subdirs(os.path.join(r, pc.LIBRARY_DIR)):
-                out += [("asset", a) for a in subdirs(c)]
+            for lib in (pc.LIBRARY_DIR, pc.OLD_LIBRARY_DIR):      # Library: projects not upgraded yet
+                for c in subdirs(os.path.join(r, lib)):
+                    out += [("asset", a) for a in subdirs(c)]
             out += [("environment", e) for e in subdirs(os.path.join(r, pc.ENV_DIR))]
         return out
 
     def _scan_entity_folder(self, kind, folder, lister):
-        """[Entity] in one folder; an environment folder also yields its unique assets (Unique/<Asset>)."""
+        """[Entity] in one folder; an environment folder also yields its own assets (Assets/<Asset>)."""
         ents = lister(folder)
         if ents is None:
             return []
@@ -543,8 +560,8 @@ class Project:
             data = read_json_entry(os.path.join(folder, j.name), j, self._json_cache)
             if isinstance(data, dict):
                 out.append(Entity(self.root, folder, data, kind, mtime=j.mtime).scan_files(lister, ents))
-        if kind == "environment":
-            u = ents.folder(pc.ENV_UNIQUE_DIR)
+        for u in ((ents.folder(pc.ENV_UNIQUE_DIR), ents.folder(pc.OLD_ENV_UNIQUE_DIR)) if kind == "environment"
+                  else ()):
             if u:
                 udir = os.path.join(folder, u.name)
                 for x in sorted((lister(udir) or {}).values()):
@@ -725,8 +742,10 @@ class Project:
             L2 = recorder(out)
             ents = L2(folder)
             if what == "entity":
-                u = ents.folder(pc.ENV_UNIQUE_DIR) if kind == "environment" and ents else None
-                if u:
+                for u in ((ents.folder(pc.ENV_UNIQUE_DIR), ents.folder(pc.OLD_ENV_UNIQUE_DIR))
+                          if kind == "environment" and ents else ()):
+                    if not u:
+                        continue
                     udir = os.path.join(folder, u.name)
                     for x in sorted((L2(udir) or {}).values()):
                         if x.is_dir and not x.name.startswith("."):
@@ -892,6 +911,49 @@ class Project:
         pc.update_json(e.json_path, fn)
         self.log("cast" if add else "uncast", effect_key, text=", ".join(os.path.basename(k) for k in asset_keys))
         return self.reload_entity(effect_key)
+
+    def delete_entities(self, keys, log=print):
+        """Delete assets / environments from the project. In Plastic: a remove (cm rm), which can be undone
+        in Plastic until it is checked in. What Plastic doesn't track (personal exports, files never checked
+        in) is moved to <root>/.local/Deleted/<name>_<time> (never checked in), so nothing is gone for good by
+        accident.
+        VFX assets are also taken out of every effect that used them. Returns the keys deleted."""
+        from . import plastic
+        done = []
+        stamp = re.sub(r"[^0-9]", "", now_iso())[:14]
+        bin_dir = os.path.join(self.root, pc.LOCAL_DIR, "Deleted")
+        if plastic.enabled(self.root):
+            try:
+                plastic.ensure_ignore_rules(self.root, [pc.LOCAL_DIR])
+            except OSError:
+                pass
+        for key in keys:
+            e = self.entity(key)
+            if e is None or e.type not in ("asset", "environment") or not os.path.isdir(e.dir):
+                continue
+            self._touched()
+            if e.vfx:
+                for eff in self.used_in(key):
+                    log(f"Taking {e.name} out of {eff.key}")
+                    self.cast_assets(eff.key, [key], add=False)
+            if plastic.enabled(e.dir) and plastic.is_controlled(e.dir):
+                log(f"Removing {e.key} in Plastic (undo it in Plastic until you check in)")
+                try:       # not plastic.remove(): its fallback deletes private files for good
+                    rc, out, err = plastic.run(["rm", e.dir], cwd=plastic.workspace_root(e.dir))
+                    if rc != 0:
+                        log(f"Plastic could not remove it ({(out + err).strip()[:200]}); moving it aside instead")
+                except plastic.PlasticError as ex:
+                    log(f"Plastic could not remove it ({ex}); moving it aside instead")
+            if os.path.isdir(e.dir):                       # private leftovers, or no Plastic at all
+                dst = os.path.join(bin_dir, f"{os.path.basename(e.dir)}_{stamp}")
+                os.makedirs(bin_dir, exist_ok=True)
+                log(f"Moving {e.key} to {os.path.relpath(dst, self.root)}")
+                shutil.move(e.dir, dst)
+            self.assets.pop(key, None)
+            self.envs.pop(key, None)
+            self.log("delete", key)
+            done.append(key)
+        return done
 
     def used_in(self, asset_key):
         """Effects that use this asset, sorted by key."""

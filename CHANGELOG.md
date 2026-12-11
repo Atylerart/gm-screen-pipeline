@@ -12,6 +12,42 @@ Details for each release are in `gm_screen/README.md` (Changelog section) and th
 - `docs/WALKTHROUGH.md`: what each file does, how the apps talk to each other, a Push to UE5 trace.
 - `tests/`: shared-module sync, compile check, version check, naming rules, transform round trip.
 
+## [1.6.0] - 2026-12-11
+Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.0, pipeline_core CORE_VERSION 4.
+### Added
+- Per-project folder layout (`.gmscreen/layout.json`) read by every tool; Settings > Folder Layout with preview and
+  validation; changing it moves the files through Plastic, fixes `.blend` links and checks in as one change.
+- Upgrade project (only for projects from 1.5 and older) to the new Game layout.
+- Project-wide `Ref/`, `Documents/` and `Story/` folders in Game projects (created on new and existing projects,
+  renamable, Tools > Open folder).
+- Background jobs with a job tray; open in the Blender that is already running.
+- Status key (Help menu, button on each page) and tooltips on every control, in GM's Screen and Blender.
+- Versions tab = Plastic check-in history with Roll back.
+- Delete assets and environments (Plastic remove, references cleaned).
+- Check in per task (GM's Screen and Blender, keeps the lock); automatic check-in of tracker data; "N new from the team"
+  badge; publish result notices.
+- Setup check with Fix buttons; it stays open while you fix things.
+- Connect to version control from the Setup check: choose the system (Plastic for now), server and repository (or
+  create one); makes the folder a workspace, adds ignore rules and does the first check-in.
+- Show in GM's Screen from Unreal (asset and actor menus) and Blender.
+- Remembered window size, page, splitters, filters and view per project; "Since you were last here"; Activity in plain
+  sentences, clickable, with filters.
+### Changed
+- "Publish the checked-in version now" is gone from the task menu (publishing is automatic on check-in); a failed
+  publish notice has Try again instead.
+- Game layout: `Assets/<Cat>/<Asset>/{Ref,MDL,TEX,RIG,ANIM,Publish}`, `Environments/<Env>/{Ref,Blockout,Layout,Assets,Publish}`,
+  `.pipeline/BlenderAssetLibrary.blend`, per-person exports in `.local`. One work file per task, no `_v###` (VFX keeps versions).
+- Clicking an item only selects it; tasks open from the task rows. Deselecting clears the detail panel. Tree rows
+  start collapsed.
+- Blender panel: status, assignee and latest note; Open/Create for other tasks; Unreal box is a collapsed sub-panel;
+  each add-on's panel only shows in its project type; Painter path comes from GM's Screen.
+### Fixed
+- "The handle is invalid" from Plastic commands (Install publish on check-in and others) when GM's Screen runs
+  without a console: standard handles point at NUL at start, and every background command gets stdin from NUL.
+- Plastic trigger name (Plastic refuses `'`), and the trigger is made on the workspace's server.
+- Task labels collapsing to one letter, clipped combos and text in narrow panels, "." browse buttons, dialogs showing
+  errors before any input, a stray pill in the empty detail panel; the Plastic checkout setting now says it is for VFX (Game always takes the lock).
+
 ## [1.5.0] - 2026-12-09
 Game Art Setup 1.4.0, Shot Setup 1.1.1, Painter plugin 1.3.0, Unreal bridge 1.0.0, pipeline_core CORE_VERSION 3.
 ### Added

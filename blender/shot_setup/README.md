@@ -1,4 +1,4 @@
-# Shot Setup (Blender 5.3 add-on) v1.1.1
+# Shot Setup (Blender 5.3 add-on) v1.2.0
 
 Creates a VFX shot and effect folder from a source folder, saves the open scene as the first task file, copies the
 source media into the shot, and imports the tracking camera with the reference movie as its background.
@@ -64,6 +64,8 @@ and saves.
 
 ## Changelog
 
+- **1.2.0** (GM's Screen 1.6.0): the panel is hidden in Game projects (Game Art Setup handles those); every
+  property has a tooltip; ships `pipeline_core` CORE_VERSION 4 (Game folder layout file). Nothing changes for shots.
 - **1.1.1** (GM's Screen 1.3.0): ships the shared `pipeline_core` CORE_VERSION 3 (environment tasks for
   game projects). Nothing changes for shots.
 - **1.1.0** (GM's Screen 1.2.0): folder add-on built on the shared `pipeline_core`; writes `shot.json` and

@@ -4,9 +4,11 @@ Pure Python, standard library only, no bpy / Qt. Single file so the Blender add-
 Shot Setup) and the Painter plugin can ship a copy of it. GM's Screen owns this file; bump CORE_VERSION
 when rules change.
 
-Game projects (relative to the project root):
-  Library/<Category>/<Asset>/asset.json, 00_Ref, MDL, TEX/{Bake,Export,.pipeline[,Designer]}, [RIG, ANIM], Export[/Anim]
-  Environments/<Env>/environment.json, Blockout, Layout, Unique/<Asset>/..., 00_Ref, Export
+Game projects (relative to the project root; default names, a project can rename them in .gmscreen/layout.json):
+  Assets/<Category>/<Asset>/asset.json, Ref, MDL, TEX/{Bake,.pipeline[,Designer]}, [RIG, ANIM], Publish/<TASK>
+  Environments/<Env>/environment.json, Ref, Blockout, Layout, Assets/<Asset>/..., Publish
+  .pipeline/BlenderAssetLibrary.blend; per-person exports in <asset>/.local (not checked in)
+  One work file per task (<Asset>_<TASK>.blend, <Asset>.spp); Plastic keeps the history.
   (environment tasks: Blockout and Layout are Blender files; Set Dressing, Lighting and Polish happen in the
   environment's Unreal level)
 
@@ -20,21 +22,32 @@ import re
 import sys
 from datetime import datetime, timezone
 
-CORE_VERSION = 3
+CORE_VERSION = 4
 SCHEMA_VERSION = 1
 
 BLENDER_PROJECT_MARKER = ".blender_project"
-LIBRARY_DIR = "Library"
+# Game project layout 2 (GM's Screen 1.6). Layout 1 names are kept below for the Upgrade project step.
+LAYOUT_VERSION = 2
+LIBRARY_DIR = "Assets"                   # <root>/Assets/<Category>/<Asset>: the asset work folders
 ENV_DIR = "Environments"
 ENV_BLOCKOUT_DIR = "Blockout"
 ENV_LAYOUT_DIR = "Layout"
-ENV_UNIQUE_DIR = "Unique"
+ENV_UNIQUE_DIR = "Assets"                # <Env>/Assets/<Asset>: assets used only in this environment
 ASSET_JSON = "asset.json"
 ENV_JSON = "environment.json"
-REF_DIR = "00_Ref"
-EXPORT_DIR = "Export"
+REF_DIR = "Ref"
+LOCAL_DIR = ".local"                     # per-person output (exports for Live in Unreal); never checked in
+EXPORT_DIR = LOCAL_DIR + "/Export"       # relative to the asset folder (also used as Blender //../.local/Export)
 TEX_BAKE_DIR = "Bake"
-TEX_EXPORT_DIR = "Export"
+TEX_EXPORT_DIR = "../" + LOCAL_DIR + "/Textures"   # relative to TEX/: Painter's T_ texture exports
+PUBLISH_DIR = "Publish"
+# Layout 1 (GM's Screen 1.0-1.5)
+OLD_LIBRARY_DIR = "Library"
+OLD_ENV_UNIQUE_DIR = "Unique"
+OLD_REF_DIR = "00_Ref"
+OLD_EXPORT_DIR = "Export"
+OLD_TEX_EXPORT_DIR = "Export"
+CURRENT_VERSION = 1_000_000              # sort key of an unversioned work file (newer than any _v### file)
 TEX_DESIGNER_DIR = "Designer"
 PIPELINE_DIR = ".pipeline"
 THUMBNAIL_FILE = "thumbnail.png"
@@ -58,6 +71,222 @@ ASSET_TASKS = ["MDL", "TEX", "RIG", "ANIM"]
 TASK_DIRS = {"MDL": "MDL", "TEX": "TEX", "RIG": "RIG", "ANIM": "ANIM"}
 TASK_DIRS.update({t[0]: t[2] for t in ENV_TASKS if t[2]})
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
+
+# ---------------------------------------------------------------------------
+# Folder layout: every folder / file name above can be changed per project in <root>/.gmscreen/layout.json
+# (GM's Screen > Settings > Folder Layout). Path code reads the module values (LIBRARY_DIR, TASK_DIRS, ...)
+# at call time; use_layout() / _ensure() put the open project's names in place.
+# ---------------------------------------------------------------------------
+LAYOUT_FILE = "layout.json"
+# role: (default, what it is, kind). kind: "top" = folder in the project root, "entity" = folder inside every
+# asset / environment, "task" = a task's folder, "file" = file name pattern, "path" = path in the project.
+LAYOUT_ROLES = [
+    ("assets",        "Assets",        "Shared assets (one folder per category, then per asset)", "top"),
+    ("environments",  "Environments",  "Environments (one folder each)", "top"),
+    ("project_ref",   "Ref",           "Project reference (mood boards, concept art, style guides)", "top"),
+    ("documents",     "Documents",     "Project documents (design docs, schedules, briefs)", "top"),
+    ("story",         "Story",         "Story (script, storyboards, lore)", "top"),
+    ("env_assets",    "Assets",        "Inside an environment: the assets only it uses", "entity"),
+    ("ref",           "Ref",           "Reference images (in every asset and environment)", "entity"),
+    ("publish",       "Publish",       "Published files (what Unreal and the asset library use)", "entity"),
+    ("MDL",           "MDL",           "Modeling task folder", "task"),
+    ("TEX",           "TEX",           "Texturing task folder (Painter / Designer files)", "task"),
+    ("RIG",           "RIG",           "Rigging task folder", "task"),
+    ("ANIM",          "ANIM",          "Animation task folder", "task"),
+    ("BLOCKOUT",      "Blockout",      "Environment Blockout task folder", "task"),
+    ("LAYOUT",        "Layout",        "Environment Layout task folder", "task"),
+    ("asset_file",    "{asset}_{task}", "Asset work file name ({asset}, {task}; the extension is added)", "file"),
+    ("env_file",      "{env}_{task}",  "Environment work file name ({env}, {task} = Blockout / Layout)", "file"),
+    ("painter_file",  "{asset}",       "Painter project name ({asset}; .spp is added)", "file"),
+    ("asset_library", ".pipeline/BlenderAssetLibrary.blend", "Blender asset library file (generated)", "path"),
+]
+DEFAULT_LAYOUT = {r[0]: r[1] for r in LAYOUT_ROLES}
+LAYOUT = dict(DEFAULT_LAYOUT)            # the names in use now
+_layout_state = {"root": None, "mtime": None, "checked": 0.0, "misses": {}}
+
+
+def validate_layout(names):
+    """List of problems (empty = fine) with a layout dict."""
+    errs = []
+    bad = re.compile(r'[<>:"|?*\\]')
+    for role, default, what, kind in LAYOUT_ROLES:
+        v = str(names.get(role, "")).strip()
+        if not v:
+            errs.append(f"{what}: can't be empty (it is required).")
+            continue
+        if bad.search(v) or v.startswith(("/", ".")) and kind != "path" or ".." in v.split("/"):
+            errs.append(f"{what}: '{v}' has characters that can't be in a folder or file name.")
+        if kind in ("top", "entity", "task") and "/" in v:
+            errs.append(f"{what}: '{v}' must be a single folder name (no /).")
+        if kind == "file":
+            need = {"asset_file": ["{asset}", "{task}"], "env_file": ["{env}", "{task}"],
+                    "painter_file": ["{asset}"]}[role]
+            for n in need:
+                if n not in v:
+                    errs.append(f"{what}: must contain {n}.")
+            try:
+                v.format(asset="A", env="E", task="T")
+            except (KeyError, IndexError, ValueError):
+                errs.append(f"{what}: only {{asset}}, {{env}} and {{task}} can be used in braces.")
+        if kind == "path" and not v.lower().endswith(".blend"):
+            errs.append(f"{what}: must end in .blend.")
+    tops = [str(names.get(r[0], "")).strip().lower() for r in LAYOUT_ROLES if r[3] == "top"]
+    tops = [t for t in tops if t]
+    if len(set(tops)) != len(tops):
+        errs.append("The top folders (Assets, Environments, Ref, Documents, Story) need different names.")
+    inside = [names.get(r) for r in ("env_assets", "ref", "publish", "BLOCKOUT", "LAYOUT")]
+    if len(set(inside)) != len(inside):
+        errs.append("Inside an environment, Assets, Ref, Publish, Blockout and Layout need different names.")
+    inside = [names.get(r) for r in ("ref", "publish", "MDL", "TEX", "RIG", "ANIM")]
+    if len(set(inside)) != len(inside):
+        errs.append("Inside an asset, Ref, Publish and the task folders need different names.")
+    return errs
+
+
+def apply_layout(names):
+    """Put a layout's names into the module values every path function uses."""
+    g = globals()
+    lay = dict(DEFAULT_LAYOUT)
+    lay.update({k: str(v).strip() for k, v in (names or {}).items() if k in DEFAULT_LAYOUT and str(v).strip()})
+    if validate_layout(lay):
+        lay = dict(DEFAULT_LAYOUT)        # a broken file never breaks the tools: fall back to the defaults
+    LAYOUT.clear()
+    LAYOUT.update(lay)
+    g["LIBRARY_DIR"] = lay["assets"]
+    g["ENV_DIR"] = lay["environments"]
+    g["ENV_UNIQUE_DIR"] = lay["env_assets"]
+    g["REF_DIR"] = lay["ref"]
+    g["PUBLISH_DIR"] = lay["publish"]
+    g["ENV_BLOCKOUT_DIR"] = lay["BLOCKOUT"]
+    g["ENV_LAYOUT_DIR"] = lay["LAYOUT"]
+    for t in ASSET_TASKS + ["BLOCKOUT", "LAYOUT"]:
+        TASK_DIRS[t] = lay[t]
+    for i, t in enumerate(ENV_TASKS):
+        if t[2]:
+            ENV_TASKS[i] = (t[0], t[1], lay[t[0]], t[3], t[4])
+    return lay
+
+
+def read_layout(root):
+    """The layout names saved for a project (defaults for anything missing)."""
+    lay = dict(DEFAULT_LAYOUT)
+    data = read_json(os.path.join(root, ".gmscreen", LAYOUT_FILE), {}) if root else {}
+    if isinstance(data, dict):
+        lay.update({k: v for k, v in (data.get("names") or data).items() if k in DEFAULT_LAYOUT and v})
+    return lay
+
+
+def previous_layouts(root):
+    """Names the project used before (newest last): old Unreal tags and links can still be translated."""
+    data = read_json(os.path.join(root, ".gmscreen", LAYOUT_FILE), {}) if root else {}
+    return [p for p in (data.get("previous") or []) if isinstance(p, dict)] if isinstance(data, dict) else []
+
+
+def save_layout(root, names, previous=None):
+    """Write the project's layout. previous: the names it replaces (kept as history)."""
+    hist = previous_layouts(root)
+    if previous and previous != names:
+        hist = (hist + [{k: previous.get(k) for k in DEFAULT_LAYOUT}])[-10:]
+    write_json(os.path.join(root, ".gmscreen", LAYOUT_FILE),
+               {"schema": 1, "names": {k: names[k] for k in DEFAULT_LAYOUT if k in names}, "previous": hist})
+
+
+PROJECT_FOLDER_ROLES = ("project_ref", "documents", "story")   # plain folders at the project root (Game)
+
+
+def project_folders(root):
+    """[(role, description, path)] of the plain project folders (Ref, Documents, Story by default)."""
+    _ensure(os.path.join(root, ".gmscreen"))
+    what = {r[0]: r[2] for r in LAYOUT_ROLES}
+    return [(r, what[r], os.path.join(root, LAYOUT[r])) for r in PROJECT_FOLDER_ROLES]
+
+
+def ensure_project_folders(root):
+    """Create the top folders of a Game project that are missing (new projects, and projects made before they
+    existed). Returns the folders it created."""
+    made = []
+    _ensure(os.path.join(root, ".gmscreen"))
+    for role in ("assets", "environments") + PROJECT_FOLDER_ROLES:
+        d = os.path.join(root, LAYOUT[role])
+        if not os.path.isdir(d):
+            try:
+                os.makedirs(d, exist_ok=True)
+                made.append(d)
+            except OSError:
+                pass
+    return made
+
+
+def use_layout(root):
+    """Use this project's folder layout from now on (GM's Screen does this when it opens a project)."""
+    path = os.path.join(root, ".gmscreen", LAYOUT_FILE) if root else ""
+    try:
+        mt = os.path.getmtime(path) if path else None
+    except OSError:
+        mt = None
+    apply_layout(read_layout(root) if root else None)
+    _layout_state["previous"] = previous_layouts(root) if root else []
+    _layout_state.update(root=os.path.normcase(os.path.normpath(root)) if root else None, mtime=mt,
+                         checked=_now_mono())
+    return LAYOUT
+
+
+def _now_mono():
+    import time
+    return time.monotonic()
+
+
+def _ensure(path):
+    """Make sure the layout of the project holding path is in use (add-ons, Unreal bridge, publisher: they
+    work on whatever file is open). Cheap when nothing changed: one string compare, a stat every 5 s."""
+    if not path:
+        return
+    p = os.path.normcase(os.path.normpath(os.path.abspath(path)))
+    st = _layout_state
+    if st["root"] and (p == st["root"] or p.startswith(st["root"] + os.sep)):
+        if _now_mono() - st["checked"] > 5.0:
+            st["checked"] = _now_mono()
+            try:
+                mt = os.path.getmtime(os.path.join(st["root"], ".gmscreen", LAYOUT_FILE))
+            except OSError:
+                mt = None
+            if mt != st["mtime"]:
+                use_layout(st["root"])
+        return
+    d = p if os.path.isdir(p) else os.path.dirname(p)
+    if d in st["misses"]:
+        return
+    probe = d
+    for _ in range(12):
+        if os.path.isdir(os.path.join(probe, ".gmscreen")) or os.path.isdir(os.path.join(probe, BLENDER_PROJECT_MARKER)):
+            use_layout(probe)
+            return
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    st["misses"][d] = True
+
+
+def task_dir(entity_dir, task):
+    """Folder of a task inside an asset or environment."""
+    _ensure(entity_dir)
+    return os.path.join(entity_dir, TASK_DIRS[task])
+
+
+def asset_file_stem(name, task):
+    return LAYOUT["asset_file"].format(asset=name, task=task)
+
+
+def env_file_stem(env, task):
+    label = (env_task(task)[1] if task in ENV_TASK_IDS else task).replace(" ", "")
+    return LAYOUT["env_file"].format(env=env, task=label)
+
+
+def asset_library_file(root):
+    _ensure(root)
+    return os.path.join(root, *LAYOUT["asset_library"].split("/"))
+
 TASK_LABELS = {"MDL": "Modeling", "TEX": "Texturing", "RIG": "Rigging", "ANIM": "Animation"}
 TASK_LABELS.update({t[0]: t[1] for t in ENV_TASKS})
 
@@ -99,6 +328,18 @@ STATUS_IDS = [s[0] for s in VFX_STATUSES]          # every status, in display or
 STATUS_LABEL = {s[0]: s[1] for s in VFX_STATUSES}
 STATUS_CODE = {s[0]: s[2] for s in VFX_STATUSES}
 STATUS_COLOR = {s[0]: s[3] for s in VFX_STATUSES}
+# What each status means, in plain words (tooltips and the status key in GM's Screen).
+STATUS_HELP = {
+    "not_started": "Nobody has started this task yet. Waiting to be picked up.",
+    "ready": "Everything this task needs is in place. An artist can start now.",
+    "wip": "Someone is working on it right now.",
+    "review": "Done for now and waiting for a lead to look at it.",
+    "retake": "Reviewed and needs changes. Read the latest note, then fix it.",
+    "approved": "Signed off. Only change it if a lead asks.",
+    "delivered": "Approved and sent to the client.",
+    "on_hold": "Paused on purpose. Don't work on it until it is set back.",
+    "omitted": "Cut from the project. Kept only for the record.",
+}
 
 # Project modes (GM's Screen .gmscreen/project.json "mode"; a project without one is a game project)
 MODE_GAME = "game"
@@ -226,6 +467,62 @@ def find_project_root(folder):
         folder = parent
 
 
+def project_mode(root):
+    """MODE_GAME / MODE_VFX from GM's Screen's .gmscreen/project.json; None when GM's Screen never opened it."""
+    data = read_json(os.path.join(root, ".gmscreen", "project.json")) if root else None
+    if not isinstance(data, dict):
+        return None
+    return data.get("mode") or MODE_GAME
+
+
+def team_info(root, entity_dir, task=""):
+    """What GM's Screen knows about one task, for the Blender panels:
+    {"status", "assignee" (name), "note": {"author", "time", "text"} or None}. Never raises."""
+    out = {"status": "", "assignee": "", "note": None}
+    try:
+        data = read_json(os.path.join(entity_dir, "asset.json")) or \
+            read_json(os.path.join(entity_dir, "environment.json")) or {}
+        t = (data.get("tasks") or {}).get(task) or {}
+        users = {u.get("id"): u for u in (read_json(os.path.join(root, ".gmscreen", "users.json")) or {})
+                 .get("users", []) if isinstance(u, dict)}
+
+        def name(uid):
+            return (users.get(uid) or {}).get("name") or uid or ""
+        out["status"] = t.get("status", "")
+        out["assignee"] = name(t.get("assignee", ""))
+        key = os.path.relpath(entity_dir, root).replace("\\", "/")
+        nd = os.path.join(root, ".gmscreen", "notes", re.sub(r"[^A-Za-z0-9_.-]", "__", key))
+        best = None
+        for fn in (os.listdir(nd) if os.path.isdir(nd) else []):
+            if not fn.lower().endswith(".json"):
+                continue
+            n = read_json(os.path.join(nd, fn))
+            if not isinstance(n, dict) or (task and n.get("task") not in ("", None, task)):
+                continue
+            if best is None or n.get("time", "") > best.get("time", ""):
+                best = n
+        if best:
+            out["note"] = {"author": name(best.get("author", "")), "time": best.get("time", ""),
+                           "text": best.get("text", "")}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def task_checkin_paths(entity_dir, task):
+    """What "Check in" sends for one task: its work folder plus the tracker json (statuses, assignees).
+    Personal exports live in .local, which Plastic ignores."""
+    is_env = os.path.isfile(os.path.join(entity_dir, "environment.json"))
+    meta = os.path.join(entity_dir, "environment.json" if is_env else "asset.json")
+    folder = TASK_DIRS.get(task, "")
+    paths = [os.path.join(entity_dir, folder)] if folder else []
+    return [p for p in paths + [meta] if os.path.exists(p)]
+
+
+def default_checkin_comment(entity_dir, task):
+    return f"{os.path.basename(os.path.normpath(entity_dir))} {TASK_LABELS.get(task, task)}: update"
+
+
 def project_name(root):
     cfg = os.path.join(root, BLENDER_PROJECT_MARKER, "project.toml")
     try:
@@ -254,12 +551,14 @@ def create_blender_project(root, name):
 # Paths
 # ---------------------------------------------------------------------------
 def asset_dir_for(root, name, cat_id, env=""):
+    _ensure(root)
     if env:
         return os.path.join(root, ENV_DIR, env, ENV_UNIQUE_DIR, name)
     return os.path.join(root, LIBRARY_DIR, cat_id, name)
 
 
 def env_dir_for(root, env):
+    _ensure(root)
     return os.path.join(root, ENV_DIR, env)
 
 
@@ -267,6 +566,7 @@ def find_asset_dir(path):
     """Walk up from a file or folder to the folder holding asset.json."""
     if not path:
         return None
+    _ensure(path)
     folder = os.path.dirname(path) if os.path.splitext(path)[1] else path
     folder = os.path.normpath(folder)
     for _ in range(5):
@@ -279,26 +579,59 @@ def find_asset_dir(path):
     return None
 
 
-def task_file(asset_dir, name, task, version=1, ext="blend"):
-    return os.path.join(asset_dir, TASK_DIRS[task], f"{name}_{task}_v{version:03d}.{ext}")
+def tex_export_dir(asset_dir):
+    """Folder of the T_<Set>_<Map> textures Painter exports for this asset (per person, not checked in)."""
+    _ensure(asset_dir)
+    return os.path.normpath(os.path.join(asset_dir, TASK_DIRS["TEX"], TEX_EXPORT_DIR))
+
+
+def export_dir(asset_dir):
+    """Per-person mesh/animation exports (Live in Unreal, Push now). Not checked in: Publish is the team's copy."""
+    return os.path.normpath(os.path.join(asset_dir, EXPORT_DIR))
+
+
+def ref_dir(entity_dir):
+    """Reference images folder of an asset or environment (follows the project's layout)."""
+    _ensure(entity_dir)
+    return os.path.join(entity_dir, REF_DIR)
+
+
+def task_file(asset_dir, name, task, version=None, ext="blend"):
+    """The work file of a task: <Task>/<Name>_<Task>.<ext>. One file per task; Plastic keeps its history.
+    version is ignored (layout 1 had _v### files; see versions())."""
+    _ensure(asset_dir)
+    return os.path.join(asset_dir, TASK_DIRS[task], f"{asset_file_stem(name, task)}.{ext}")
 
 
 def painter_project(asset_dir, name):
-    return os.path.join(asset_dir, "TEX", f"{name}.spp")
+    _ensure(asset_dir)
+    return os.path.join(asset_dir, TASK_DIRS["TEX"], LAYOUT["painter_file"].format(asset=name) + ".spp")
 
 
-def versions(asset_dir, name, task, ext="blend"):
-    """[(version, path)] sorted ascending, for <name>_<task>_v###.<ext> in the task folder."""
-    folder = os.path.join(asset_dir, TASK_DIRS[task])
+def versions(asset_dir, name, task, ext="blend", folder=None, stem=None):
+    """[(version, path)] sorted ascending: the work file <name>_<task>.<ext> (version CURRENT_VERSION) and any
+    layout 1 <name>_<task>_v###.<ext> files still in the folder (projects not upgraded yet)."""
+    _ensure(asset_dir)
+    folder = folder or os.path.join(asset_dir, TASK_DIRS[task])
+    stem = (stem or asset_file_stem(name, task)).lower()
     out = []
     if os.path.isdir(folder):
-        prefix = f"{name}_{task}_".lower()
         for f in os.listdir(folder):
-            if f.lower().startswith(prefix) and f.lower().endswith("." + ext):
+            low = f.lower()
+            if low == f"{stem}.{ext}":
+                out.append((CURRENT_VERSION, os.path.join(folder, f)))
+            elif low.startswith(stem + "_") and low.endswith("." + ext):
                 m = VERSION_RE.search(f)
                 if m:
                     out.append((int(m.group(1)), os.path.join(folder, f)))
     return sorted(out)
+
+
+def version_label(version, path=""):
+    """What the UI shows for a work file: "v003" for layout 1 files, else the file name."""
+    if version and version < CURRENT_VERSION:
+        return f"v{version:03d}"
+    return os.path.basename(path) if path else "current"
 
 
 def latest_task_file(asset_dir, name, task, ext="blend"):
@@ -320,21 +653,20 @@ def next_version_path(path):
 
 
 def asset_folders(cat_id, mesh_type):
-    folders = [REF_DIR, EXPORT_DIR]
+    folders = [REF_DIR]
     for t in tasks_for(cat_id, mesh_type):
         folders.append(TASK_DIRS[t])
+    tex = TASK_DIRS["TEX"]
     if "TEX" in tasks_for(cat_id, mesh_type):
-        folders += [f"TEX/{TEX_BAKE_DIR}", f"TEX/{TEX_EXPORT_DIR}", f"TEX/{PIPELINE_DIR}"]
+        folders += [f"{tex}/{TEX_BAKE_DIR}", f"{tex}/{PIPELINE_DIR}"]
     if cat_id == "Material":
-        folders.append(f"TEX/{TEX_DESIGNER_DIR}")
-    if mesh_type.upper() == "SKELETAL":
-        folders.append(f"{EXPORT_DIR}/Anim")
+        folders.append(f"{tex}/{TEX_DESIGNER_DIR}")
     return folders
 
 
 def texture_sets(asset_dir):
-    """{set_name: {map: path}} from TEX/Export."""
-    d = os.path.join(asset_dir, "TEX", TEX_EXPORT_DIR)
+    """{set_name: {map: path}} from the texture export folder (tex_export_dir)."""
+    d = tex_export_dir(asset_dir)
     sets = {}
     if os.path.isdir(d):
         for f in sorted(os.listdir(d)):
@@ -434,10 +766,18 @@ def migrate_env_json(data):
     return changed
 
 
-def env_task_file(env_dir, name, task, version=1):
-    """Blender work file of an environment task: <Env>/<Folder>/<Env>_<Label>_v###.blend (Blockout, Layout)."""
+def env_task_file(env_dir, name, task, version=None):
+    """Blender work file of an environment task: <Env>/<Folder>/<Env>_<Label>.blend (Blockout, Layout)."""
+    _ensure(env_dir)
     t = env_task(task)
-    return os.path.join(env_dir, t[2] or task, f"{name}_{t[1].replace(' ', '')}_v{version:03d}.blend")
+    return os.path.join(env_dir, t[2] or task, f"{env_file_stem(name, task)}.blend")
+
+
+def env_versions(env_dir, name, task):
+    _ensure(env_dir)
+    t = env_task(task)
+    return versions(env_dir, name, task, "blend", folder=os.path.join(env_dir, t[2] or task),
+                    stem=env_file_stem(name, task))
 
 
 def create_asset_folders(root, name, cat_id, mesh_type, env="", tex_size=2048, user=None,
@@ -468,7 +808,7 @@ def create_env_folders(root, name, user=None, description="", assignee=""):
     d = env_dir_for(root, name)
     if os.path.exists(d):
         raise FileExistsError(d)
-    for sub in (ENV_BLOCKOUT_DIR, ENV_LAYOUT_DIR, ENV_UNIQUE_DIR, REF_DIR, EXPORT_DIR):
+    for sub in (ENV_BLOCKOUT_DIR, ENV_LAYOUT_DIR, ENV_UNIQUE_DIR, REF_DIR):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     write_json(os.path.join(d, ENV_JSON), new_env_json(name, user, description, assignee))
     return d

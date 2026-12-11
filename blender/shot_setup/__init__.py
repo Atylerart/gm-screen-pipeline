@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Shot Setup",
     "author": "Team6",
-    "version": (1, 1, 1),
+    "version": (1, 2, 0),
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > Pipeline",
     "description": "Creates a shot/effect folder structure, saves the open scene as v001, copies source media, "
@@ -412,8 +412,8 @@ class SHOTSETUP_OT_effect(bpy.types.Operator):
     bl_idname = "shotsetup.effect"
     bl_label = "Shot Setup: Effect"
 
-    effect_name: StringProperty(name="Effect Name")
-    task: EnumProperty(name="Task", items=task_items)
+    effect_name: StringProperty(name="Effect Name", description="Name of the effect in this shot (e.g. Fire, Smoke)")
+    task: EnumProperty(name="Task", items=task_items, description="Which task's file to create first")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=420)
@@ -471,7 +471,8 @@ class SHOTSETUP_OT_copy_source(bpy.types.Operator):
     bl_idname = "shotsetup.copy_source"
     bl_label = "Shot Setup: Review and Confirm"
 
-    overwrite: BoolProperty(name="Overwrite existing?", default=False)
+    overwrite: BoolProperty(name="Overwrite existing?", default=False,
+                            description="Replace files that are already there with the source's copies")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=600)
@@ -733,7 +734,7 @@ class SHOTSETUP_OT_import_tracking(bpy.types.Operator):
     bl_idname = "shotsetup.import_tracking"
     bl_label = "Shot Setup: Import Tracking"
 
-    choice: EnumProperty(name="File", items=track_items)
+    choice: EnumProperty(name="File", items=track_items, description="The camera tracking file to import")
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=600)
@@ -851,12 +852,34 @@ def import_tracking_file(context, path, source_dir="", plate=""):
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+_mode_cache = {}
+
+
+def _project_mode():
+    """"game" / "vfx" of the open file's project (GM's Screen project.json), None if unknown. Cached."""
+    import time
+    path = bpy.data.filepath
+    root = pc.find_project_root(os.path.dirname(path)) if path else active_project_root()[0]
+    if not root:
+        return None
+    hit = _mode_cache.get(root)
+    if hit and time.monotonic() - hit[0] < 10.0:
+        return hit[1]
+    mode = pc.project_mode(root)
+    _mode_cache[root] = (time.monotonic(), mode)
+    return mode
+
+
 class SHOTSETUP_PT_panel(bpy.types.Panel):
     bl_label = "Shot Setup"
     bl_idname = "SHOTSETUP_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Pipeline"
+
+    @classmethod
+    def poll(cls, context):
+        return _project_mode() != pc.MODE_GAME          # game projects use the Game Art panel
 
     def draw(self, context):
         self.layout.operator("shotsetup.new_shot", text="New Shot / Effect", icon="FILE_NEW")

@@ -55,7 +55,7 @@ def run_blender_job(blender_exe, job, log, cancelled=lambda: False, addon_path="
     res = {"ok": False, "error": "Blender gave no result"}
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             encoding="utf-8", errors="replace", env=env, creationflags=no_window_flags())
+                             encoding="utf-8", errors="replace", env=env, creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip()
             if line.startswith("GMS_RESULT "):
@@ -76,7 +76,7 @@ def run_blender_job(blender_exe, job, log, cancelled=lambda: False, addon_path="
 
 def build_asset_scene(settings, entity, mesh_type, engine="UE5", approx_height=1.0, log=print,
                       cancelled=lambda: False, addon_path=""):
-    out = pc.task_file(entity.dir, entity.name, "MDL", 1)
+    out = pc.task_file(entity.dir, entity.name, "MDL")
     job = {"mode": "asset", "asset_dir": entity.dir, "name": entity.name, "mesh_type": mesh_type,
            "engine": engine, "approx_height": approx_height, "out_file": out}
     res = run_blender_job(settings["blender_exe"], job, log, cancelled, addon_path)
@@ -87,7 +87,7 @@ def build_asset_scene(settings, entity, mesh_type, engine="UE5", approx_height=1
 
 def build_env_scene(settings, entity, log=print, cancelled=lambda: False, addon_path="", task="BLOCKOUT"):
     """First file of an environment's Blender task (Blockout or Layout; a Layout links the latest Blockout file)."""
-    out = pc.env_task_file(entity.dir, entity.name, task, 1)
+    out = pc.env_task_file(entity.dir, entity.name, task)
     job = {"mode": "env", "task": task, "name": entity.name, "out_file": out}
     if task == "LAYOUT":
         job["blockout"] = entity.latest_file("BLOCKOUT") or ""
@@ -231,3 +231,10 @@ def write_comp_script(path, shot, effect, first=None, last=None, fps=None, ref=N
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     return path
+
+
+def remap_blend_paths(settings, job, log, cancelled=lambda: False):
+    """Upgrade project: background Blender fixes the paths inside moved .blend files (scripts/blender_setup.py,
+    mode remap_paths). Returns its GMS_RESULT dict."""
+    job = dict(job, mode="remap_paths")
+    return run_blender_job(settings["blender_exe"], job, log, cancelled, settings.data.get("addon_dev_path", ""))

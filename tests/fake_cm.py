@@ -54,14 +54,75 @@ def main(argv):
     if cmd == "whoami":
         print(me)
         return 0
+    server_file = os.environ.get("FAKE_CM_SERVER", "")
+    if cmd == "profile":
+        srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else {}
+        profs = srv.get("profiles", [])
+        if args and args[0] in ("delete", "rm"):
+            name = args[1].split("=", 1)[-1]
+            srv["profiles"] = [p for p in profs if p["name"] != name]
+            json.dump(srv, open(server_file, "w"))
+            return 0
+        fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--format=")), "{server}")
+        for i, p in enumerate(profs):
+            print(fmt.replace("{index}", str(i)).replace("{name}", p["name"]).replace("{server}", p["server"])
+                  .replace("{user}", p.get("user", "")))
+        return 0
+    if cmd in ("repo", "wk") or (cmd == "find" and "repository" in args):
+        srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else \
+            {"server": "testorg@cloud", "repos": {}}
+        if cmd == "repo" and args[0] in ("ls", "list"):
+            asked = next((a for a in args[1:] if not a.startswith("--")), "")
+            if asked and asked in srv.get("signed_out", []):
+                print(f"The user is not authenticated on {asked}", file=sys.stderr)
+                return 1
+            fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--format=")), "{repname}")
+            for name in sorted(srv["repos"]):
+                print(fmt.replace("{repname}", name).replace("{repserver}", srv["server"]))
+            return 0
+        if cmd == "repo" and args[0] in ("mk", "create"):
+            srv["repos"][args[-1]] = srv["repos"].get(args[-1], 0)
+        elif cmd == "wk" and args[0] in ("ls", "list"):
+            for w in srv.get("workspaces", []):
+                print(f"{w['name']}#~#{w['path']}")
+            return 0
+        elif cmd == "wk" and args[0] in ("mk", "create"):
+            name, path, spec = args[1], args[2], args[3]
+            if os.path.isdir(os.path.join(path, ".plastic")):
+                print("The workspace already exists", file=sys.stderr)
+                return 1
+            os.makedirs(os.path.join(path, ".plastic"), exist_ok=True)
+            json.dump({"locks": {}, "checkedout": [], "changesets": [], "triggers": [], "controlled": {},
+                       "repo": spec, "name": name}, open(os.path.join(path, ".plastic", "fake.json"), "w"))
+            srv.setdefault("workspaces", []).append({"name": name, "path": path})
+        elif cmd == "find":
+            spec = next(a for a in args if a.startswith("'")).strip("'")
+            print("0")
+            for i in range(srv["repos"].get(spec.split("@")[0], 0)):
+                print(i + 1)
+            return 0
+        if server_file:
+            json.dump(srv, open(server_file, "w"))
+        return 0
     ws = ws_of(os.getcwd()) or (ws_of(args[0]) if args and os.path.exists(args[0]) else "")
+    if cmd == "wi":
+        if not ws:
+            return 1
+        print(f"Branch /main@{load(ws).get('repo', 'test@testorg@cloud')}")
+        return 0
     if cmd == "trigger":
         st = load(ws) if ws else {"triggers": []}
         if args[0] == "list":
             print("\n".join(t["name"] for t in st.get("triggers", [])))
             return 0
         if args[0] == "create":
-            st.setdefault("triggers", []).append({"type": args[1], "name": args[2], "script": args[3]})
+            if any(c in args[2] for c in "@#/:\"?'\n\r"):
+                print("Trigger name cannot contain any of the following characters: @#/:\"?'\\n\\r",
+                      file=sys.stderr)
+                return 1
+            st.setdefault("triggers", []).append({"type": args[1], "name": args[2], "script": args[3],
+                                                  "server": next((a.split("=", 1)[1] for a in args
+                                                                  if a.startswith("--server=")), "")})
             save(ws, st)
             print("Trigger created")
             return 0
@@ -122,8 +183,23 @@ def main(argv):
                     st["locks"].pop(f, None)
         save(ws, st)
         return 0
+    if cmd == "history":
+        target = os.path.abspath(args[0])
+        fs = set(files_under(target)) if os.path.exists(target) else {target}
+        for c in reversed(st["changesets"]):
+            if fs & set(c["paths"]):
+                print(c["id"])
+        return 0
     if cmd == "rm":
-        return 1
+        target = os.path.abspath([a for a in args if not a.startswith("-")][0])
+        hit = False
+        for f in files_under(target):
+            if f in st["controlled"]:
+                os.remove(f)
+                st.setdefault("removed", []).append(f)
+                hit = True
+        save(ws, st)
+        return 0 if hit else 1
     if cmd == "find":
         q = args[1] if len(args) > 1 and not args[1].startswith("--") else ""
         fmt = next(a.split("=", 1)[1] for a in args if a.startswith("--format="))

@@ -266,6 +266,148 @@ def on_load_post(*_a):
     swap_live_libraries()
 
 
+# ---------------------------------------------------------------------------
+# Check in (Plastic) from Blender
+# ---------------------------------------------------------------------------
+CHECKIN_STATE = {"busy": False, "msg": "", "icon": "INFO", "watch": None}
+
+
+def _redraw():
+    try:
+        for w in bpy.context.window_manager.windows:
+            for a in w.screen.areas:
+                a.tag_redraw()
+    except (AttributeError, ReferenceError):
+        pass
+
+
+def can_check_in():
+    path = bpy.data.filepath
+    return bool(path) and is_work_file(path) and plastic.enabled(path) and not read_only()
+
+
+def _watch_publish(root, ed, task, before):
+    """After a check-in, tell the artist when the automatic publish has finished (or failed). Gives up
+    after 15 minutes (GM's Screen may be closed: it catches up next time it starts)."""
+    CHECKIN_STATE["watch"] = (ed, task)
+    start = [0.0]
+
+    def tick():
+        if CHECKIN_STATE.get("watch") != (ed, task):
+            return None
+        start[0] += 5.0
+        st = pub.state(ed, task)
+        if st.get("time") != before or st.get("state") in ("failed", "waiting"):
+            if st.get("state") == "failed":
+                _notify(f"Publish failed: {st.get('message', '')[:200]}\n"
+                        "The old publish stays in use. Fix the problem, save, then check in again.")
+            elif st.get("state") == "waiting":
+                _notify(st.get("message", "Waiting for someone to release a file in Unreal."))
+            elif st.get("time"):
+                CHECKIN_STATE.update(msg=f"Published #{st.get('version')}: the team and Unreal now use it",
+                                     icon="CHECKMARK")
+                _redraw()
+            CHECKIN_STATE["watch"] = None
+            return None
+        if start[0] > 900:
+            CHECKIN_STATE["watch"] = None
+            return None
+        return 5.0
+    bpy.app.timers.register(tick, first_interval=5.0)
+
+
+class GAS_OT_check_in(bpy.types.Operator):
+    """Save, then send this task's files to Plastic so the team gets them. GM's Screen publishes the task
+    automatically afterwards (the Blender asset library and Unreal pick up the new version)"""
+    bl_idname = "gameart.check_in"
+    bl_label = "Check In"
+
+    comment: bpy.props.StringProperty(
+        name="What did you change?",
+        description="A short note for your team, shown in the task's history (e.g. 'Fixed UVs on the lid'). "
+        "Leave empty for a generic note")
+
+    @classmethod
+    def poll(cls, context):
+        if CHECKIN_STATE["busy"]:
+            cls.poll_message_set("A check-in is already running")
+            return False
+        if not can_check_in():
+            cls.poll_message_set("Only pipeline work files in a Plastic workspace can be checked in "
+                                 "(and not while someone else has the file locked)")
+            return False
+        return True
+
+    def invoke(self, context, event):
+        self.comment = ""
+        return context.window_manager.invoke_props_dialog(self, width=460, title="Check in to Plastic",
+                                                          confirm_text="Check In")
+
+    def draw(self, context):
+        root = project_root(bpy.data.filepath)
+        ed, task = pub.task_of_path(root, bpy.data.filepath)
+        col = self.layout.column()
+        col.label(text=f"{os.path.basename(ed)}  {pc.TASK_LABELS.get(task, task)}", icon="CHECKMARK")
+        col.label(text="Saves this file, then sends the task folder and its status to Plastic.")
+        col.label(text="It is published automatically: teammates and Unreal get it next.")
+        col.prop(self, "comment")
+
+    def execute(self, context):
+        path = bpy.data.filepath
+        root = project_root(path)
+        ed, task = pub.task_of_path(root, path)
+        if not ed or not task:
+            self.report({"ERROR"}, "This file is not a task work file")
+            return {"CANCELLED"}
+        if bpy.data.is_dirty:
+            bpy.ops.wm.save_mainfile()
+        paths = pc.task_checkin_paths(ed, task)
+        comment = self.comment.strip() or pc.default_checkin_comment(ed, task)
+        before = pub.state(ed, task).get("time")
+        CHECKIN_STATE.update(busy=True, msg="Checking in…", icon="SORTTIME")
+        box = {}
+
+        def work():
+            try:
+                box["cs"] = plastic.checkin_keep_lock(paths, comment, keep_open=path)
+            except Exception as e:  # noqa: BLE001
+                box["err"] = str(e)
+
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+
+        def poll():
+            if th.is_alive():
+                return 0.5
+            CHECKIN_STATE["busy"] = False
+            if box.get("err"):
+                CHECKIN_STATE.update(msg="Check-in failed (details in the popup)", icon="ERROR")
+                _notify("Check-in failed:\n" + box["err"][:400] +
+                        "\nNothing was lost: your file is saved. Try again, or check in from Plastic.")
+            elif not box.get("cs"):
+                CHECKIN_STATE.update(msg="Nothing new to check in", icon="INFO")
+            else:
+                CHECKIN_STATE.update(msg=f"Checked in (changeset {box['cs']}). Publishing…", icon="CHECKMARK")
+                _watch_publish(root, ed, task, before)
+            _redraw()
+            return None
+        bpy.app.timers.register(poll, first_interval=0.5)
+        self.report({"INFO"}, "Checking in in the background. You can keep working.")
+        return {"FINISHED"}
+
+
+def draw_checkin(layout):
+    """Check In button + the last result, for the Pipeline panel."""
+    path = bpy.data.filepath
+    if not path or not is_work_file(path) or not plastic.enabled(path):
+        return
+    row = layout.row()
+    row.scale_y = 1.3
+    row.operator("gameart.check_in", icon="EXPORT")
+    if CHECKIN_STATE["msg"]:
+        layout.label(text=CHECKIN_STATE["msg"], icon=CHECKIN_STATE["icon"])
+
+
 def draw_status(layout):
     """One or two lines for the Pipeline panels."""
     path = bpy.data.filepath
@@ -286,10 +428,11 @@ def draw_status(layout):
     elif st.get("time"):
         layout.label(text=f"Published #{st.get('version')} by {st.get('user', '?')}", icon="CHECKMARK")
     if plastic.enabled(path):
-        layout.label(text="Check in to publish. Saves stay yours.", icon="INFO")
+        layout.label(text="Saves stay on your PC. Check In shares them.", icon="INFO")
 
 
 def register():
+    bpy.utils.register_class(GAS_OT_check_in)
     for lst, h in ((bpy.app.handlers.load_post, on_load_post), (bpy.app.handlers.save_pre, on_save_pre),
                    (bpy.app.handlers.save_post, on_save_post)):
         if h not in lst:
@@ -301,3 +444,4 @@ def unregister():
                    (bpy.app.handlers.save_post, on_save_post)):
         if h in lst:
             lst.remove(h)
+    bpy.utils.unregister_class(GAS_OT_check_in)

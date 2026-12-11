@@ -1,8 +1,8 @@
 """Right-hand detail panel for an asset or environment: tasks (sub-trackers), versions, notes, info."""
 import os
+import threading
 
-
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget,
@@ -11,11 +11,24 @@ from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QH
 from ..core import pipeline_core as pc
 from ..core import ue
 from ..core.util import open_path
-from .widgets import ChoiceCombo, Pill, button, label, status_choices, user_choices
+from .widgets import ChoiceCombo, Pill, button, hbox, label, status_choices, status_tip, user_choices
 
 
 def fmt_time(iso):
     return (iso or "")[:16].replace("T", " ")
+
+
+class _HistoryLoader(QObject):
+    """Reads Plastic histories on a worker thread (cm can take seconds) and hands them to the UI thread."""
+    loaded = Signal(str, list, bool)          # entity key, [(task, label, path, [history])], in Plastic
+
+    def load(self, key, files):
+        def work():
+            from ..core import plastic
+            in_plastic = bool(files) and plastic.enabled(files[0][2])
+            res = [(k, lbl, path, plastic.history(path, 50) if in_plastic else []) for k, lbl, path in files]
+            self.loaded.emit(key, res, in_plastic)
+        threading.Thread(target=work, daemon=True).start()
 
 
 class NotesWidget(QWidget):
@@ -156,16 +169,38 @@ class DetailPanel(QWidget):
         self.tasks_grid.setColumnStretch(0, 1)
         tw = QWidget()
         tl = QVBoxLayout(tw)
+        tl.setContentsMargins(0, 6, 0, 0)
         tl.addWidget(self.tasks_w)
         tl.addStretch(1)
-        self.tabs.addTab(tw, "Tasks")
-        # Versions
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(tw)
+        self.tabs.addTab(scroll, "Tasks")
+        # Versions: Plastic check-in history per task (game), or the v### files (VFX)
+        vw = QWidget()
+        vl = QVBoxLayout(vw)
+        vl.setContentsMargins(0, 6, 0, 0)
+        self.versions_note = label("", wrap=True)
+        self.versions_note.setStyleSheet("color:#a1a1aa;")
+        vl.addWidget(self.versions_note)
         self.versions = QTreeWidget()
         self.versions.setHeaderLabels(["File", "Modified", "Size"])
         self.versions.setRootIsDecorated(True)
         self.versions.itemDoubleClicked.connect(self._open_version)
+        self.versions.itemSelectionChanged.connect(self._version_selected)
         self.versions.setColumnWidth(0, 240)
-        self.tabs.addTab(self.versions, "Versions")
+        vl.addWidget(self.versions, 1)
+        self.b_rollback = button("Roll back to this version", self._rollback, tip=(
+            "Make the selected check-in the current version again. This is a new check-in with the old "
+            "content, so nothing is lost: you can roll forward again the same way. The task is published "
+            "again automatically."))
+        self.b_rollback.setEnabled(False)
+        self.b_hist_refresh = button("Refresh", lambda: self._fill_versions(), tip="Read the history again")
+        vl.addLayout(hbox(self.b_rollback, self.b_hist_refresh, stretch_at=2))
+        self._hist = _HistoryLoader(self)
+        self._hist.loaded.connect(self._history_loaded)
+        self.tabs.addTab(vw, "Versions")
         # Notes
         self.notes = NotesWidget()
         self.tabs.addTab(self.notes, "Notes")
@@ -197,7 +232,18 @@ class DetailPanel(QWidget):
         self.activity.setColumnWidth(0, 130)
         self.tabs.addTab(self.activity, "Activity")
         lay.addWidget(self.tabs, 1)
-        self.setEnabled(False)
+        self.empty = label("Select something on the left to see its tasks, files and notes.", "Muted", wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.empty, 1)
+        self._content = [self.thumb, self.title, self.status, self.meta, self.b_folder, self.b_ue, self.b_scene,
+                         self.tabs]
+        self._set_empty(True)
+
+    def _set_empty(self, empty):
+        """Nothing selected: show only a short hint (no greyed-out leftovers of the last selection)."""
+        for w in self._content:
+            w.setVisible(not empty)
+        self.empty.setVisible(empty)
 
     # ------------------------------------------------------------------
     def _thumbs_changed(self):
@@ -226,23 +272,24 @@ class DetailPanel(QWidget):
             return
         self._shown_key = key
         self.project, self.entity = project, entity
-        self.setEnabled(entity is not None)
+        self._set_empty(entity is None)
         if entity is None:
             self.title.setText("")
-            self.meta.setText("Select an item")
+            self.meta.setText("")
             self.thumb.clear()
             return
         e = entity
         self.title.setText(e.name)
         st = e.status()
         self.status.set(pc.STATUS_LABEL.get(st, st), pc.STATUS_COLOR.get(st, "#6b7280"))
+        self.status.setToolTip(status_tip(st) + '<br><i>Overall status, worked out from the tasks.</i>')
         if e.vfx:
             n = len(project.used_in(e.key))
             bits = [e.type_label(), f"used in {n} effect{'s' if n != 1 else ''}"]
         elif e.type == "asset":
             bits = [pc.category(e.category)[1], e.mesh_type, e.data.get("engine_name", ""),
-                    f"{e.data.get('texture_size', '')} px", e.data.get("environment") and f"Unique to {e.data['environment']}"
-                    or "Library"]
+                    f"{e.data.get('texture_size', '')} px", e.data.get("environment") and f"Only in {e.data['environment']}"
+                    or "Shared asset"]
         else:
             n = sum(1 for a in project.assets.values() if a.data.get("environment") == e.name)
             bits = ["Environment", f"{n} unique asset(s)"]
@@ -305,26 +352,32 @@ class DetailPanel(QWidget):
                 short = "Unreal: " + latest
             else:
                 latest = e.latest_file(k)
-                m = (pc.VFX_ASSET_VERSION_RE if e.vfx else pc.VERSION_RE).search(latest or "")
-                short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file"
+                if e.vfx:
+                    m = pc.VFX_ASSET_VERSION_RE.search(latest or "")
+                    short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file yet"
+                else:
+                    short = os.path.basename(latest) if latest else "no file yet"
             publine = "" if e.vfx or in_ue else publish_line(e.data, k)
-            name = label(f"<b>{e.task_code(k)}</b> <span style='color:#a1a1aa'>{e.task_label(k)}</span><br>"
-                         f"<span style='color:#71717a'>{short}</span>")
-            name.setToolTip(latest or "")
-            name.setMinimumWidth(10)
+            name = label(f"<b>{e.task_code(k)}</b>&nbsp; {e.task_label(k)}"
+                         f"&nbsp;&nbsp;<span style='color:#71717a'>{short}</span>", wrap=True)
+            name.setToolTip(latest or "No work file yet: Open creates it")
             st = ChoiceCombo(status_choices(self.project.mode))
-            st.setMinimumWidth(130)
+            st.setToolTip("Task status. Not Started → Ready → In Progress → Review → Approved (or Retake: "
+                          "changes asked for). The item's status is worked out from its tasks.")
             st.set_value(t.get("status", "not_started"))
             st.picked.connect(lambda v, k=k: self.actions.set_status([self.entity], k, v))
             us = ChoiceCombo(user_choices(self.project))
-            us.setMinimumWidth(120)
+            us.setToolTip("Who works on this task")
             us.set_value(t.get("assignee", ""))
             us.picked.connect(lambda v, k=k: self.actions.set_assignee([self.entity], k, v))
             open_btn = QPushButton("Open")
+            open_btn.setObjectName("Primary")
+            open_btn.setToolTip("Open the work file in its app (creates it first if there is none yet)")
             open_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k))
             if in_ue:
                 open_btn.setToolTip("Open the environment's level in Unreal")
             menu = QMenu(open_btn)
+            menu.setToolTipsVisible(True)
             if in_ue:
                 menu.addAction("Open level in Unreal", lambda k=k: self.actions.open_task(self.entity, k))
                 menu.addAction("Use another level…", lambda: self.actions.choose_env_level(self.entity))
@@ -338,34 +391,45 @@ class DetailPanel(QWidget):
             elif k == "TEX":
                 menu.addAction("Open in Painter", lambda k=k: self.actions.open_task(self.entity, k, "painter"))
                 menu.addAction("Open in Designer", lambda k=k: self.actions.open_task(self.entity, k, "designer"))
-                menu.addAction("Open TEX/Export folder", lambda: open_path(os.path.join(self.entity.dir, "TEX", "Export")))
+                menu.addAction("Open exported textures folder", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))
             else:
                 menu.addAction("Open latest in Blender", lambda k=k: self.actions.open_task(self.entity, k))
             if not in_ue:
                 menu.addAction("Open task folder", lambda k=k: self._open_dir(self.entity.task_dir(k)))
+                menu.addSeparator()
+                ci = menu.addAction("Check in to Plastic…", lambda k=k: self.actions.check_in_task(self.entity, k))
+                ci.setToolTip("Send this task's files and status to the team (Plastic check-in)")
             if not e.vfx and not in_ue:
                 menu.addSeparator()
-                pub_dir = os.path.join(e.dir, "Publish", k)
+                pub_dir = os.path.join(e.dir, pc.PUBLISH_DIR, k)
                 if os.path.isdir(pub_dir):
                     menu.addAction("Open published files", lambda d=pub_dir: open_path(d))
                 if e.type == "asset" and k in ("MDL", "RIG", "ANIM", "TEX") and os.path.isdir(pub_dir):
                     menu.addAction("Update Unreal from the publish",
                                    lambda k=k: self.actions.update_unreal_from_publish(self.entity, k))
-                menu.addAction("Publish the checked-in version now",
-                               lambda k=k: self.actions.publish_now(self.entity, k))
-            more = QPushButton("⋯")
-            more.setFixedWidth(30)
+            more = QPushButton("More")
+            more.setToolTip("Check in to Plastic (this also publishes it), other ways to open this task, its folders")
             more.setMenu(menu)
-            g.addWidget(name, row, 0)
-            g.addWidget(st, row, 1)
-            g.addWidget(us, row, 2)
-            g.addWidget(open_btn, row, 3)
-            g.addWidget(more, row, 4)
+            # Two lines per task so nothing is cut off in a narrow panel: name + file, then the controls.
+            box = QFrame()
+            box.setObjectName("TaskRow")
+            box.setStyleSheet("#TaskRow { background: #232327; border-radius: 6px; }")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(10, 6, 8, 6)
+            bl.setSpacing(4)
+            bl.addWidget(name)
+            ctl = QHBoxLayout()
+            ctl.setSpacing(6)
+            ctl.addWidget(st, 1)
+            ctl.addWidget(us, 1)
+            ctl.addWidget(open_btn)
+            ctl.addWidget(more)
+            bl.addLayout(ctl)
             if publine:
-                row += 1
                 pl = label(publine, wrap=True)
-                pl.setStyleSheet("font-size:11px; margin-bottom:4px;")
-                g.addWidget(pl, row, 0, 1, 5)
+                pl.setStyleSheet("font-size:11px;")
+                bl.addWidget(pl)
+            g.addWidget(box, row, 0)
 
     @staticmethod
     def _open_dir(d):
@@ -373,6 +437,14 @@ class DetailPanel(QWidget):
         open_path(d)
 
     def _fill_versions(self):
+        self.b_rollback.setEnabled(False)
+        game = not self.entity.vfx
+        self.b_rollback.setVisible(game)
+        self.b_hist_refresh.setVisible(game)
+        if game:
+            return self._fill_history()
+        self.versions_note.setText("Every saved version of each task. Double-click one to open it.")
+        self.versions.setHeaderLabels(["File", "Modified", "Size"])
         self.versions.clear()
         for k, _t in self.entity.tasks():
             if self.entity.task_app(k) == "unreal":
@@ -394,6 +466,80 @@ class DetailPanel(QWidget):
                 top.addChild(it)
             top.setExpanded(True)
 
+    # -------------------------------------------------------------- Plastic history (game projects)
+    def _history_files(self):
+        """[(task id, label, work file)] for the tasks that have a work file here."""
+        out = []
+        for k, _t in self.entity.tasks():
+            if self.entity.task_app(k) == "unreal":
+                continue
+            vs = self.entity.task_versions(k)
+            if vs:
+                out.append((k, self.entity.task_label(k), vs[-1][1]))
+        return out
+
+    def _fill_history(self):
+        self.versions.clear()
+        self.versions.setHeaderLabels(["Check-in", "When", "Who", "Comment"])
+        self.versions.setColumnWidth(0, 150)
+        files = self._history_files()
+        self.versions_note.setText("Reading the check-in history from Plastic…")
+        for k, lbl, path in files:
+            top = QTreeWidgetItem([f"{lbl}", "", "", os.path.basename(path)])
+            top.setToolTip(0, path)
+            self.versions.addTopLevelItem(top)
+        if not files:
+            self.versions_note.setText("No work files yet. Each task's check-ins show here once it has a file.")
+            return
+        self._hist.load(self.entity.key, files)
+
+    def _history_loaded(self, key, results, in_plastic):
+        if not self.entity or key != self.entity.key:
+            return                                         # the selection changed while reading
+        if not in_plastic:
+            self.versions_note.setText(
+                "This project is not in a Plastic workspace, so there is no check-in history. Each task keeps "
+                "one work file; put the project in Plastic to get history and rollback.")
+        else:
+            self.versions_note.setText(
+                "Every check-in of each task's work file, newest first. Select one and click Roll back to "
+                "make it current again. Double-click the task to open its file.")
+        for i in range(self.versions.topLevelItemCount()):
+            top = self.versions.topLevelItem(i)
+            k, lbl, path = results[i][0], results[i][1], results[i][2]
+            hist = results[i][3]
+            top.setData(0, Qt.UserRole, path)
+            top.setText(0, f"{lbl}  ({len(hist)})" if in_plastic else lbl)
+            if in_plastic and not hist:
+                ch = QTreeWidgetItem(["Not checked in yet", "", "", "Use Check in (task menu or Blender) to "
+                                                                    "share it"])
+                ch.setFlags(Qt.ItemIsEnabled)
+                top.addChild(ch)
+            for n, h in enumerate(hist):
+                ch = QTreeWidgetItem([f"#{h['changeset']}" + ("  (current)" if n == 0 else ""),
+                                      fmt_time(h.get("date", "")), h.get("owner", ""), h.get("comment", "")])
+                ch.setData(0, Qt.UserRole + 1, (path, h["changeset"], n == 0, lbl))
+                ch.setToolTip(3, h.get("comment", ""))
+                ch.setToolTip(0, f"Changeset {h['changeset']}" + (": the version you have now" if n == 0 else ""))
+                top.addChild(ch)
+            top.setExpanded(True)
+
+    def _version_selected(self):
+        it = self.versions.currentItem()
+        d = it.data(0, Qt.UserRole + 1) if it else None
+        self.b_rollback.setEnabled(bool(d) and not d[2])
+        self.b_rollback.setToolTip(
+            "Select an older check-in first" if not d or d[2] else
+            f"Make check-in #{d[1]} the current {d[3]} version again (as a new check-in; nothing is lost)")
+
+    def _rollback(self):
+        it = self.versions.currentItem()
+        d = it.data(0, Qt.UserRole + 1) if it else None
+        if not d or d[2]:
+            return
+        path, cs, _cur, lbl = d
+        self.actions.rollback_task_file(self.entity, path, cs, lbl, it.text(1), it.text(2))
+
     def _fill_activity(self):
         self.activity.clear()
         for a in self.project.activity(100, self.entity.key):
@@ -401,6 +547,8 @@ class DetailPanel(QWidget):
                                                            describe_activity(a, short=True)]))
 
     def _open_version(self, item, _col):
+        if item.data(0, Qt.UserRole + 1):
+            return                         # a check-in: select it and use Roll back (opening it is not possible)
         path = item.data(0, Qt.UserRole)
         if path:
             self.actions.open_file(path, self.entity)
@@ -440,10 +588,30 @@ class DetailPanel(QWidget):
         self.actions.refresh()
 
 
-ACTION_TEXT = {"status": "status", "assign": "assigned", "note": "note", "create": "created",
-               "edit": "edited", "open": "opened", "ue_push": "pushed to UE5", "delete": "deleted",
-               "version": "versioned up", "cast": "assets added", "uncast": "assets removed",
-               "copy": "source copied"}
+ACTION_TEXT = {"status": "changed status", "assign": "assigned", "note": "wrote a note on", "create": "created",
+               "edit": "edited", "open": "opened", "ue_push": "pushed to Unreal", "delete": "deleted",
+               "version": "versioned up", "cast": "added assets to", "uncast": "removed assets from",
+               "copy": "copied the source of"}
+
+
+def ago(iso):
+    """"just now", "5 min ago", "3 h ago", "yesterday", else the date (for activity lists)."""
+    from datetime import datetime, timezone
+    try:
+        t = datetime.fromisoformat(iso)
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        s = (datetime.now(timezone.utc) - t).total_seconds()
+    except (TypeError, ValueError):
+        return fmt_time(iso)
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 86400:
+        return f"{int(s // 3600)} h ago"
+    if s < 172800:
+        return "yesterday"
+    return fmt_time(iso)[:10]
 
 
 PUBLISH_COLORS = {"ok": "#22c55e", "warning": "#f59e0b", "failed": "#ef4444", "waiting": "#3b82f6"}
@@ -469,21 +637,29 @@ def publish_line(data, task):
     return f"<span style='color:{col}'>{text}</span>"
 
 
-def describe_activity(a, short=False):
-    ent = "" if short else a.get("entity", "") + " "
+def describe_activity(a, short=False, project=None):
+    """One plain sentence (without who/when): "Crate Modeling: In Progress → Review"."""
+    key = a.get("entity", "")
+    if key.startswith("issue:"):
+        key = "issue " + key[6:]
+    game = key.split("/")[0] in (pc.LIBRARY_DIR, pc.ENV_DIR, pc.OLD_LIBRARY_DIR)
+    ent = "" if short else (key.split("/")[-1] if game else key) + " "
     tid = a.get("task") or ""
-    task = f"{pc.env_task(tid)[1] if tid in pc.ENV_TASK_IDS else tid} " if tid else ""
+    tl = pc.TASK_LABELS.get(tid) or (pc.env_task(tid)[1] if tid in pc.ENV_TASK_IDS else tid)
+    task = f"{tl} " if tid else ""
     act = a.get("action")
+    who = (lambda uid: project.user_name(uid) or uid) if project else (lambda uid: uid)
     if act == "status":
         frm, to = a.get("from", ""), a.get("to", "")
         lab = pc.STATUS_LABEL
         from ..core.constants import ISSUE_STATUS_LABEL
         f = lab.get(frm) or ISSUE_STATUS_LABEL.get(frm, frm)
         t = lab.get(to) or ISSUE_STATUS_LABEL.get(to, to)
-        return f"{ent}{task}{f} → {t}"
+        head = f"{ent}{task}".strip()
+        return (f"{head}: " if head else "status: ") + f"{f} → {t}"
     if act == "assign":
-        return f"{ent}{task}assigned to {a.get('to') or 'nobody'}"
+        return f"{ent}{task}assigned to {who(a.get('to')) or 'nobody'}"
     if act == "note":
-        return f"{ent}{task}note: {a.get('text', '')}"
+        return f"note on {ent}{task}: \u201c{a.get('text', '')}\u201d".replace("  ", " ")
     txt = f": {a['text']}" if a.get("text") else ""
-    return f"{ent}{task}{ACTION_TEXT.get(act, act)}{txt}"
+    return f"{ACTION_TEXT.get(act, act)} {ent}{task}".strip() + txt

@@ -1,4 +1,4 @@
-# GM's Screen v1.5
+# GM's Screen v1.6
 
 Standalone tracker for game and VFX projects. Each project has a type, chosen when you create it:
 - **Game:** art assets and their tasks, environments, and code work (Dev Tracker). Same folders and `asset.json` files as the Blender add-on **Game Art Setup**.
@@ -7,7 +7,7 @@ Standalone tracker for game and VFX projects. Each project has a type, chosen wh
 GM's Screen owns `pipeline_core.py`, the shared pipeline rules. Both add-ons ship a copy of that file.
 
 ## Install (Windows)
-Run `GMScreen-Setup-1.5.0.exe`. It needs no administrator rights and nothing else installed: it brings its own Python 3.13 and Qt.
+Run `GMScreen-Setup-1.6.0.exe`. It needs no administrator rights and nothing else installed: it brings its own Python 3.13 and Qt.
 - **Windows SmartScreen** may say "Windows protected your PC" because the installer is not code-signed. Click **More info > Run anyway**.
 - **Where it goes:** `%LOCALAPPDATA%\Programs\GMScreen` (your user only), with a Start Menu shortcut, an optional desktop shortcut, and an entry in Settings > Apps for uninstalling.
 - **Blender add-ons (optional, ticked):** copies Game Art Setup and Shot Setup into the user add-ons folder of every Blender 5.3+ on the PC and enables them in Blender's preferences. Close Blender first; if it is open, the files are still updated and you restart Blender. Blender versions you have never started are skipped for enabling, so Blender's first-run screen can still import your old settings; enable the add-ons there once. An old single-file Shot Setup 1.0 (`scripts\addons\shot_setup.py`) is renamed to `shot_setup.py.bak`, so Blender loads the new one; if 1.0 was enabled, the new one stays enabled.
@@ -65,12 +65,14 @@ inherit. `macho.py` thins fat files and checks that every library link resolves 
 ## Pages (Game projects)
 | Page | What it does |
 |---|---|
-| Dashboard | Counts (assets, approved tasks, waiting for review, retakes, open issues), progress per category, my open work, review queue, recent activity. Double-click to jump. |
-| Assets | Grid view (thumbnail, rolled-up status, a pill per task) or List view (sortable columns, a status pill per task). Search covers name, tags and description. Filters: category, library/environment, status, task, task status and assignee. Right-click a selection to set status or assign in bulk. Double-click opens the first unfinished task. |
+| Dashboard | Counts (assets, approved tasks, waiting for review, retakes, open issues), progress per category, my open work, review queue, recent activity, "Since you were last here". One click jumps to the item. |
+| Assets | Grid view (thumbnail, rolled-up status, a pill per task) or List view (sortable columns, a status pill per task). Search covers name, tags and description. Filters: category, library/environment, status, task, task status and assignee. Right-click a selection to set status, assign or delete in bulk (also the Delete key). Clicking selects only: tasks open from the task rows in the detail panel. Clicking empty space clears the selection and the detail panel. Tree rows start collapsed. |
 | Environments | Same browser, for environments and their five tasks (see [Environments](#environments)). |
-| Detail panel | **Tasks:** a sub-tracker per task, with status, assignee, latest version and an Open button (the `⋯` menu also opens in Painter/Designer or the folder). **Versions:** every `_v###` file, double-click to open. **Notes:** a thread per asset, optionally tagged with a task. **Info:** description, tags, exports. **Activity:** the item's history. Right-click the thumbnail to set a custom one. |
+| Detail panel | **Tasks:** a sub-tracker per task, with status, assignee, work file and an Open button (Create when the file does not exist yet; the `⋯` menu also opens in Painter/Designer or the folder, and Check in to Plastic). **Versions:** the task's Plastic check-in history (who, when, comment); Roll back makes the selected check-in the newest one again, as a new check-in. **Notes:** a thread per asset, optionally tagged with a task. **Info:** description, tags, exports. **Activity:** the item's history. Right-click the thumbnail to set a custom one. |
 | Dev Tracker | Issues (Bug, Feature, Task, Chore). Status: Backlog, Todo, In Progress, In Review, Done, Canceled. Each issue has a priority, assignee, milestone, labels, linked assets, a Markdown description and comments. Views are List and Board; drag cards between Board columns. |
-| Activity | Project-wide log of status changes, assignments, notes, creates, opens and UE pushes. |
+| Activity | Project-wide log in plain sentences ("Sam set Crate MDL to Review"), relative times (exact time on hover), new entries in bold, search plus person and kind filters. Click an entry to go to its item. |
+
+Every button, field and filter has a tooltip; Help > Status key explains each status code. The window remembers its size, page, splitters, filters and list/grid view per project.
 
 Shortcuts: Ctrl+N new asset, Ctrl+Shift+N new environment, Ctrl+I new issue, Ctrl+M my tasks, F5 refresh.
 
@@ -79,8 +81,8 @@ An environment has five tasks, in pipeline order. Blockout and Layout are Blende
 
 | Task | Code | Where | Open does |
 |---|---|---|---|
-| Blockout | BLK | Blender: `Blockout/<Env>_Blockout_v###.blend` | Opens the latest version. With none yet, builds v001 in background Blender: metric units, the preview look, a `Ref` collection with the scale reference (mannequin or 1.8 m proxy), and an empty `Blockout` collection for the greybox. |
-| Layout | LAY | Blender: `Layout/<Env>_Layout_v###.blend` | Opens the latest version. With none yet, builds v001 with `Library_Instances` and `Unique_Instances` (for Link Asset), and the latest Blockout file's `Blockout` collection linked into `Blockout_Guide` as a wireframe guide (not selectable, not rendered). |
+| Blockout | BLK | Blender: `Blockout/<Env>_Blockout.blend` | Opens the work file. With none yet, builds it in background Blender: metric units, the preview look, a `Ref` collection with the scale reference (mannequin or 1.8 m proxy), and an empty `Blockout` collection for the greybox. |
+| Layout | LAY | Blender: `Layout/<Env>_Layout.blend` | Opens the work file. With none yet, builds it with `Library_Instances` and `Unique_Instances` (for Link Asset), and the Blockout file's `Blockout` collection linked into `Blockout_Guide` as a wireframe guide (not selectable, not rendered). |
 | Set Dressing | DRS | Unreal | Opens the environment's level in Unreal. |
 | Lighting | LGT | Unreal | Same level. |
 | Polish | POL | Unreal | Same level. |
@@ -91,9 +93,60 @@ An environment has five tasks, in pipeline order. Blockout and Layout are Blende
 - **Needs:** the UnrealEditor path (Settings > Applications) and the project's `.uproject` (Settings > Project). Opening an existing level needs nothing in the UE project. Creating a level, and opening it in an editor that is already open, need the **Python Editor Script Plugin**, and the open editor needs **Enable Remote Execution** (Project Settings > Plugins > Python), as for Push to UE5.
 - Opening a task that is Not Started or Ready sets it to In Progress, as for files.
 
-**In Blender (Game Art Setup 1.2):** New Environment saves the open scene as the Blockout v001. In a Blockout or Layout file, the Pipeline panel lists the five tasks with their status, an Open (or New) button for the other Blender task, Update Blockout Guide (in a Layout file: points the guide at the newest Blockout version), Link Asset and Version Up.
+**In Blender (Game Art Setup 1.5):** New Environment saves the open scene as the Blockout file. In a Blockout or Layout file, the Pipeline panel shows the task's status, assignee and latest note, a Check In button, the other tasks (Open, or Create when there is no file yet), Update Blockout Guide (in a Layout file) and Link Asset. The Unreal box is a collapsed sub-panel. The panel only shows in Game projects (Shot Setup only in VFX projects).
 
 **Environments from 1.2 and older** had only a Layout task (`"layout"` in `environment.json`). They show all five tasks, with Layout as it was; the file gets the new `tasks` block at the next change. If an older add-on still writes `"layout"` after that, the more recent of the two counts.
+
+## Folder layout (Game projects)
+Default since 1.6.0 (every name below can be changed per project, see below):
+```
+<Project>/
+  Assets/<Category>/<Asset>/          asset.json, Ref/, MDL/, TEX/, RIG/, ANIM/, Publish/<TASK>/
+  Environments/<Env>/                 environment.json, Ref/, Blockout/, Layout/, Assets/<Asset>/..., Publish/
+  Ref/  Documents/  Story/            project-wide reference, documents and story
+  .pipeline/BlenderAssetLibrary.blend the Blender asset library (mirrors Unreal's Content Browser)
+  .gmscreen/                          tracker data (project.json, users, notes, issues, activity, layout.json)
+  **/.local/                          per-person exports (Live in Unreal, Painter textures); not checked in
+```
+Work files have one name per task, no version number: `MDL/<Asset>_MDL.blend`, `TEX/<Asset>.spp`,
+`Blockout/<Env>_Blockout.blend`. Plastic keeps the history (detail panel > Versions). VFX projects keep `_v###`.
+
+**Project folders:** `Ref/`, `Documents/` and `Story/` at the project root, for project-wide material. GM's Screen
+creates them (new projects, and on opening older ones); Tools > Open folder opens them. They are renamable too.
+
+**Changing names:** Settings > Folder Layout (Game projects) has a field per folder and file name, a preview, and
+checks (no empty, duplicate or invalid names; the work file, Publish and Unreal link roles cannot be removed, only
+renamed). Review and apply lists every move, does them as Plastic moves, fixes the links inside `.blend` files,
+saves `.gmscreen/layout.json` and checks it all in as one change (`[GMS layout]`). It refuses while you have
+checked-out or changed files. Everyone else gets the new layout with their next update; GM's Screen, both add-ons,
+the Painter plugin and the Unreal bridge read `layout.json`. Older names stay known, so Unreal assets tagged with an
+old path still resolve.
+
+**Projects from 1.5 and older** (`Library/`, `00_Ref`, `Unique`, `_v###` files, `AssetLibrary/`): GM's Screen shows
+**Upgrade project** only for these. It lists every move (the newest `_v###` becomes the work file, older ones go to
+`_OldVersions/` in the same folder), then moves through Plastic and fixes `.blend` links.
+
+**Deleting:** right-click > Delete (or the Delete key) removes assets or environments through Plastic (`cm rm`, undoable
+until checked in), cleans the references to them, and moves files Plastic does not control to `.local/Deleted`.
+
+## Team features (Plastic)
+- **Check in:** each task row (and Blender's Pipeline panel) has Check in; it checks in the task's files and keeps
+  your lock so you can keep working.
+- **Tracker data** (`.gmscreen/`, `asset.json` and the like) is checked in automatically every 2 minutes with the
+  comment `[GMS tracker]`, so statuses and notes reach the team without anyone thinking about it.
+- **Incoming:** the toolbar shows "N new from the team" when the workspace is behind; click to update.
+- **Publish notices:** when a publish finishes, fails or waits on someone, a notice says so.
+- **Setup check** (Help > Setup check, and on project open): your name, app paths, add-ons and plugin, Unreal
+  project, version control, publish trigger, lock rules. Each problem has a Fix button; the window stays open and
+  updates as you fix things.
+- **Connect to version control** (Setup check > Version control > Connect…): pick the system from a list (Plastic
+  now; `core/vcs.py` takes more providers), then the organization/server (every one your client knows; sign-in is checked per
+  organization, Sign in… opens Plastic), the workspace (a new one in the project folder with a name you choose, or
+  an existing one: the project moves into it, or the project already there opens) and the repository (or New
+  repository…). A new workspace makes the project folder a Plastic workspace, adds the ignore rules (`.local`, staging folders) and can do the first
+  check-in. "None" keeps the project on this PC. The choice is stored in `.gmscreen/project.json` (`vcs`).
+- **Show in GM's Screen:** from Unreal (asset or actor right-click menu) and Blender (Pipeline panel). Brings
+  GM's Screen forward on that item, starting it if needed.
 
 ## Statuses
 Task statuses follow ShotGrid's set, plus Kitsu's Retake: Not Started, Ready, In Progress, Review, Retake, Approved, On Hold, Omitted.
@@ -107,9 +160,9 @@ The ids `not_started`, `wip`, `review` and `approved` are the same as add-on v1.
   1. Shows a review of everything it will write.
   2. Creates the folders and `asset.json` / `environment.json`.
   3. Copies the reference images.
-  4. Runs Blender in the background with the Game Art Setup add-on to build and save `MDL/<Asset>_MDL_v001.blend` (or `Blockout/<Env>_Blockout_v001.blend`) with its collections, scale reference and refs.
+  4. Runs Blender in the background with the Game Art Setup add-on to build and save `MDL/<Asset>_MDL.blend` (or `Blockout/<Env>_Blockout.blend`) with its collections, scale reference and refs.
   5. Assigns the tasks to you.
-- **Open:** opens the latest version in the right app: `.blend` in Blender, `.spp` in Painter, `.sbs` in Designer. With no `.spp` yet, it offers the MDL file, because Send to Painter in Blender creates the Painter project. Opening a task that is Not Started or Ready sets it to In Progress; you can turn this off in Settings.
+- **Open:** opens the task's work file in the right app (in the Blender that is already running when the Game Art Setup add-on is loaded there, else a new Blender): `.blend` in Blender, `.spp` in Painter, `.sbs` in Designer. With no `.spp` yet, it offers the MDL file, because Send to Painter in Blender creates the Painter project. Opening a task that is Not Started or Ready sets it to In Progress; you can turn this off in Settings.
 - **Live refresh:** the project is read on background threads, so the window keeps responding. Every 3 s the app lists the project's folders and re-reads what changed. Changes from Blender, Painter or a Plastic update show up on their own. See [Large, cloud and network folders](#large-cloud-and-network-folders).
 - **Thumbnails:** taken from the preview Blender stores inside the latest `.blend`. Without one, it falls back to the first `T_*_BC` texture, then the first ref image. A custom `thumbnail.png` in the asset folder wins over all of these.
 - **Push to UE5:** imports into the open Unreal Editor through Python remote execution. It needs two settings in the UE project: the **Python Editor Script Plugin** enabled, and **Project Settings > Plugins > Python > Enable Remote Execution** on.
@@ -172,7 +225,7 @@ check-in publishes**. Saves stay yours until you check in. VFX projects are not 
 
 | Action | You see it | The team sees it |
 |---|---|---|
-| Save / Version Up in Blender or Painter | yes, in your Unreal and your layouts (live) | no |
+| Save in Blender or Painter | yes, in your Unreal and your layouts (live) | no |
 | Check in to Plastic (any client) | yes | yes: the publish, the shared Unreal asset, every layout |
 | Undo / abandon your changes in Plastic | your Unreal goes back to the publish | no change |
 
@@ -228,8 +281,9 @@ are shown from your work file instead of the publish; the layout is still saved 
 your changes in Plastic, GM's Screen puts your Unreal back to the publish within a minute.
 
 **In GM's Screen:** each task row shows its publish ("Published #3 · austin · date", a warning, "Publish failed", or
-"Waiting on <name>"). The `⋯` menu has Open published files, Update Unreal from the publish, and Publish the checked-in
-version now (only when the task has nothing pending, so nothing unshared is published). Settings > Project > Publishing
+"Waiting on <name>"). The More menu has Check in to Plastic (that publishes), Open published files and Update Unreal from the
+publish. There is no publish button: a failed publish shows a notice with **Try again** (only when the task has
+nothing pending, so nothing unshared is published). Settings > Project > Publishing
 shows whether publishing is on (the project must be in a Plastic workspace, with `cm` installed) and installs the trigger.
 
 ## VFX projects
@@ -397,6 +451,7 @@ Plastic server here):**
 - Native dialogs and drag-and-drop on Windows.
 
 ## Changelog
+- **1.6.0:** Quality-of-life pass. New Game folder layout (Assets, Ref, Publish, `.pipeline/BlenderAssetLibrary.blend`, personal exports in `.local`), one work file per task (Plastic keeps history), editable per project (Settings > Folder Layout, moves through Plastic), Upgrade project for old projects only. Open uses the running Blender; creating files runs as background jobs with a job tray. Clicking never opens tasks; deselecting clears the detail panel; tree rows start collapsed; narrow panels no longer cut text. Status key and tooltips on every control. Versions tab = Plastic history with Roll back. Delete assets/environments. Check in per task, automatic tracker check-in, incoming badge, publish notices. Setup check. Remembered window layout, readable clickable Activity, "since you were last here". Show in GM's Screen from Unreal and Blender. Game Art Setup 1.5.0, Shot Setup 1.2.0, Unreal bridge 1.1.0, `pipeline_core` CORE_VERSION 4.
 - **1.5.0:** Automatic publishing for Game projects. A Plastic check-in of a work file publishes it to
   `<asset>/Publish/<TASK>/` in the background (export, validation, one live version), reimports the shared Unreal assets
   from it and checks everything in. Unreal, the Blender asset library and layouts read publishes. Opening a work file

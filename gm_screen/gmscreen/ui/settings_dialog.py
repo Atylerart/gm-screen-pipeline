@@ -18,8 +18,8 @@ class PathEdit(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.edit = QLineEdit(value or "")
-        b = QPushButton("…")
-        b.setFixedWidth(30)
+        b = QPushButton("Browse…")
+        b.setToolTip("Pick it in a file browser")
         b.clicked.connect(lambda: self._browse(title, filt, folder))
         lay.addWidget(self.edit)
         lay.addWidget(b)
@@ -47,7 +47,7 @@ LOCK_RULES_HELP = (
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, settings, project, parent=None):
+    def __init__(self, settings, project, parent=None, focus=None):
         super().__init__(parent)
         self.settings, self.project = settings, project
         self.setWindowTitle("Settings")
@@ -70,7 +70,10 @@ class SettingsDialog(QDialog):
         f.addRow("Unreal Editor", self.ue)
         f.addRow("Nuke (VFX comp)", self.nuke)
         f.addRow("Nuke arguments", self.nuke_args)
-        self.checkout = QCheckBox("Plastic SCM: check out files before opening them (respects lock rules)")
+        self.checkout = QCheckBox("VFX projects in Plastic: check out files before opening them")
+        self.checkout.setToolTip("Game projects in a Plastic workspace always check out (take the lock on) a work "
+                                 "file when you open it, so two people never edit the same file. This switch does "
+                                 "the same for VFX projects.")
         self.checkout.setChecked(bool(settings["plastic_checkout_on_open"]))
         cm = plastic_cm()
         f.addRow("", self.checkout)
@@ -157,6 +160,12 @@ class SettingsDialog(QDialog):
                 pf.addRow("", QLabel("Content root, master material and round-trip options are shared with the team "
                                      "(.gmscreen/project.json).\nThe .uproject path is stored on this PC only."))
             tabs.addTab(pw, "Project")
+            self.layout_request = None
+            if not project.vfx:
+                from .layout_page import FolderLayoutPage
+                self.layout_page = FolderLayoutPage(project)
+                self.layout_page.apply_requested.connect(self._layout_apply)
+                tabs.addTab(self.layout_page, "Folder Layout")
 
             uw = QWidget()
             ul = QVBoxLayout(uw)
@@ -173,10 +182,30 @@ class SettingsDialog(QDialog):
             tabs.addTab(uw, "Users")
             self._fill_users()
         lay.addWidget(tabs)
+        self.tabs = tabs
+        if focus:
+            QTimer.singleShot(0, lambda: self.focus_field(focus))
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._save)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+
+    def focus_field(self, key):
+        """Show the tab holding a setting and put the cursor in it (from "Set it in Settings" buttons)."""
+        fields = {"blender_exe": (0, "blender"), "painter_exe": (0, "painter"), "designer_exe": (0, "designer"),
+                  "ue_editor_exe": (0, "ue"), "nuke_exe": (0, "nuke"), "uproject": ("Project", "uproject"),
+                  "layout": ("Folder Layout", None)}
+        tab, attr = fields.get(key, (None, None))
+        if tab is None:
+            return
+        if isinstance(tab, str):
+            tab = next((i for i in range(self.tabs.count()) if self.tabs.tabText(i) == tab), 0)
+        self.tabs.setCurrentIndex(tab)
+        w = getattr(self, attr, None) if attr else None
+        if w is not None:
+            edit = getattr(w, "edit", w)
+            edit.setFocus()
+            edit.setStyleSheet("border: 1px solid #f59e0b;")
 
     def _fill_publishing(self):
         from ..core import plastic
@@ -286,6 +315,11 @@ class SettingsDialog(QDialog):
             self.project.user_id = uid
             self.settings.set_project(self.project.root, "user_id", uid)
             self._fill_users()
+
+    def _layout_apply(self, old, new):
+        """Close Settings (saving the other tabs) and let the main window review and apply the new layout."""
+        self.layout_request = (old, new)
+        self.accept()
 
     def _setup_ue(self):
         up = self.uproject.text().strip()

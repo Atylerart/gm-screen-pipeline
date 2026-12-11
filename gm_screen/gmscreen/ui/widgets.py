@@ -55,8 +55,50 @@ class Pill(QLabel):
         self.setFixedHeight(20)
 
 
+def status_tip(status, task=""):
+    """Tooltip for a status pill: code, name and what it means."""
+    code = pc.STATUS_CODE.get(status, status).upper()
+    head = f"{task}: " if task else ""
+    return (f"<b>{head}{pc.STATUS_LABEL.get(status, status)}</b> ({code})<br>"
+            f"{pc.STATUS_HELP.get(status, '')}")
+
+
+def status_legend_html(mode=None):
+    rows = "".join(
+        f"<tr><td><span style='background:{s[3]};color:#0b0b0c;font-weight:600'>&nbsp;{s[2].upper()}&nbsp;</span></td>"
+        f"<td><b>{s[1]}</b></td><td>{pc.STATUS_HELP.get(s[0], '')}</td></tr>"
+        for s in pc.statuses_for(mode))
+    return ("<b>Status key</b><br>Short codes are used where space is tight. "
+            "Hover any status to see what it means.<table cellspacing='6'>" + rows + "</table>")
+
+
+def status_key_button(mode_fn=lambda: None, parent=None):
+    """A small "Status key" button: hover or click to see every status code and its meaning."""
+    from PySide6.QtWidgets import QMessageBox, QToolButton
+    b = QToolButton(parent)
+    b.setText("Status key")
+    b.setCursor(Qt.PointingHandCursor)
+
+    def refresh():
+        b.setToolTip(status_legend_html(mode_fn()))
+
+    def show():
+        refresh()
+        box = QMessageBox(b.window())
+        box.setWindowTitle("Status key")
+        box.setTextFormat(Qt.RichText)
+        box.setText(status_legend_html(mode_fn()))
+        box.exec()
+    refresh()
+    b.clicked.connect(show)
+    b.refresh = refresh
+    return b
+
+
 def status_pill(status):
-    return Pill(pc.STATUS_LABEL.get(status, status), pc.STATUS_COLOR.get(status, "#6b7280"))
+    pl = Pill(pc.STATUS_LABEL.get(status, status), pc.STATUS_COLOR.get(status, "#6b7280"))
+    pl.setToolTip(status_tip(status))
+    return pl
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +139,8 @@ class ChoiceCombo(QComboBox):
                 self.addItem(_dot(color), label, cid)
             else:
                 self.addItem(label, cid)
+            if cid in pc.STATUS_HELP:
+                self.setItemData(self.count() - 1, status_tip(cid), Qt.ToolTipRole)
         if cur is not None:
             self.set_value(cur)
         self._busy = False
@@ -113,6 +157,22 @@ class ChoiceCombo(QComboBox):
     def _changed(self, _i):
         if not self._busy:
             self.picked.emit(self.value())
+
+
+PERSIST_FILTERS = ("f_cat", "f_status", "f_task", "f_tstatus", "f_due")
+
+
+def filter_state(page):
+    """{attribute: value} of a page's remembered filter combos."""
+    return {k: getattr(page, k).value() for k in PERSIST_FILTERS if isinstance(getattr(page, k, None), ChoiceCombo)}
+
+
+def restore_filters(page, state):
+    for k, v in (state or {}).items():
+        w = getattr(page, k, None)
+        if isinstance(w, ChoiceCombo) and v and w.findData(v) >= 0:
+            w.set_value(v)
+            w.picked.emit(v)
 
 
 def status_choices(mode=None):

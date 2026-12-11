@@ -310,7 +310,7 @@ def create_level_offline(ue_exe, uproject, level, template_id, log=print, cancel
     tail = []
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                             errors="replace", cwd=os.path.dirname(uproject), creationflags=no_window_flags())
+                             errors="replace", cwd=os.path.dirname(uproject), creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip()
             r = parse_result([line])

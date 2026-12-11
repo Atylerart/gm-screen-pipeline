@@ -51,7 +51,18 @@ PAINTER_JOB_ENV = "PIPELINE_PAINTER_JOB"
 ASSET_TAG = "gms.asset"            # Unreal metadata tag: asset folder, relative to the project root
 ROOT_TAG = "gms.root"              # Unreal metadata tag: project name (sanity check)
 IMPORTED_TAG = "gms.imported"      # Unreal metadata tag: time of the last pipeline import (epoch seconds)
-LIBRARY_DIR = "AssetLibrary"       # Blender asset library, generated (see the add-on's library builder)
+LIBRARY_DIR = ".pipeline"           # default Blender asset library folder; see library_dir() (folder layout)
+LIBRARY_FILE = "BlenderAssetLibrary.blend"
+
+
+def library_file(root):
+    """The project's generated Blender asset library (.blend), from its folder layout."""
+    return pc.asset_library_file(root)
+
+
+def library_dir(root):
+    return os.path.dirname(library_file(root))
+OLD_LIBRARY_DIR = "AssetLibrary"    # layout 1: <root>/AssetLibrary/<Project>_Library.blend
 
 PREF_DEFAULTS = {
     "push_on_save": False,          # Blender: push the asset to Unreal on every save
@@ -132,6 +143,43 @@ def no_window_flags():
     if IS_WIN:
         return subprocess.CREATE_NO_WINDOW
     return 0
+
+
+# ---------------------------------------------------------------------------
+# "Show in GM's Screen" (from Unreal or Blender): hand a path to the running GM's Screen, or start it
+# ---------------------------------------------------------------------------
+SHOW_REQUEST = "show_request.json"
+APP_ALIVE = "app_alive.json"          # the running GM's Screen rewrites it every few seconds
+
+
+def gmscreen_alive(max_age=15.0):
+    data = read_json(os.path.join(app_data_dir(), APP_ALIVE), {}) or {}
+    return time.time() - float(data.get("time", 0)) < max_age
+
+
+def show_in_gmscreen(path):
+    """Select the asset / environment / effect holding path in GM's Screen. Returns a short status text."""
+    write_json(os.path.join(app_data_dir(), SHOW_REQUEST), {"path": path, "time": time.time()})
+    if gmscreen_alive():
+        return "shown in GM's Screen"
+    cmd = (read_json(os.path.join(app_data_dir(), APP_ALIVE), {}) or {}).get("command") or []
+    if not cmd:
+        raise RuntimeError("GM's Screen has not been started on this PC yet. Start it once, then try again.")
+    subprocess.Popen(list(cmd), **detached_kwargs())
+    return "starting GM's Screen"
+
+
+def take_show_request(max_age=120.0):
+    """For GM's Screen: the path asked for (once), or ""."""
+    p = os.path.join(app_data_dir(), SHOW_REQUEST)
+    data = read_json(p, {}) or {}
+    if not data.get("path"):
+        return ""
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+    return data["path"] if time.time() - float(data.get("time", 0)) < max_age else ""
 
 
 def detached_kwargs():
@@ -337,11 +385,11 @@ def asset_ue_mesh(root, asset_dir, data=None):
 
 def iter_assets(root):
     """Every asset folder (Library and environment-unique) of a project."""
-    bases = [os.path.join(root, pc.LIBRARY_DIR)]
+    bases = [os.path.join(root, pc.LIBRARY_DIR), os.path.join(root, pc.OLD_LIBRARY_DIR)]
     env_base = os.path.join(root, pc.ENV_DIR)
     if os.path.isdir(env_base):
         for env in sorted(os.listdir(env_base)):
-            bases.append(os.path.join(env_base, env, pc.ENV_UNIQUE_DIR))
+            bases += [os.path.join(env_base, env, pc.ENV_UNIQUE_DIR), os.path.join(env_base, env, pc.OLD_ENV_UNIQUE_DIR)]
     for base in bases:
         if not os.path.isdir(base):
             continue
@@ -353,12 +401,38 @@ def iter_assets(root):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
 
 
+def upgraded_rel_paths(rel):
+    """A project-relative path as written by layout 1 (Library/..., <Env>/Unique/...) and its layout 2 form.
+    Unreal metadata tags written before the upgrade keep working."""
+    rel = rel.replace("\\", "/")
+    out = [rel]
+    parts = rel.split("/")
+    if parts and parts[0] == pc.OLD_LIBRARY_DIR:
+        out.append("/".join([pc.LIBRARY_DIR] + parts[1:]))
+    if len(parts) > 2 and parts[0] == pc.ENV_DIR and parts[2] == pc.OLD_ENV_UNIQUE_DIR:
+        out.append("/".join(parts[:2] + [pc.ENV_UNIQUE_DIR] + parts[3:]))
+    # folders renamed later in Settings > Folder Layout
+    for prev in reversed(pc._layout_state.get("previous") or []):
+        q = list(parts)
+        if q and q[0] == prev.get("assets"):
+            q[0] = pc.LIBRARY_DIR
+        elif q and q[0] == prev.get("environments"):
+            q[0] = pc.ENV_DIR
+            if len(q) > 2 and q[2] == prev.get("env_assets"):
+                q[2] = pc.ENV_UNIQUE_DIR
+        t = "/".join(q)
+        if t not in out:
+            out.append(t)
+    return out
+
+
 def asset_for_ue_path(root, ue_path, tag=""):
     """Asset folder for an Unreal asset path (mesh, material instance, texture, anim), or ""."""
     if tag:
-        d = os.path.normpath(os.path.join(root, tag))
-        if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
-            return d
+        for t in upgraded_rel_paths(tag):
+            d = os.path.normpath(os.path.join(root, t))
+            if os.path.isfile(os.path.join(d, pc.ASSET_JSON)):
+                return d
     pkg = ue_path.split(".")[0]
     folder = pkg.rsplit("/", 1)[0]
     for d in iter_assets(root):
@@ -391,17 +465,12 @@ def env_level(root, env_dir):
 
 
 def env_layout_file(env_dir):
-    """The Blender file that mirrors the level: the latest Layout, else the latest Blockout."""
+    """The Blender file that mirrors the level: the Layout file, else the Blockout file."""
     name = os.path.basename(env_dir)
     for task in ("LAYOUT", "BLOCKOUT"):
-        sub = pc.ENV_LAYOUT_DIR if task == "LAYOUT" else pc.ENV_BLOCKOUT_DIR
-        d = os.path.join(env_dir, sub)
-        if not os.path.isdir(d):
-            continue
-        files = [f for f in os.listdir(d) if re.match(rf"^{re.escape(name)}_{sub}_v\d{{3,}}\.blend$", f, re.I)]
-        if files:
-            files.sort(key=lambda f: int(re.search(r"_v(\d+)\.blend$", f, re.I).group(1)))
-            return os.path.join(d, files[-1])
+        f = pc.latest_task_file(env_dir, name, task)
+        if f:
+            return f
     return ""
 
 
@@ -677,12 +746,12 @@ def launch_blender(cmd, blend_file="", background=False, extra_args=(), capture=
     if background:
         if capture:
             return subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    creationflags=no_window_flags())
+                                    creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         out = open(job_log_path(), "ab")
         out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {cmd.get('op')} {blend_file}\n".encode("utf-8"))
         out.flush()
         return subprocess.Popen(args, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                creationflags=no_window_flags())
+                                creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
     return subprocess.Popen(args, env=env, **detached_kwargs())
 
 
@@ -805,18 +874,18 @@ def launch_painter(job_path):
 
 
 def painter_job_path(asset_dir):
-    return os.path.join(asset_dir, "TEX", pc.PIPELINE_DIR, "painter_job.json")
+    return os.path.join(pc.task_dir(asset_dir, "TEX"), pc.PIPELINE_DIR, "painter_job.json")
 
 
 def write_open_job(root, asset_dir):
     """Job that opens the asset's existing .spp (no re-bake). Returns the job path."""
     data = asset_data(asset_dir)
     name = data.get("name") or os.path.basename(asset_dir)
-    tex = os.path.join(asset_dir, "TEX")
+    tex = pc.task_dir(asset_dir, "TEX")
     path = painter_job_path(asset_dir)
     job = read_json(path, {}) or {}
-    job.update({"schema": pc.SCHEMA_VERSION, "asset": name, "spp": os.path.join(tex, f"{name}.spp"),
-                "export_dir": os.path.join(tex, pc.TEX_EXPORT_DIR), "pipeline_dir": os.path.join(tex, pc.PIPELINE_DIR),
+    job.update({"schema": pc.SCHEMA_VERSION, "asset": name, "spp": pc.painter_project(asset_dir, name),
+                "export_dir": pc.tex_export_dir(asset_dir), "pipeline_dir": os.path.join(tex, pc.PIPELINE_DIR),
                 "auto_export_on_save": True, "mode": "open", "project_root": root,
                 "texture_size": int(data.get("texture_size", 2048)), "normal_format": "DirectX",
                 "sent": pc.now_iso()})
@@ -844,7 +913,7 @@ def designer_open(path):
 
 
 def latest_sbs(asset_dir):
-    d = os.path.join(asset_dir, "TEX", pc.TEX_DESIGNER_DIR)
+    d = os.path.join(pc.task_dir(asset_dir, "TEX"), pc.TEX_DESIGNER_DIR)
     if not os.path.isdir(d):
         return ""
     files = sorted((f for f in os.listdir(d) if f.lower().endswith(".sbs")),
