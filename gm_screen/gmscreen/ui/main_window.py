@@ -239,6 +239,13 @@ class MainWindow(QMainWindow):
         for n in range(1, 6):
             vm.addAction(f"Page {n}", lambda n=n: self.sidebar.setCurrentRow(n), QKeySequence(f"Ctrl+{n}"))
         hm = mb.addMenu("&Help")
+        a = hm.addAction("Setup check…", lambda: self.setup_check(show=True))
+        a.setToolTip("Is everything this project needs installed and set on this PC? Each problem has a Fix button.")
+        hm.addAction("Status key…", self._status_key)
+        a = hm.addAction("Folder layout…", lambda: self.open_settings(focus="layout"))
+        a.setToolTip("Every folder and file name of this project (Game projects)")
+        hm.setToolTipsVisible(True)
+        hm.addSeparator()
         hm.addAction("About", lambda: QMessageBox.about(
             self, APP_NAME, f"{APP_NAME} {APP_VERSION}\npipeline_core v{pc.CORE_VERSION}"))
         self._fill_recent()
@@ -360,6 +367,7 @@ class MainWindow(QMainWindow):
         self.notices.clear()
         if not p.vfx:
             self._check_upgrade(p)
+        QTimer.singleShot(1500, self.setup_check)
 
     # ------------------------------------------------------------------ upgrade (projects from GM's Screen 1.5-)
     def _check_upgrade(self, p):
@@ -1475,6 +1483,74 @@ class MainWindow(QMainWindow):
         self.goto_entity(e.key)
         if v["build"]:
             self._build_env_file(e, "BLOCKOUT", open_after=True)
+
+    def _status_key(self):
+        from .widgets import status_legend_html
+        box = QMessageBox(self)
+        box.setWindowTitle("Status key")
+        box.setTextFormat(Qt.RichText)
+        box.setText(status_legend_html(self.project.mode if self.project else None))
+        box.exec()
+
+    # ------------------------------------------------------------------ setup check
+    def setup_check(self, show=False):
+        """Check this PC's setup for the open project in the background. show=True: always open the dialog;
+        otherwise it opens only when your name is not set yet, and other problems become a notice."""
+        from ..core import setupcheck
+        settings, project = self.settings, self.project
+
+        def work(_log, _cancelled):
+            return setupcheck.run(settings, project)
+
+        def done(rows):
+            if not isinstance(rows, list) or project is not self.project:
+                return
+            bad = setupcheck.problems(rows)
+            need_name = any(r["id"] == "name" and not r["ok"] for r in rows)
+            unattended = os.environ.get("GMS_SELFTEST") or os.environ.get("GMS_NO_SETUP_CHECK")
+            if show or (need_name and not unattended):
+                from .setup_dialog import SetupCheckDialog
+                SetupCheckDialog(self, rows).exec()
+            elif bad:
+                self.notices.show_notice(
+                    f"Setup: {len(bad)} thing{'s' if len(bad) != 1 else ''} to fix on this PC ("
+                    + ", ".join(r["title"] for r in bad[:3]) + ("…" if len(bad) > 3 else "") + ").", "warn",
+                    [("Open setup check", lambda: self.setup_check(show=True), "See what's missing and fix it")],
+                    key="setup")
+            else:
+                self.notices.remove_key("setup")
+        self.jobs.run("Checking setup", work, on_done=done, quiet=True)
+
+    def setup_fix(self, fix):
+        from ..core import plastic, publisher
+        p = self.project
+        if fix == "name" and p:
+            u = p.users.get(p.user_id) or {}
+            name, ok = QInputDialog.getText(
+                self, "Your name", "Your name as the team should see it (on statuses, notes, assignments):",
+                text=u.get("name", ""))
+            if ok and name.strip():
+                u["name"] = name.strip()
+                u["name_confirmed"] = True
+                parts = name.split()
+                u["initials"] = "".join(x[0] for x in parts[:2]).upper() or u.get("initials", "")
+                p.save_users()
+                self.refresh()
+        elif fix.startswith("settings:"):
+            self.open_settings(focus=fix.split(":", 1)[1])
+        elif fix == "install":
+            from .first_run import install_all
+            install_all(self.settings, self)
+        elif fix == "ue_setup":
+            self.open_settings(focus="uproject")
+        elif fix == "trigger" and p:
+            ws = plastic.workspace_root(p.root)
+            ok, msg = plastic.install_trigger(publisher.app_command(), ws)
+            (QMessageBox.information if ok else QMessageBox.warning)(self, "Publish on check-in", msg)
+        elif fix == "locks":
+            from .settings_dialog import LOCK_RULES_HELP
+            QMessageBox.information(self, "Lock rules", LOCK_RULES_HELP)
+        self.setup_check()
 
     def open_settings(self, focus=None):
         dlg = SettingsDialog(self.settings, self.project, self, focus=focus)

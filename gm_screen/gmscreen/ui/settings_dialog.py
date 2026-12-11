@@ -193,14 +193,15 @@ class SettingsDialog(QDialog):
     def focus_field(self, key):
         """Show the tab holding a setting and put the cursor in it (from "Set it in Settings" buttons)."""
         fields = {"blender_exe": (0, "blender"), "painter_exe": (0, "painter"), "designer_exe": (0, "designer"),
-                  "ue_editor_exe": (0, "ue"), "nuke_exe": (0, "nuke"), "uproject": ("Project", "uproject")}
+                  "ue_editor_exe": (0, "ue"), "nuke_exe": (0, "nuke"), "uproject": ("Project", "uproject"),
+                  "layout": ("Folder Layout", None)}
         tab, attr = fields.get(key, (None, None))
         if tab is None:
             return
         if isinstance(tab, str):
             tab = next((i for i in range(self.tabs.count()) if self.tabs.tabText(i) == tab), 0)
         self.tabs.setCurrentIndex(tab)
-        w = getattr(self, attr, None)
+        w = getattr(self, attr, None) if attr else None
         if w is not None:
             edit = getattr(w, "edit", w)
             edit.setFocus()
