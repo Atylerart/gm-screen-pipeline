@@ -122,8 +122,23 @@ def main(argv):
                     st["locks"].pop(f, None)
         save(ws, st)
         return 0
+    if cmd == "history":
+        target = os.path.abspath(args[0])
+        fs = set(files_under(target)) if os.path.exists(target) else {target}
+        for c in reversed(st["changesets"]):
+            if fs & set(c["paths"]):
+                print(c["id"])
+        return 0
     if cmd == "rm":
-        return 1
+        target = os.path.abspath([a for a in args if not a.startswith("-")][0])
+        hit = False
+        for f in files_under(target):
+            if f in st["controlled"]:
+                os.remove(f)
+                st.setdefault("removed", []).append(f)
+                hit = True
+        save(ws, st)
+        return 0 if hit else 1
     if cmd == "find":
         q = args[1] if len(args) > 1 and not args[1].startswith("--") else ""
         fmt = next(a.split("=", 1)[1] for a in args if a.startswith("--format="))

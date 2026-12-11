@@ -18,6 +18,7 @@ write bumps a counter so a snapshot that was read before the write is not applie
 import glob
 import json
 import os
+import shutil
 import re
 import threading
 import time
@@ -909,6 +910,49 @@ class Project:
         pc.update_json(e.json_path, fn)
         self.log("cast" if add else "uncast", effect_key, text=", ".join(os.path.basename(k) for k in asset_keys))
         return self.reload_entity(effect_key)
+
+    def delete_entities(self, keys, log=print):
+        """Delete assets / environments from the project. In Plastic: a remove (cm rm), which can be undone
+        in Plastic until it is checked in. What Plastic doesn't track (personal exports, files never checked
+        in) is moved to <root>/.local/Deleted/<name>_<time> (never checked in), so nothing is gone for good by
+        accident.
+        VFX assets are also taken out of every effect that used them. Returns the keys deleted."""
+        from . import plastic
+        done = []
+        stamp = re.sub(r"[^0-9]", "", now_iso())[:14]
+        bin_dir = os.path.join(self.root, pc.LOCAL_DIR, "Deleted")
+        if plastic.enabled(self.root):
+            try:
+                plastic.ensure_ignore_rules(self.root, [pc.LOCAL_DIR])
+            except OSError:
+                pass
+        for key in keys:
+            e = self.entity(key)
+            if e is None or e.type not in ("asset", "environment") or not os.path.isdir(e.dir):
+                continue
+            self._touched()
+            if e.vfx:
+                for eff in self.used_in(key):
+                    log(f"Taking {e.name} out of {eff.key}")
+                    self.cast_assets(eff.key, [key], add=False)
+            if plastic.enabled(e.dir) and plastic.is_controlled(e.dir):
+                log(f"Removing {e.key} in Plastic (undo it in Plastic until you check in)")
+                try:       # not plastic.remove(): its fallback deletes private files for good
+                    rc, out, err = plastic.run(["rm", e.dir], cwd=plastic.workspace_root(e.dir))
+                    if rc != 0:
+                        log(f"Plastic could not remove it ({(out + err).strip()[:200]}); moving it aside instead")
+                except plastic.PlasticError as ex:
+                    log(f"Plastic could not remove it ({ex}); moving it aside instead")
+            if os.path.isdir(e.dir):                       # private leftovers, or no Plastic at all
+                dst = os.path.join(bin_dir, f"{os.path.basename(e.dir)}_{stamp}")
+                os.makedirs(bin_dir, exist_ok=True)
+                log(f"Moving {e.key} to {os.path.relpath(dst, self.root)}")
+                shutil.move(e.dir, dst)
+            self.assets.pop(key, None)
+            self.envs.pop(key, None)
+            self.log("delete", key)
+            done.append(key)
+        return done
 
     def used_in(self, asset_key):
         """Effects that use this asset, sorted by key."""

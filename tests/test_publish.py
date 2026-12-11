@@ -296,3 +296,28 @@ def test_team_info_for_blender_panel(ws):
     assert info["note"]["text"] == "Lid too thick" and info["note"]["author"] == "Sam Lee"
     assert pc.project_mode(root) == "game"
     assert pc.team_info(root, "/nope", "MDL")["status"] == ""
+
+
+def test_delete_asset_from_project(ws):
+    from gmscreen.core.project import Project
+    root, asset = ws
+    mdl = os.path.join(asset, "MDL", "Crate_MDL.blend")
+    with open(mdl, "wb") as f:
+        f.write(b"blend")
+    plastic.checkin([asset], "add crate")
+    os.makedirs(os.path.join(asset, ".local", "Export"), exist_ok=True)
+    with open(os.path.join(asset, ".local", "Export", "SM_Crate.fbx"), "w") as f:
+        f.write("x")
+    p = Project(root, None, mode=pc.MODE_GAME)
+    p.scan() if hasattr(p, "scan") else None
+    key = "Assets/Prop/Crate"
+    p.assets.setdefault(key, p._new_entity(asset, "asset")) if key not in p.assets else None
+    msgs = []
+    assert p.delete_entities([key], log=msgs.append) == [key]
+    assert any("Removing" in m for m in msgs)                       # went through Plastic
+    st = json.load(open(os.path.join(root, ".plastic", "fake.json")))
+    assert os.path.abspath(mdl) in st["removed"]
+    assert not os.path.exists(asset)
+    binned = os.listdir(os.path.join(root, ".local", "Deleted"))
+    assert len(binned) == 1 and binned[0].startswith("Crate_")
+    assert key not in p.assets

@@ -230,6 +230,7 @@ class Browser(QWidget):
     selection_changed = Signal(object)     # Entity or None
     open_requested = Signal(object)        # double click
     bulk_status = Signal(list, str, str)   # entities, task, status
+    delete_requested = Signal(list)        # entities
     bulk_assign = Signal(list, str, str)   # entities, task, user
     new_requested = Signal()
 
@@ -332,6 +333,10 @@ class Browser(QWidget):
             v.customContextMenuRequested.connect(self._menu)
             v.viewport().installEventFilter(self)
             v.selectionModel().selectionChanged.connect(self._sel)
+        from PySide6.QtGui import QKeySequence, QShortcut
+        for v in (self.grid, self.table):
+            sc = QShortcut(QKeySequence.Delete, v, context=Qt.WidgetShortcut)
+            sc.activated.connect(lambda: self.selected() and self.delete_requested.emit(self.selected()))
         self.stack.addWidget(self.grid)
         self.stack.addWidget(self.table)
         lay.addWidget(self.stack)
@@ -416,4 +421,11 @@ class Browser(QWidget):
                 tm.addAction(name, lambda t=t, u=uid: self.bulk_assign.emit(ents, t, u))
         m.addSeparator()
         m.addAction("Open folder", lambda: self.open_requested.emit(("folder", ents[0])))
+        m.addSeparator()
+        what = "environment" if self.mode == "env" else "asset"
+        d = m.addAction(f"Delete from project… ({len(ents)})" if len(ents) > 1 else f"Delete {what} from project…",
+                        lambda: self.delete_requested.emit(ents))
+        d.setToolTip("Removes it from the project (Plastic remove: you can undo it in Plastic until you check in). "
+                     "You are asked to confirm first.")
+        m.setToolTipsVisible(True)
         m.exec(self.view().viewport().mapToGlobal(pos))

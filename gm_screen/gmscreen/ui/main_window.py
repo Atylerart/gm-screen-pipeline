@@ -132,6 +132,7 @@ class MainWindow(QMainWindow):
             b.selection_changed.connect(lambda e, d=d: d.show_entity(self.project, e))
             b.open_requested.connect(self._open_requested)
             b.bulk_status.connect(self.set_status)
+            b.delete_requested.connect(self.delete_entities)
             b.bulk_assign.connect(self.set_assignee)
         self.assets.new_requested.connect(self.new_asset)
         self.envs.new_requested.connect(self.new_env)
@@ -729,6 +730,45 @@ class MainWindow(QMainWindow):
             else:
                 text = f"{who}: {r.get('message')}"
             self.notices.show_notice(text, names.get(kind, "info"), key=f"pub:{r.get('dir')}:{r.get('task')}")
+
+    def delete_entities(self, ents):
+        """Delete assets / environments from the project, after a clear confirmation."""
+        from ..core import plastic
+        ents = [e for e in ents if e.type in ("asset", "environment")]
+        if not ents or not self.project:
+            return
+        names = "\n".join(f"  • {e.name} ({e.key})" for e in ents[:12]) + ("\n  …" if len(ents) > 12 else "")
+        in_plastic = plastic.enabled(ents[0].dir)
+        lines = [f"Delete {'these' if len(ents) > 1 else 'this'} from the project?\n\n{names}\n"]
+        if in_plastic:
+            lines.append("• It is removed in Plastic. Until you check in, you can get it back with Undo in Plastic. "
+                         "After the check-in it is still in Plastic's history.")
+        lines.append("• Files Plastic doesn't track (personal exports, files never checked in) go to "
+                     ".local/Deleted in the project folder.")
+        if any(e.type == "environment" for e in ents):
+            lines.append("• An environment's own assets (its Assets folder) are deleted with it.")
+        if any(e.vfx and self.project.used_in(e.key) for e in ents):
+            lines.append("• It is taken out of every effect that uses it.")
+        if not ents[0].vfx:
+            lines.append("• Layouts that link it show it as missing in Blender. In Unreal its assets stay: delete "
+                         "them there if no level uses them.")
+        box = QMessageBox(QMessageBox.Warning, "Delete from project", "\n".join(lines),
+                          QMessageBox.Cancel, self)
+        go = box.addButton(f"Delete {len(ents)}" if len(ents) > 1 else "Delete", QMessageBox.DestructiveRole)
+        box.setDefaultButton(QMessageBox.Cancel)
+        box.exec()
+        if box.clickedButton() is not go:
+            return
+        project, keys = self.project, [e.key for e in ents]
+
+        def fn(log, _cancelled):
+            return project.delete_entities(keys, log)
+        for d in (self.asset_detail, self.env_detail, self.vfx_asset_detail):
+            if getattr(d, "entity", None) is not None and d.entity.key in keys:
+                d.show_entity(self.project, None)
+        self.jobs.run(f"Deleting {len(keys)} item{'s' if len(keys) != 1 else ''}", fn,
+                      success_text=("Deleted. Check in to make it final for the team." if in_plastic else "Deleted."),
+                      on_done=lambda _r: self.refresh())
 
     def rollback_task_file(self, e, path, cs, lbl, when, who):
         """Versions tab: make an older check-in current again (a new check-in; history keeps everything)."""
