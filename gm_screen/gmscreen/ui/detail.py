@@ -296,7 +296,9 @@ class DetailPanel(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         e = self.entity
-        for row, (k, t) in enumerate(e.tasks()):
+        row = -1
+        for k, t in e.tasks():
+            row += 1
             in_ue = e.task_app(k) == "unreal"
             if in_ue:
                 latest = ue.env_level_path(self.project, e)
@@ -305,6 +307,7 @@ class DetailPanel(QWidget):
                 latest = e.latest_file(k)
                 m = (pc.VFX_ASSET_VERSION_RE if e.vfx else pc.VERSION_RE).search(latest or "")
                 short = (f"v{m.group(1)}" if m else os.path.basename(latest)) if latest else "no file"
+            publine = "" if e.vfx or in_ue else publish_line(e.data, k)
             name = label(f"<b>{e.task_code(k)}</b> <span style='color:#a1a1aa'>{e.task_label(k)}</span><br>"
                          f"<span style='color:#71717a'>{short}</span>")
             name.setToolTip(latest or "")
@@ -340,6 +343,16 @@ class DetailPanel(QWidget):
                 menu.addAction("Open latest in Blender", lambda k=k: self.actions.open_task(self.entity, k))
             if not in_ue:
                 menu.addAction("Open task folder", lambda k=k: self._open_dir(self.entity.task_dir(k)))
+            if not e.vfx and not in_ue:
+                menu.addSeparator()
+                pub_dir = os.path.join(e.dir, "Publish", k)
+                if os.path.isdir(pub_dir):
+                    menu.addAction("Open published files", lambda d=pub_dir: open_path(d))
+                if e.type == "asset" and k in ("MDL", "RIG", "ANIM", "TEX") and os.path.isdir(pub_dir):
+                    menu.addAction("Update Unreal from the publish",
+                                   lambda k=k: self.actions.update_unreal_from_publish(self.entity, k))
+                menu.addAction("Publish the checked-in version now",
+                               lambda k=k: self.actions.publish_now(self.entity, k))
             more = QPushButton("⋯")
             more.setFixedWidth(30)
             more.setMenu(menu)
@@ -348,6 +361,11 @@ class DetailPanel(QWidget):
             g.addWidget(us, row, 2)
             g.addWidget(open_btn, row, 3)
             g.addWidget(more, row, 4)
+            if publine:
+                row += 1
+                pl = label(publine, wrap=True)
+                pl.setStyleSheet("font-size:11px; margin-bottom:4px;")
+                g.addWidget(pl, row, 0, 1, 5)
 
     @staticmethod
     def _open_dir(d):
@@ -426,6 +444,29 @@ ACTION_TEXT = {"status": "status", "assign": "assigned", "note": "note", "create
                "edit": "edited", "open": "opened", "ue_push": "pushed to UE5", "delete": "deleted",
                "version": "versioned up", "cast": "assets added", "uncast": "assets removed",
                "copy": "source copied"}
+
+
+PUBLISH_COLORS = {"ok": "#22c55e", "warning": "#f59e0b", "failed": "#ef4444", "waiting": "#3b82f6"}
+
+
+def publish_line(data, task):
+    """One line of HTML for a task's publish state (from the entity json's "publish" block), or ""."""
+    st = ((data or {}).get("publish") or {}).get(task) or {}
+    if not st:
+        return ""
+    state = st.get("state", "")
+    col = PUBLISH_COLORS.get(state, "#a1a1aa")
+    when = fmt_time(st.get("time", "")) if st.get("time") else ""
+    msg = (st.get("message") or "").replace("<", "&lt;")
+    if state == "failed":
+        text = f"Publish failed: {msg}" + (f" (#{st['version']} still live)" if st.get("version") else "")
+    elif state == "waiting":
+        text = msg or "Waiting"
+    else:
+        text = f"Published #{st.get('version', '?')} · {st.get('user', '')} · {when}"
+        if state == "warning" and msg:
+            text += f" · ⚠ {msg}"
+    return f"<span style='color:{col}'>{text}</span>"
 
 
 def describe_activity(a, short=False):

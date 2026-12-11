@@ -48,7 +48,7 @@ the add-ons into Blender, the plugin into Painter's startup folder and the bridg
 
 ## 2. The rule files every program shares
 
-Four modules hold rules that must be identical everywhere. GM's Screen owns the originals, and
+Six modules hold rules that must be identical everywhere. GM's Screen owns the originals, and
 `gm_screen/tools/sync_shared.py` copies them out. A test and the installer build both fail if a copy differs.
 
 | Module | Original | Copied to | What it holds |
@@ -57,6 +57,8 @@ Four modules hold rules that must be identical everywhere. GM's Screen owns the 
 | `roundtrip.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter as `gms_rt`) | Talking to the other apps: Unreal remote execution, the Blender command port, Painter remote scripting; where an asset lives in Unreal |
 | `levelsync.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge | Level sync data model, Blender<->Unreal unit and axis conversion, the three-way merge |
 | `ue_import.py` | `gmscreen/scripts/` | Game Art Setup, Unreal bridge | The script that runs **inside Unreal** to import an asset (mesh, textures, materials, animations) |
+| `publish.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter) | Where publishes live (`<asset>/Publish/<TASK>`), `publish.json`, writing a publish atomically, the publish state shown on tasks, which task a changed file belongs to |
+| `plastic.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter) | Plastic's `cm`: workspace detection, checkout/lock owner, pending changes, check-in, changesets, the check-in trigger |
 
 Why copies and not one shared install: each host (Blender, Unreal, Painter, the app) has its own Python and its own
 import path, and a user can install any one of them alone. Copying keeps every piece self-contained. The cost is
@@ -241,6 +243,9 @@ the save.
 | `gmscreen/ui/dashboard.py`, `browser.py`, `detail.py`, `devtracker.py`, `shots.py` | The pages: dashboard, asset/environment grid and table, right-hand detail panel, code issues (list and kanban), VFX shots. |
 | `gmscreen/ui/dialogs.py`, `settings_dialog.py`, `first_run.py` | New asset, environment, project and shot dialogs (each shows a review of what will be written), Settings, Mac first-run. |
 | `gmscreen/ui/widgets.py`, `theme.py` | Shared widgets (status pills, thumbnails) and the dark theme. |
+| `gmscreen/core/publisher.py` | Automatic publishing: the Plastic trigger entry (`trigger_main`), the queue and the one-per-computer worker (`worker_main`), catch-up of missed check-ins, `publish_task` (export -> validate -> publish -> Unreal -> check in), the Unreal step from the publish (`update_unreal`, open editor or `UnrealEditor-Cmd`), restoring your Unreal after undone live edits. |
+| `gmscreen/scripts/blender_publish.py` | Runs inside background Blender on a checked-in work file: exports the publish files into a staging folder and validates them. |
+| `gmscreen/ui/publishing.py` | Runs catch-up, the queue and live restore every minute on a worker thread while a Game project in a Plastic workspace is open. |
 | `tools/sync_shared.py` | Copies the shared modules out (section 2). |
 | `installer/build_installer.py` | Builds the Windows installer. It downloads a pinned Python 3.13 and pinned wheels (SHA-256 checked), trims Qt to what is used, checks every DLL import, precompiles, and runs NSIS on `gmscreen.nsi`. |
 | `installer/gmscreen.nsi` | NSIS installer script: per-user install, shortcuts, optional Blender, Painter and Unreal integration, uninstaller. |
@@ -252,7 +257,8 @@ the save.
 |---|---|
 | `__init__.py` | The add-on: the sidebar **Pipeline** panel, New Asset / New Environment, Version Up, statuses, export collections and FBX settings (`export_fbx_collection`, `GAS_OT_export_mesh`, `GAS_OT_export_anims`), Send to Painter, texture reload, background ref copy. |
 | `rt_blender.py` | The round trip inside Blender: the command server and `_drain`, Push to UE5 and Push on Save, adopting Unreal assets, Sync Level with UE5 (gather Blender objects, `ue_call("level_state")`, `levelsync.merge`, review list, apply both ways), the asset library build. |
-| `pipeline_core.py`, `roundtrip.py`, `levelsync.py`, `ue_import.py` | Shared copies. Don't edit them here. |
+| `publish_blender.py` | Publishing inside Blender: Plastic lock on open (read-only notice), linking publishes, swapping your own edited assets in your layouts (save writes the publish path back), the panel's publish line. |
+| `pipeline_core.py`, `roundtrip.py`, `levelsync.py`, `ue_import.py`, `publish.py`, `plastic.py` | Shared copies. Don't edit them here. |
 | `painter/pipeline_bridge.py` | The Painter startup plugin (section 3.3). Creates and bakes projects, exports `T_*` on save, and pushes textures to Unreal. Painter locks the project during save events, so every handler schedules its work for later (`_later`) and retries while the project is locked. |
 
 ### Shot Setup (`blender/shot_setup/`)
@@ -286,6 +292,14 @@ the save.
   Then `level_verify` compares world bounds, and the new base is saved.
 - **New Asset (in GM's Screen).** `dialogs.py` shows the review -> `pipeline_core.create_asset_folders` -> copy refs ->
   `jobs.build_asset_scene` runs background Blender with `blender_setup.py` -> `MDL/<Asset>_MDL_v001.blend`.
+
+- **Check-in -> publish.** Plastic runs `GMScreen --publish-trigger` (`gm_screen.py` -> `publisher.trigger_main`):
+  the changeset goes into `%APPDATA%\GMScreen\publish_queue.json` and a detached `--publish-worker` starts. The worker
+  takes the lock file, asks `cm diff cs:N` which files changed, maps each to (asset, task) with `publish.task_of_path`,
+  and for each runs `publish_task`: background Blender with `blender_publish.py` (or the TEX export folder) ->
+  validation -> `publish.create` (build in `.gms_new_<TASK>`, swap in) -> `update_unreal` (checkout `.uasset`s,
+  `ue_import.py` with the publish's files) -> `plastic.checkin` with a `[GMS publish]` comment, which the trigger
+  ignores.
 
 ## 7. Patterns you will see everywhere
 

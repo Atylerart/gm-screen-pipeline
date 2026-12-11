@@ -3,7 +3,8 @@
     python tools/sync_shared.py [--check]
 
 pipeline_core.py -> Game Art Setup, Shot Setup, Unreal bridge
-roundtrip.py, levelsync.py, ue_import.py -> Game Art Setup (also feeds Painter's gms_rt), Unreal bridge
+roundtrip.py, levelsync.py, ue_import.py, publish.py, plastic.py -> Game Art Setup (also feeds Painter's gms_rt),
+Unreal bridge
 """
 import filecmp
 import os
@@ -16,9 +17,11 @@ CORE = os.path.join(HERE, "gmscreen", "core")
 SRC = {"pipeline_core.py": os.path.join(CORE, "pipeline_core.py"),
        "roundtrip.py": os.path.join(CORE, "roundtrip.py"),
        "levelsync.py": os.path.join(CORE, "levelsync.py"),
-       "ue_import.py": os.path.join(HERE, "gmscreen", "scripts", "ue_import.py")}
+       "ue_import.py": os.path.join(HERE, "gmscreen", "scripts", "ue_import.py"),
+       "publish.py": os.path.join(CORE, "publish.py"),
+       "plastic.py": os.path.join(CORE, "plastic.py")}
 DEST = {os.path.join(BLENDER, "game_art_setup"): list(SRC),
-        os.path.join(BLENDER, "shot_setup"): ["pipeline_core.py"],
+        os.path.join(BLENDER, "shot_setup"): ["pipeline_core.py"],   # VFX: no publishing
         os.path.join(HERE, "gmscreen", "ue_bridge", "gms_bridge"): list(SRC)}
 
 

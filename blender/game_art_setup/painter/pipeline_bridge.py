@@ -27,6 +27,9 @@ v1.2.0: round trip with Unreal. A job with "mode": "open" (Unreal's Edit in Subs
 After the export on save, the textures are pushed to the open Unreal Editor (same texture assets, so material
 instances keep them), when the project allows it (GM's Screen > Settings > Project > Round trip). Needs the
 shared module gms_rt in Painter's python/modules folder (GM's Screen installs it).
+v1.3.0: Plastic locks. Opening a pipeline .spp checks it out (exclusive lock); if someone else has it, a message
+says so and nothing is pushed to Unreal from this Painter. Saves update only YOUR Unreal (live); the team gets
+the textures when you check in, through GM's Screen's publish.
 """
 
 import json
@@ -59,8 +62,12 @@ try:
     from gms_rt import roundtrip as _rt
 except Exception:  # GM's Screen not installed: no push to Unreal
     _rt = None
+try:
+    from gms_rt import plastic as _plastic
+except Exception:  # GM's Screen older than 1.5: no locks
+    _plastic = None
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 CHANNEL = "Pipeline"
 JOB_ENV = "PIPELINE_PAINTER_JOB"
 PIPELINE_DIR = ".pipeline"
@@ -69,7 +76,7 @@ JOB_FILE = "painter_job.json"
 RETRY_MS = 500
 RETRY_MAX = 60          # 60 x 0.5 s = 30 s
 
-_state = {"job": None, "step": None, "actions": [], "export_pending": False}
+_state = {"job": None, "step": None, "actions": [], "export_pending": False, "locked_by": "", "lock_file": ""}
 
 
 def _info(msg):
@@ -221,7 +228,50 @@ def _bring_to_front():
         pass
 
 
+def _check_lock():
+    """Check out the open .spp in Plastic (worker thread), or tell who has it."""
+    if _plastic is None:
+        return
+    try:
+        spp = project.file_path() or ""
+    except Exception:
+        spp = ""
+    _state["locked_by"], _state["lock_file"] = "", spp
+    if not spp or not _plastic.enabled(spp) or os.path.basename(os.path.dirname(spp)).upper() != "TEX":
+        return
+    box = {}
+
+    def work():
+        try:
+            ok, owner, _msg = _plastic.checkout(spp)
+            box["owner"] = "" if ok else (owner or "someone")
+        except Exception as e:
+            box["owner"] = ""
+            _warn(f"Plastic check-out failed: {e}")
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+
+    def poll():
+        if th.is_alive():
+            QtCore.QTimer.singleShot(300, poll)
+            return
+        _state["locked_by"] = box.get("owner", "")
+        if _state["locked_by"]:
+            _message(f"Read only: {_state['locked_by']} is working on this project.\n"
+                     "Your changes can't be checked in, and nothing is pushed to Unreal from here.")
+    QtCore.QTimer.singleShot(300, poll)
+
+
+def _read_only():
+    try:
+        return bool(_state["locked_by"]) and _state["lock_file"] == (project.file_path() or "")
+    except Exception:
+        return False
+
+
 def _on_edition_entered(_e):
+    QtCore.QTimer.singleShot(0, _check_lock)
     step, job = _state.get("step"), _state.get("job")
     _state["step"] = None
     if not job:
@@ -372,7 +422,7 @@ def export_textures(job=None):
 
 def _push_textures(job):
     """Reimport the exported textures in the open Unreal Editor (worker thread; result polled on the UI thread)."""
-    if _rt is None:
+    if _rt is None or _read_only():
         return
     asset_dir = os.path.dirname(os.path.dirname(job["export_dir"]))
     root = job.get("project_root") or ""
@@ -410,12 +460,27 @@ def _push_textures(job):
             else:
                 _warn(f"Push to Unreal failed: {msg}")
         elif res.get("ok"):
-            _info("Textures updated in Unreal")
+            _info("Textures updated in your Unreal (the team gets them when you check in)")
+            _record_live_push(asset_dir)
         else:
             _warn(f"Push to Unreal failed: {res.get('error')}")
         if _state.pop("push_again", False):
             _push_textures(job)
     QtCore.QTimer.singleShot(500, poll)
+
+
+def _record_live_push(asset_dir):
+    """GM's Screen puts your Unreal back to the publish if these changes are undone in Plastic."""
+    if _rt is None or _plastic is None or not _plastic.enabled(asset_dir):
+        return
+    try:
+        p = os.path.join(_rt.app_data_dir(), "live_pushes.json")
+        data = _rt.read_json(p, {}) or {}
+        data[os.path.normpath(asset_dir)] = {"time": datetime.now().astimezone().isoformat(timespec="seconds"),
+                                             "task": "TEX"}
+        _rt.write_json(p, data)
+    except Exception as e:
+        _warn(f"Could not record the live push: {e}")
 
 
 def _update_asset_json(job):

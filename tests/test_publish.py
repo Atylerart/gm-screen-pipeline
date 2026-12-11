@@ -1,0 +1,223 @@
+"""Automatic publishing: publish folder, check-in trigger/queue, locks (fake cm), validation, Unreal step."""
+import json
+import os
+import struct
+import sys
+import zlib
+
+import pytest
+
+import pipeline_core as pc
+from gmscreen.core import plastic, publisher
+from gmscreen.core import publish as pub
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def png(path, w, h):
+    raw = b"".join(b"\x00" + b"\x80\x80\x80" * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)  # noqa
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+@pytest.fixture
+def ws(tmp_path, monkeypatch):
+    """A Plastic workspace (fake cm) holding a game project with one asset."""
+    root = tmp_path / "ws"
+    (root / ".plastic").mkdir(parents=True)
+    wrapper = tmp_path / ("cm.bat" if sys.platform.startswith("win") else "cm")
+    if sys.platform.startswith("win"):
+        wrapper.write_text(f'@"{sys.executable}" "{os.path.join(HERE, "fake_cm.py")}" %*\n')
+    else:
+        wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.join(HERE, "fake_cm.py")}" "$@"\n')
+        wrapper.chmod(0o755)
+    monkeypatch.setenv("GMS_CM", str(wrapper))
+    monkeypatch.setenv("FAKE_CM_USER", "austin")
+    appdata = tmp_path / "appdata"
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(appdata))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    plastic._ws_cache.clear()
+    plastic._me.clear()
+    pc.create_blender_project(str(root), "Demo")
+    os.makedirs(root / ".gmscreen", exist_ok=True)
+    pc.write_json(str(root / ".gmscreen" / "project.json"), {"name": "Demo", "mode": "game"})
+    asset = pc.create_asset_folders(str(root), "Crate", "Prop", "static")
+    return str(root), asset
+
+
+def test_task_of_path(ws):
+    root, asset = ws
+    assert pub.task_of_path(root, os.path.join(asset, "MDL", "Crate_MDL_v003.blend")) == (asset, "MDL")
+    assert pub.task_of_path(root, os.path.join(asset, "TEX", "Export", "T_Crate_BC.png")) == (asset, "TEX")
+    assert pub.task_of_path(root, os.path.join(asset, "Publish", "MDL", "Crate_MDL.blend")) == ("", "")
+    assert pub.task_of_path(root, os.path.join(asset, "asset.json"))[1] == ""
+    assert pub.publish_base(root, asset) == os.path.join(asset, "Publish")
+
+
+def test_create_replaces_one_live_version(ws, tmp_path):
+    root, asset = ws
+    src = tmp_path / "SM_Crate.fbx"
+    src.write_bytes(b"one")
+    r1 = pub.create(root, asset, "MDL", [("SM_Crate.fbx", str(src), "mesh")], user="austin")
+    assert r1["version"] == 1
+    src.write_bytes(b"two")
+    r2 = pub.create(root, asset, "MDL", [("SM_Crate.fbx", str(src), "mesh")], user="austin")
+    assert r2["version"] == 2
+    d = pub.task_dir(root, asset, "MDL")
+    assert sorted(os.listdir(d)) == ["SM_Crate.fbx", "publish.json"]
+    assert open(os.path.join(d, "SM_Crate.fbx"), "rb").read() == b"two"
+    assert not [n for n in os.listdir(os.path.dirname(d)) if n.startswith(".gms_")]   # no leftovers
+    assert pub.published_file(root, asset, "MDL", role="mesh") == os.path.join(d, "SM_Crate.fbx")
+
+
+def test_texture_validation(tmp_path):
+    png(str(tmp_path / "T_A_BC.png"), 64, 64)
+    png(str(tmp_path / "T_A_N.png"), 60, 64)
+    v = publisher.validate_textures({"A": {"BC": str(tmp_path / "T_A_BC.png"), "N": str(tmp_path / "T_A_N.png")}})
+    assert any("power of two" in e for e in v["errors"])
+    assert any("ORM" in w for w in v["warnings"])
+    assert publisher.image_size(str(tmp_path / "T_A_BC.png")) == (64, 64)
+
+
+def test_trigger_queue_and_tex_publish(ws, monkeypatch):
+    root, asset = ws
+    for m in ("BC", "N", "ORM"):
+        png(os.path.join(asset, "TEX", "Export", f"T_Crate_{m}.png"), 32, 32)
+    # The artist checks in the textures (cs:1); Plastic runs the trigger.
+    cs = plastic.checkin([os.path.join(asset, "TEX")], "Crate textures")
+    assert cs == 1
+    spawned = []
+    monkeypatch.setattr(publisher, "spawn_worker", lambda: spawned.append(1) or True)
+    publisher.trigger_main("", {"PLASTIC_CHANGESET": "cs:1@rep:test@repserver:local",
+                                "PLASTIC_COMMENT": "Crate textures", "PLASTIC_WKSPACE_PATH": root})
+    assert spawned and len(publisher.queue()) == 1
+    # Our own publish check-ins never queue again
+    publisher.trigger_main("", {"PLASTIC_CHANGESET": "cs:9", "PLASTIC_COMMENT": pub.COMMENT_TAG + " x",
+                                "PLASTIC_WKSPACE_PATH": root})
+    assert len(publisher.queue()) == 1
+    ue_calls = []
+    monkeypatch.setattr(publisher, "update_unreal", lambda *a, **k: ue_calls.append(a[2]) or (True, [], ""))
+    assert publisher.worker_main(settings={"blender_exe": "", "ue_editor_exe": ""}) == 1
+    assert publisher.queue() == []
+    rec = pub.record(root, asset, "TEX")
+    assert rec and rec["changeset"] == 1 and rec["comment"] == "Crate textures"
+    assert sorted(f["name"] for f in rec["files"]) == ["T_Crate_BC.png", "T_Crate_N.png", "T_Crate_ORM.png"]
+    assert ue_calls == ["TEX"]
+    assert pub.state(asset, "TEX")["state"] == "ok"
+    # The publish was checked in as its own tagged changeset
+    st = json.load(open(os.path.join(root, ".plastic", "fake.json")))
+    assert st["changesets"][-1]["comment"].startswith(pub.COMMENT_TAG + " Crate TEX #1 from cs:1")
+    assert any("Publish" in p for p in st["changesets"][-1]["paths"])
+
+
+def test_failed_validation_keeps_previous(ws, monkeypatch):
+    root, asset = ws
+    for m in ("BC", "N", "ORM"):
+        png(os.path.join(asset, "TEX", "Export", f"T_Crate_{m}.png"), 32, 32)
+    monkeypatch.setattr(publisher, "update_unreal", lambda *a, **k: (True, [], ""))
+    publisher.publish_task(root, asset, "TEX", None)
+    assert pub.current_version(root, asset, "TEX") == 1
+    png(os.path.join(asset, "TEX", "Export", "T_Crate_BC.png"), 30, 32)       # broken
+    res = publisher.publish_task(root, asset, "TEX", None)
+    assert not res["ok"]
+    assert pub.current_version(root, asset, "TEX") == 1                        # old publish stays live
+    st = pub.state(asset, "TEX")
+    assert st["state"] == "failed" and "power of two" in st["message"] and st["version"] == 1
+
+
+def test_locks(ws, monkeypatch):
+    root, asset = ws
+    f = os.path.join(asset, "MDL", "Crate_MDL_v001.blend")
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    open(f, "wb").write(b"x")
+    assert plastic.checkout(f)[0]
+    monkeypatch.setenv("FAKE_CM_USER", "jordan")
+    plastic._me.clear()
+    ok, owner, _ = plastic.checkout(f)
+    assert not ok and owner == "austin"
+    assert plastic.lock_owner(f) == "austin"
+
+
+def test_unreal_waits_on_lock(ws, tmp_path, monkeypatch):
+    root, asset = ws
+    up = tmp_path / "ue"                       # Unreal project inside the same workspace
+    up = os.path.join(root, "UE")
+    os.makedirs(os.path.join(up, "Content", "Demo", "Prop", "Crate"))
+    uproject = os.path.join(up, "Demo.uproject")
+    open(uproject, "w").write("{}")
+    uasset = os.path.join(up, "Content", "Demo", "Prop", "Crate", "SM_Crate.uasset")
+    open(uasset, "wb").write(b"u")
+    monkeypatch.setattr(publisher.rt, "uproject_for_root", lambda r: uproject)
+    monkeypatch.setattr(publisher.rt, "content_root", lambda r: "/Game/Demo")
+    src = tmp_path / "SM_Crate.fbx"
+    src.write_bytes(b"m")
+    pub.create(root, asset, "MDL", [("SM_Crate.fbx", str(src), "mesh")])
+    monkeypatch.setenv("FAKE_CM_USER", "jordan")
+    plastic._me.clear()
+    assert plastic.checkout(uasset)[0]           # Jordan is editing the mesh asset in Unreal
+    monkeypatch.setenv("FAKE_CM_USER", "austin")
+    plastic._me.clear()
+    called = []
+    monkeypatch.setattr(publisher.rt, "run_in_ue", lambda *a, **k: called.append(1) or (True, []))
+    ok, paths, msg = publisher.update_unreal(root, asset, "MDL", {"ue_editor_exe": "x"})
+    assert not ok and msg.startswith("Waiting on jordan") and not called
+    # Jordan checks in: now it goes through (in the open editor)
+    monkeypatch.setenv("FAKE_CM_USER", "jordan")
+    plastic._me.clear()
+    plastic.undo([uasset])
+    monkeypatch.setenv("FAKE_CM_USER", "austin")
+    plastic._me.clear()
+    monkeypatch.setattr(publisher.rt, "run_in_ue",
+                        lambda code, *a, **k: called.append(code) or (True, ['GMS_UE_RESULT {"ok": true}']))
+    ok, paths, msg = publisher.update_unreal(root, asset, "MDL", {"ue_editor_exe": "x"})
+    assert ok and paths and not msg
+    assert os.path.join(asset, "Publish", "MDL", "SM_Crate.fbx").replace("\\", "\\\\") in called[-1] or \
+        "SM_Crate.fbx" in called[-1]
+
+
+def test_catch_up(ws, monkeypatch):
+    root, asset = ws
+    assert publisher.catch_up(root) == 0          # first look: remembers where it is
+    png(os.path.join(asset, "TEX", "Export", "T_Crate_BC.png"), 32, 32)
+    plastic.checkin([os.path.join(asset, "TEX")], "tex")
+    assert publisher.catch_up(root) == 1
+    assert publisher.catch_up(root) == 0          # not twice
+    assert publisher.queue()[0]["changeset"] == 1
+
+
+def test_trigger_command():
+    cmd = plastic.trigger_command([r"C:\Program Files\GMScreen\GMScreen.exe"])
+    assert cmd == r'"C:\Program Files\GMScreen\GMScreen.exe" --publish-trigger'
+
+
+def test_live_push_undone_restores_publish(ws, tmp_path, monkeypatch):
+    root, asset = ws
+    up = os.path.join(root, "UE")
+    content = os.path.join(up, "Content", "Demo", "Prop", "Crate")
+    os.makedirs(content)
+    uproject = os.path.join(up, "Demo.uproject")
+    open(uproject, "w").write("{}")
+    monkeypatch.setattr(publisher.rt, "uproject_for_root", lambda r: uproject)
+    monkeypatch.setattr(publisher.rt, "content_root", lambda r: "/Game/Demo")
+    src = tmp_path / "SM_Crate.fbx"
+    src.write_bytes(b"m")
+    pub.create(root, asset, "MDL", [("SM_Crate.fbx", str(src), "mesh")])
+    # Austin edits MDL (checked out) and his Blender pushed it live to his Unreal
+    mdl = os.path.join(asset, "MDL", "Crate_MDL_v001.blend")
+    open(mdl, "wb").write(b"x")
+    plastic.checkout(mdl)
+    pc.write_json(os.path.join(publisher.rt.app_data_dir(), publisher.LIVE_FILE),
+                  {asset: {"time": pc.now_iso(), "task": "MDL"}})
+    calls = []
+    monkeypatch.setattr(publisher.rt, "run_in_ue", lambda code, *a, **k: calls.append(code) or (True, []))
+    assert publisher.restore_reverted(None) == 0 and not calls          # still editing: stays live
+    plastic.undo([os.path.join(asset, "MDL")])                         # he abandons the change
+    os.remove(mdl)
+    assert publisher.restore_reverted(None) == 1 and calls            # Unreal gets the publish back
+    assert "Publish" in calls[0]
+    assert publisher.live_pushes() == {}

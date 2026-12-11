@@ -158,6 +158,9 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(self._poll_ms)
+        from .publishing import PublishService
+        self.publishing = PublishService(settings, self)
+        self.publishing.changed.connect(lambda: self.project and self.scanner.scan(self.project))
 
         last = settings["last_project"]
         if last and os.path.isdir(last) and os.path.isfile(os.path.join(last, ".gmscreen", "project.json")):
@@ -312,6 +315,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME}  ·  {p.name}" + ("  ·  VFX" if p.vfx else ""))
         self._fill_sidebar(p.mode)
         self._mode_actions(p.mode)
+        self.publishing.set_project(p)
         self.sidebar.setEnabled(True)
         self._last_full = 0.0
         self._apply_ui()                      # empty pages until the first read arrives
@@ -540,12 +544,67 @@ class MainWindow(QMainWindow):
             self.shot_detail.show_obj(p, cur)
 
     def _checkout(self, path):
+        """Game projects in a Plastic workspace: opening a work file checks it out (takes the lock). Someone
+        else's lock -> offer a read-only look."""
+        from ..core import plastic
+        game = self.project is not None and not self.project.vfx
+        if game and plastic.enabled(path):
+            ok, owner, msg = plastic.checkout(path)
+            if ok:
+                return True
+            if owner:
+                return QMessageBox.question(
+                    self, "Locked", f"{owner} is working on {os.path.basename(path)}.\n\nOpen it read-only? "
+                    "Your changes could not be checked in.") == QMessageBox.Yes
+            return QMessageBox.question(self, "Plastic SCM", f"Checkout failed:\n{msg}\n\nOpen anyway?") == \
+                QMessageBox.Yes
         if not self.settings["plastic_checkout_on_open"]:
             return True
         ok, msg = launch.plastic_checkout(path)
         if ok:
             return True
         return QMessageBox.question(self, "Plastic SCM", f"Checkout failed:\n{msg}\n\nOpen anyway?") == QMessageBox.Yes
+
+    def update_unreal_from_publish(self, e, task):
+        """Task menu: reimport the shared Unreal assets from the publish (after "waiting on <name>")."""
+        from ..core import publisher
+        root, d, settings = self.project.root, e.dir, self.settings
+
+        def fn(log, _cancelled):
+            publisher._sinks.append(log)
+            try:
+                msg = publisher.update_unreal_now(root, d, task, settings)
+            finally:
+                publisher._sinks.remove(log)
+            log(msg)
+            return msg
+        dlg = JobDialog(f"Update Unreal: {e.name}", fn, self)
+        dlg.exec()
+        self._after_change(e.key)
+
+    def publish_now(self, e, task):
+        """Task menu: publish what is checked in now (same as a check-in would)."""
+        from ..core import plastic, publisher
+        if plastic.enabled(e.dir) and plastic.has_pending(e.task_dir(task)):
+            QMessageBox.information(self, "Publish", f"{e.name} {task} has changes that are not checked in.\n\n"
+                                    "Check them in: that publishes them. (Publishing them from here would share "
+                                    "work the team has not got in Plastic.)")
+            return
+
+        root, settings = self.project.root, self.settings
+
+        def fn(log, _cancelled):
+            publisher._sinks.append(log)
+            try:
+                res = publisher.publish_task(root, e.dir, task, settings, comment="Published from GM's Screen")
+            finally:
+                publisher._sinks.remove(log)
+            msg = res.get("message") or ("Published." if res.get("ok") else "Not published (see the task).")
+            log(msg)
+            return res
+        dlg = JobDialog(f"Publish {e.name} {task}", fn, self)
+        dlg.exec()
+        self._after_change(e.key)
 
     def open_file(self, path, entity=None, task=None):
         if not self._checkout(path):

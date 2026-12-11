@@ -12,6 +12,24 @@ Details for each release are in `gm_screen/README.md` (Changelog section) and th
 - `docs/WALKTHROUGH.md`: what each file does, how the apps talk to each other, a Push to UE5 trace.
 - `tests/`: shared-module sync, compile check, version check, naming rules, transform round trip.
 
+## [1.5.0] - 2026-12-09
+Game Art Setup 1.4.0, Shot Setup 1.1.1, Painter plugin 1.3.0, Unreal bridge 1.0.0, pipeline_core CORE_VERSION 3.
+### Added
+- Automatic publishing (Game projects): a Plastic check-in publishes the work file to `<asset>/Publish/<TASK>/`
+  (one live version, `publish.json`, validation), updates the shared Unreal assets from it (open editor or
+  `UnrealEditor-Cmd`) and checks it all in. Plastic after-clientcheckin trigger (`GMScreen --publish-trigger`) plus a
+  catch-up while GM's Screen is open. `core/publish.py`, `core/plastic.py` (shared), `core/publisher.py`,
+  `scripts/blender_publish.py`.
+- Plastic locks: opening a work file in GM's Screen, Blender or Painter checks it out; others see "locked by <name>" and
+  get a read-only copy.
+- Live mode: saves update only your own Unreal and your own layouts; undoing in Plastic restores the publish.
+- GM's Screen: publish state per task, Update Unreal from the publish, Publish the checked-in version now, Settings >
+  Project > Publishing (trigger install, lock rule help).
+### Changed
+- Link Asset and the Blender asset library link published files instead of work files.
+- Push on Save is now "Live in Unreal" and on by default; it is silent when Unreal is not open.
+- VFX projects are unchanged (no publishing).
+
 ## [1.4.1] - 2026-12-09
 Game Art Setup 1.3.1, Shot Setup 1.1.1, Painter plugin 1.2.0, Unreal bridge 1.0.0, pipeline_core CORE_VERSION 3.
 ### Fixed
