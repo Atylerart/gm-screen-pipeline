@@ -4,7 +4,7 @@ import webbrowser
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
 from ..core import plastic, vcs
@@ -12,9 +12,10 @@ from .widgets import Job, JobDialog
 
 
 class VcsDialog(QDialog):
-    def __init__(self, project, parent=None):
+    def __init__(self, project, parent=None, settings=None):
         super().__init__(parent)
         self.project = project
+        self.settings = settings
         self.setWindowTitle("Connect to version control")
         self.resize(640, 520)
         self._jobs = []
@@ -63,10 +64,15 @@ class VcsDialog(QDialog):
         cw.setLayout(row)
         row.setContentsMargins(0, 0, 0, 0)
         f.addRow("Client:", cw)
-        self.server = QLineEdit()
-        self.server.setPlaceholderText("e.g. myorganization@cloud, or myserver:8087")
-        self.server.setToolTip("Your Plastic server. For Unity Cloud it is <organization>@cloud. Filled in from "
-                               "your Plastic client when it is set up.")
+        self.server = QComboBox()
+        self.server.setEditable(True)
+        self.server.setInsertPolicy(QComboBox.NoInsert)
+        self.server.lineEdit().setPlaceholderText("e.g. myorganization@cloud, or myserver:8087")
+        self.server.setToolTip("Your Plastic server. For Unity Cloud it is <organization>@cloud.\n"
+                               "The list holds every organization/server your Plastic client knows (old ones too).\n"
+                               "Not in the list? Type it, then click List repositories.")
+        self.server.activated.connect(lambda _i: self._load_repos())
+        self.server.lineEdit().returnPressed.connect(self._load_repos)
         load = QPushButton("List repositories")
         load.setToolTip("Read the repositories on this server")
         load.clicked.connect(self._load_repos)
@@ -77,6 +83,12 @@ class VcsDialog(QDialog):
         sw = QWidget()
         sw.setLayout(srow)
         f.addRow("Server:", sw)
+        manage = QPushButton("Remove an old organization…")
+        manage.setFlat(True)
+        manage.setToolTip("Delete a connection profile you no longer use from your Plastic client, so it stops "
+                          "showing up here and in Plastic")
+        manage.clicked.connect(self._remove_profile)
+        f.addRow("", manage)
         self.repo = QComboBox()
         self.repo.setToolTip("The repository this project goes into. Pick an empty one or make a new one.")
         new = QPushButton("New repository…")
@@ -157,23 +169,61 @@ class VcsDialog(QDialog):
         self.get_client.hide()
         self.client.setText("Installed. Checking your sign-in…")
 
+        remembered = list((self.settings["vcs_servers"] if self.settings else None) or [])
+
         def got(res):
-            me, server = res if isinstance(res, tuple) else ("", "")
+            me, servers = res if isinstance(res, tuple) else ("", [])
             self.client.setText(f"Installed. Signed in as <b>{me}</b>." if me else
                                 "<b style='color:#f59e0b'>Installed, but not signed in.</b> Open Plastic, sign in "
                                 "once, then click Check again.")
-            if server and not self.server.text().strip():
-                self.server.setText(server)
+            typed = self.server.currentText().strip()
+            self.server.clear()
+            self.server.addItems(servers)
+            if typed:
+                self.server.setCurrentText(typed)
+            elif len(servers) == 1:
+                self.server.setCurrentIndex(0)
                 self._load_repos()
-        self._bg(lambda: (plastic.whoami(), prov.default_server()), got)
+            else:                         # several (or none): let the person choose, never assume
+                self.server.setCurrentIndex(-1)
+                self.server.lineEdit().setPlaceholderText("Choose your organization/server, or type it")
+        self._bg(lambda: (plastic.whoami(), prov.servers(remembered)), got)
         if ws:
             self.connected.setText(f"<b>Already connected.</b> This folder is the Plastic workspace {ws}. "
                                    "Click Connect to keep it.")
             self.checkin.hide()
         self._update_go()
 
+    def _remove_profile(self):
+        prov = vcs.provider("plastic")
+        profs = prov.profiles()
+        if not profs:
+            QMessageBox.information(self, "Plastic", "No connection profiles were found (or cm could not list "
+                                    "them). In Plastic: Preferences > Connection profiles.")
+            return
+        labels = [f"{srv}  ({user})" if user else srv for _i, _n, srv, user in profs]
+        choice, ok = QInputDialog.getItem(self, "Remove an old organization",
+                                          "Connection profile to remove from your Plastic client:", labels, 0, False)
+        if not ok:
+            return
+        _idx, name, srv, _user = profs[labels.index(choice)]
+        if QMessageBox.question(self, "Remove", f"Remove {srv} from your Plastic client?\n\nNothing on the server "
+                                "is deleted; you can add it again by signing in to it.") != QMessageBox.Yes:
+            return
+        try:
+            prov.remove_profile(name)
+        except plastic.PlasticError as e:
+            QMessageBox.warning(self, "Plastic", f"Could not remove it:\n{e}\n\nIn Plastic: Preferences > "
+                                "Connection profiles.")
+            return
+        if self.settings:
+            self.settings["vcs_servers"] = [s for s in (self.settings["vcs_servers"] or []) if s != srv]
+        if self.server.currentText().strip() == srv:
+            self.server.setCurrentText("")
+        self._plastic_state()
+
     def _load_repos(self):
-        server = self.server.text().strip()
+        server = self.server.currentText().strip()
         self.repo.clear()
         self.repo.addItem("Loading…")
         self.repo.setEnabled(False)
@@ -190,7 +240,7 @@ class VcsDialog(QDialog):
         self._bg(lambda: vcs.provider("plastic").list_repos(server), got)
 
     def _new_repo(self):
-        server = self.server.text().strip()
+        server = self.server.currentText().strip()
         base = os.path.basename(os.path.normpath(self.project.root))
         name, ok = QInputDialog.getText(self, "New repository",
                                         f"Name of the new repository on {server or 'the default server'}:",
@@ -233,6 +283,9 @@ class VcsDialog(QDialog):
                     "Connect anyway?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
                 return
         do_ci = self.checkin.isChecked()
+        server = self.server.currentText().strip()
+        if self.settings and server:
+            self.settings["vcs_servers"] = [server] + [s for s in (self.settings["vcs_servers"] or []) if s != server]
         def work(log, _cancelled):
             msg = prov.connect(root, spec, log, check_in=do_ci)
             log(msg)

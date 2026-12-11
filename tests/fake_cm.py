@@ -55,6 +55,19 @@ def main(argv):
         print(me)
         return 0
     server_file = os.environ.get("FAKE_CM_SERVER", "")
+    if cmd == "profile":
+        srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else {}
+        profs = srv.get("profiles", [])
+        if args and args[0] in ("delete", "rm"):
+            name = args[1].split("=", 1)[-1]
+            srv["profiles"] = [p for p in profs if p["name"] != name]
+            json.dump(srv, open(server_file, "w"))
+            return 0
+        fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--format=")), "{server}")
+        for i, p in enumerate(profs):
+            print(fmt.replace("{index}", str(i)).replace("{name}", p["name"]).replace("{server}", p["server"])
+                  .replace("{user}", p.get("user", "")))
+        return 0
     if cmd in ("repo", "wk") or (cmd == "find" and "repository" in args):
         srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else \
             {"server": "testorg@cloud", "repos": {}}

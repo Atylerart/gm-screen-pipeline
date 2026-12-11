@@ -338,8 +338,15 @@ def test_connect_version_control(ws, tmp_path, monkeypatch):
     assert rows["vcs"]["ok"] is False and rows["vcs"]["fix"] == "vcs"
     prov = vcs.provider("plastic")
     assert prov.default_server() == ""                       # no repos yet
-    spec = prov.create_repo("testorg@cloud", "Demo")
-    assert spec in prov.list_repos("testorg@cloud")
+    import json
+    json.dump({"server": "neworg@cloud", "repos": {}, "profiles": [
+        {"name": "old_profile", "server": "oldorg@cloud", "user": "a"},
+        {"name": "new_profile", "server": "neworg@cloud", "user": "a"}]}, open(tmp_path / "server.json", "w"))
+    assert prov.servers(["mine@cloud"]) == ["mine@cloud", "oldorg@cloud", "neworg@cloud"]
+    prov.remove_profile("old_profile")
+    assert prov.servers() == ["neworg@cloud"]
+    spec = prov.create_repo("neworg@cloud", "Demo")
+    assert spec in prov.list_repos("neworg@cloud")
     assert prov.repo_has_content(spec) is False
     msg = prov.connect(root, spec, log=lambda *_: None)
     assert "changeset 1" in msg

@@ -1719,7 +1719,7 @@ class MainWindow(QMainWindow):
             (QMessageBox.information if ok else QMessageBox.warning)(par, "Publish on check-in", msg)
         elif fix == "vcs" and p:
             from .vcs_dialog import VcsDialog
-            if VcsDialog(p, par).exec():
+            if VcsDialog(p, par, self.settings).exec():
                 self.publishing.set_project(p)
                 self.team.set_project(p)
                 self.refresh()

@@ -43,6 +43,37 @@ class PlasticProvider:
             return ""
         return next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
 
+    def servers(self, remembered=()):
+        """Every server/organization this PC knows: the ones you used before (first), the client's connection
+        profiles (cm profile list) and the client's default server. Old organizations show up too; remove them
+        in Plastic (Preferences > Connection profiles) or with remove_profile()."""
+        out = [s for s in remembered if s]
+        try:
+            txt = plastic._ok(["profile", "list", "--format={server}"], timeout=30)
+            out += [ln.strip() for ln in txt.splitlines() if ln.strip()]
+        except plastic.PlasticError:
+            pass
+        d = self.default_server()
+        if d:
+            out.append(d)
+        seen, res = set(), []
+        for s in out:
+            if s.lower() not in seen:
+                seen.add(s.lower())
+                res.append(s)
+        return res
+
+    def profiles(self):
+        """[(index, name, server, user)] of the client's connection profiles."""
+        try:
+            txt = plastic._ok(["profile", "list", "--format={index}#~#{name}#~#{server}#~#{user}"], timeout=30)
+        except plastic.PlasticError:
+            return []
+        return [tuple(ln.split("#~#")) for ln in txt.splitlines() if ln.count("#~#") == 3]
+
+    def remove_profile(self, name):
+        plastic._ok(["profile", "delete", f"--name={name}"], timeout=30)
+
     def list_repos(self, server=""):
         """[repo spec "name@server"] on server (the client's default server when empty)."""
         args = ["repo", "ls"] + ([server] if server else []) + ["--format={repname}@{repserver}"]
