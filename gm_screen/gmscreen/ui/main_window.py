@@ -1652,7 +1652,7 @@ class MainWindow(QMainWindow):
         box.exec()
 
     # ------------------------------------------------------------------ setup check
-    def setup_check(self, show=False):
+    def setup_check(self, show=False, dialog=None, auto_open=True):
         """Check this PC's setup for the open project in the background. show=True: always open the dialog;
         otherwise it opens only when your name is not set yet, and other problems become a notice."""
         from ..core import setupcheck
@@ -1665,11 +1665,19 @@ class MainWindow(QMainWindow):
             if not isinstance(rows, list) or project is not self.project:
                 return
             bad = setupcheck.problems(rows)
+            if not bad:
+                self.notices.remove_key("setup")
             need_name = any(r["id"] == "name" and not r["ok"] for r in rows)
             unattended = os.environ.get("GMS_SELFTEST") or os.environ.get("GMS_NO_SETUP_CHECK")
-            if show or (need_name and not unattended):
+            if dialog is not None:                # an open setup check window: update it in place
+                try:
+                    dialog.set_rows(rows)
+                except RuntimeError:              # closed meanwhile
+                    pass
+            elif show or (need_name and not unattended and auto_open):
                 from .setup_dialog import SetupCheckDialog
                 SetupCheckDialog(self, rows).exec()
+                self.setup_check(auto_open=False)  # refresh the notice with the result
             elif bad:
                 self.notices.show_notice(
                     f"Setup: {len(bad)} thing{'s' if len(bad) != 1 else ''} to fix on this PC ("
@@ -1680,13 +1688,16 @@ class MainWindow(QMainWindow):
                 self.notices.remove_key("setup")
         self.jobs.run("Checking setup", work, on_done=done, quiet=True)
 
-    def setup_fix(self, fix):
+    def setup_fix(self, fix, parent=None):
+        """Run one Fix from the setup check. parent: the setup check window, so dialogs open on top of it.
+        The caller checks again afterwards."""
         from ..core import plastic, publisher
         p = self.project
+        par = parent or self
         if fix == "name" and p:
             u = p.users.get(p.user_id) or {}
             name, ok = QInputDialog.getText(
-                self, "Your name", "Your name as the team should see it (on statuses, notes, assignments):",
+                par, "Your name", "Your name as the team should see it (on statuses, notes, assignments):",
                 text=u.get("name", ""))
             if ok and name.strip():
                 u["name"] = name.strip()
@@ -1696,23 +1707,24 @@ class MainWindow(QMainWindow):
                 p.save_users()
                 self.refresh()
         elif fix.startswith("settings:"):
-            self.open_settings(focus=fix.split(":", 1)[1])
+            self.open_settings(focus=fix.split(":", 1)[1], parent=par)
         elif fix == "install":
             from .first_run import install_all
-            install_all(self.settings, self)
+            install_all(self.settings, par)
         elif fix == "ue_setup":
-            self.open_settings(focus="uproject")
+            self.open_settings(focus="uproject", parent=par)
         elif fix == "trigger" and p:
             ws = plastic.workspace_root(p.root)
             ok, msg = plastic.install_trigger(publisher.app_command(), ws)
-            (QMessageBox.information if ok else QMessageBox.warning)(self, "Publish on check-in", msg)
+            (QMessageBox.information if ok else QMessageBox.warning)(par, "Publish on check-in", msg)
         elif fix == "locks":
             from .settings_dialog import LOCK_RULES_HELP
-            QMessageBox.information(self, "Lock rules", LOCK_RULES_HELP)
-        self.setup_check()
+            QMessageBox.information(par, "Lock rules", LOCK_RULES_HELP)
+        if parent is None:
+            self.setup_check()
 
-    def open_settings(self, focus=None):
-        dlg = SettingsDialog(self.settings, self.project, self, focus=focus)
+    def open_settings(self, focus=None, parent=None):
+        dlg = SettingsDialog(self.settings, self.project, parent or self, focus=focus)
         if dlg.exec():
             self.refresh()
             req = getattr(dlg, "layout_request", None)

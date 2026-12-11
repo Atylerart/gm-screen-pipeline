@@ -11,18 +11,39 @@ LEVEL_TIP = {"required": "Needed: parts of the pipeline don't work without it.",
 
 
 class SetupCheckDialog(QDialog):
+    """Stays open while you fix things: each Fix runs, then every check runs again and the rows update in place.
+    Closes only with Done."""
+
     def __init__(self, main, rows, parent=None):
         super().__init__(parent or main)
         self.main = main
         self.setWindowTitle("Setup check")
         self.resize(820, 560)
         lay = QVBoxLayout(self)
+        self.head = QLabel()
+        self.head.setWordWrap(True)
+        lay.addWidget(self.head)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        lay.addWidget(self.scroll, 1)
+        bb = QDialogButtonBox()
+        self.again = bb.addButton("Check again", QDialogButtonBox.ActionRole)
+        self.again.setToolTip("Run every check again (after you installed or set something outside GM's Screen)")
+        self.again.clicked.connect(self.recheck)
+        done = bb.addButton("Done", QDialogButtonBox.AcceptRole)
+        done.setToolTip("Close the setup check. You can open it again from Help > Setup check.")
+        done.clicked.connect(self.accept)
+        lay.addWidget(bb)
+        self.set_rows(rows)
+
+    def set_rows(self, rows):
+        self.again.setEnabled(True)
         bad = [r for r in rows if not r["ok"] and r["level"] == "required"]
-        head = QLabel(("<b>All set.</b> Everything this project needs is in place on this PC." if not bad else
-                       f"<b>{len(bad)} thing{'s' if len(bad) != 1 else ''} to fix</b> before everything works. "
-                       "Click the button on each row; GM's Screen does the rest."))
-        head.setWordWrap(True)
-        lay.addWidget(head)
+        self.head.setText("<b>All set.</b> Everything this project needs is in place on this PC. Click Done."
+                          if not bad else
+                          f"<b>{len(bad)} thing{'s' if len(bad) != 1 else ''} to fix</b> before everything works. "
+                          "Click the button on each row; this window stays open and updates as you go.")
         body = QWidget()
         g = QGridLayout(body)
         g.setColumnStretch(1, 1)
@@ -43,25 +64,17 @@ class SetupCheckDialog(QDialog):
                 b = QPushButton(r["fix_text"] if not r["ok"] or r["level"] == "info" else "Change")
                 if not r["ok"] and r["level"] == "required":
                     b.setObjectName("Primary")
-                b.setToolTip("Fix this now")
+                b.setToolTip("Fix this now. This window stays open and checks again afterwards.")
                 b.clicked.connect(lambda _=False, fix=r["fix"]: self._fix(fix))
                 g.addWidget(b, i, 2, Qt.AlignTop)
-            line = QFrame()
-            line.setFrameShape(QFrame.HLine)
-            line.setStyleSheet("color:#2a2a30;")
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setWidget(body)
-        lay.addWidget(scroll, 1)
-        bb = QDialogButtonBox()
-        again = bb.addButton("Check again", QDialogButtonBox.ActionRole)
-        again.setToolTip("Run every check again (after you installed or set something)")
-        again.clicked.connect(lambda: (self.accept(), self.main.setup_check(show=True)))
-        close = bb.addButton("Close", QDialogButtonBox.RejectRole)
-        close.clicked.connect(self.reject)
-        lay.addWidget(bb)
+        g.setRowStretch(len(rows), 1)
+        self.scroll.setWidget(body)
+
+    def recheck(self):
+        self.again.setEnabled(False)
+        self.head.setText("Checking again…")
+        self.main.setup_check(show=True, dialog=self)
 
     def _fix(self, fix):
-        self.accept()
-        self.main.setup_fix(fix)
+        self.main.setup_fix(fix, parent=self)
+        self.recheck()
