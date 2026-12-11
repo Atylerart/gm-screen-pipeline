@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import textwrap
 import time
 import urllib.request
 from datetime import datetime, timezone
@@ -74,7 +75,7 @@ TASK_DIRS = pc.TASK_DIRS
 CATEGORIES = pc.CATEGORIES
 
 # The 8 statuses (ShotGrid set + Kitsu Retake), shared with GM's Screen.
-TASK_STATUSES = [(sid, label, "") for sid, label, _code, _col in pc.STATUSES]
+TASK_STATUSES = [(sid, label, pc.STATUS_HELP.get(sid, "")) for sid, label, _code, _col in pc.STATUSES]
 
 TEXTURE_SIZES = [(str(s), str(s), "") for s in pc.TEXTURE_SIZES]
 TEXEL_DENSITY_TARGET = pc.TEXEL_DENSITY_TARGET
@@ -863,15 +864,20 @@ def painter_remote(script, timeout=2.0):
 
 
 def launch_painter(job_path):
-    p = prefs()
-    exe = bpy.path.abspath(p.painter_exe) if p and p.painter_exe else PAINTER_EXE_DEFAULT
-    if not os.path.isfile(exe):
-        from . import roundtrip as rt
-        exe = rt.tool("painter_exe") or exe      # the path set in GM's Screen
     from . import roundtrip as rt
-    exe = rt.app_binary(exe)                     # macOS: .app bundle -> its executable
-    if not os.path.isfile(exe):
-        raise OSError(f"Painter not found: {exe} (set it in the add-on preferences)")
+    p = prefs()
+    # One place to set it: GM's Screen > Settings. The add-on preference is only an override for people
+    # who use the add-on without GM's Screen.
+    candidates = [rt.tool("painter_exe"), bpy.path.abspath(p.painter_exe) if p and p.painter_exe else "",
+                  PAINTER_EXE_DEFAULT]
+    exe = ""
+    for c in candidates:
+        if c and os.path.isfile(rt.app_binary(c)):
+            exe = rt.app_binary(c)
+            break
+    if not exe:
+        raise OSError("Substance Painter was not found. Set its path in GM's Screen > Settings > Applications "
+                      "(or in this add-on's preferences if you don't use GM's Screen).")
     env = dict(os.environ)
     env["PIPELINE_PAINTER_JOB"] = job_path
     kwargs = {}
@@ -1970,68 +1976,154 @@ class GAS_OT_preview_look(bpy.types.Operator):
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+_team_cache = {}
+
+
+def team_info(entity_dir, task, max_age=3.0):
+    """Status / assignee / latest note from GM's Screen (cached: the panel redraws often, drives can be slow)."""
+    key = (entity_dir, task)
+    hit = _team_cache.get(key)
+    if hit and time.monotonic() - hit[0] < max_age:
+        return hit[1]
+    root = find_project_root(entity_dir) or os.path.dirname(os.path.dirname(os.path.dirname(entity_dir)))
+    info = pc.team_info(root, entity_dir, task)
+    _team_cache.clear()
+    _team_cache[key] = (time.monotonic(), info)
+    return info
+
+
+_mode_cache = {}
+
+
+def project_mode_of_open_file():
+    """"game", "vfx" or None (not in a GM's Screen project / nothing saved yet). Cached per folder."""
+    path = bpy.data.filepath
+    root = find_project_root(os.path.dirname(path)) if path else active_project_root()[0]
+    if not root:
+        return None
+    hit = _mode_cache.get(root)
+    if hit and time.monotonic() - hit[0] < 10.0:
+        return hit[1]
+    mode = pc.project_mode(root)
+    _mode_cache[root] = (time.monotonic(), mode)
+    return mode
+
+
+def draw_team(layout, entity_dir, task):
+    """"Status · Assigned to" and the latest note for the open task (what GM's Screen shows)."""
+    if not task:
+        return
+    info = team_info(entity_dir, task)
+    labels = dict((k, v) for k, v, _ in TASK_STATUSES)
+    col = layout.column(align=True)
+    r = col.row(align=True)
+    st = info.get("status") or "not_started"
+    r.label(text=f"{pc.TASK_LABELS.get(task, task)} (this file)", icon="FILE_BLEND")
+    r.operator_menu_enum("gameart.set_status", "status", text=labels.get(st, st)).task = task
+    col.label(text=f"Assigned to: {info.get('assignee') or 'nobody yet'}", icon="USER")
+    note = info.get("note")
+    if note:
+        text = " ".join(note.get("text", "").split())
+        col.label(text=f"Latest note, {note.get('author') or '?'} ({note.get('time', '')[:10]}):", icon="TEXT")
+        for line in textwrap.wrap(text, 52)[:3]:
+            col.label(text="    " + line)
+        if len(textwrap.wrap(text, 52)) > 3:
+            col.label(text="    … (full note in GM's Screen)")
+
+
 class GAS_PT_panel(bpy.types.Panel):
-    bl_label = "Game Art Setup"
+    bl_label = "Game Art"
     bl_idname = "GAS_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Pipeline"
 
+    @classmethod
+    def poll(cls, context):
+        return project_mode_of_open_file() != pc.MODE_VFX       # VFX projects use Shot Setup
+
     def draw(self, context):
+        from . import publish_blender
         layout = self.layout
         row = layout.row(align=True)
         row.operator("gameart.start", text="New Asset", icon="FILE_NEW").what = "ASSET"
         row.operator("gameart.start", text="New Environment", icon="WORLD").what = "ENV"
 
         scene = context.scene
+        labels = dict((k, v) for k, v, _ in TASK_STATUSES)
         if scene.get("gas_env"):
-            box = layout.box()
-            box.label(text=f"Environment: {scene['gas_env']}", icon="WORLD")
             env_dir, env_data = current_env(max_age=2.0)
             this_task = current_task()
+            box = layout.box()
+            box.label(text=f"Environment: {scene['gas_env']}", icon="WORLD")
             if env_data:
-                labels = dict((k, v) for k, v, _ in TASK_STATUSES)
+                draw_team(box, env_dir, this_task)
+                publish_blender.draw_status(box)
+                publish_blender.draw_checkin(box)
+                tb = layout.box()
+                tb.label(text="Tasks", icon="CHECKBOX_HLT")
                 files = env_latest_files(env_dir, env_data.get("name") or os.path.basename(env_dir))
-                col = box.column(align=True)
+                col = tb.column(align=True)
                 for tid, t in pc.env_task_entries(env_data):
+                    if tid == this_task:
+                        continue
                     info = pc.env_task(tid)
                     st = t.get("status", "not_started")
                     r = col.row(align=True)
-                    r.label(text=info[1] + ("  (this file)" if tid == this_task else ""),
-                            icon="BLENDER" if info[4] == "blender" else "WORLD_DATA")
+                    r.label(text=info[1], icon="BLENDER" if info[4] == "blender" else "WORLD_DATA")
                     r.operator_menu_enum("gameart.set_status", "status", text=labels.get(st, st)).task = tid
-                    if info[4] == "blender" and tid != this_task:
-                        r.operator("gameart.env_task_file", text="Open" if files.get(tid) else "New",
+                    if info[4] == "blender":
+                        r.operator("gameart.env_task_file", text="Open" if files.get(tid) else "Create",
                                    icon="FILE_FOLDER" if files.get(tid) else "FILE_NEW").task = tid
-                box.label(text="Set Dressing, Lighting, Polish: in Unreal (GM's Screen opens the level)",
-                          icon="INFO")
-            from . import publish_blender
-            publish_blender.draw_status(box)
-            box.operator("gameart.link_asset", icon="LINKED")
+                tb.label(text="Set Dressing, Lighting, Polish happen in Unreal.", icon="INFO")
+                tb.label(text="Open them from GM's Screen (it opens the level).")
+            tools = layout.box()
+            tools.label(text="Layout tools", icon="TOOL_SETTINGS")
+            tools.operator("gameart.link_asset", icon="LINKED")
             if this_task == "LAYOUT":
-                box.operator("gameart.update_blockout_guide", icon="FILE_REFRESH")
+                tools.operator("gameart.update_blockout_guide", icon="FILE_REFRESH")
             return
 
         asset_dir, data = current_asset()
         if not data:
+            layout.label(text="Open an asset or environment file", icon="INFO")
+            layout.label(text="(from GM's Screen), or make a new one above.")
             return
         task = current_task()
         box = layout.box()
         box.label(text=f"{data.get('name')}  ({data.get('category')}, {data.get('mesh_type')})", icon="OBJECT_DATA")
-        if task:
-            box.label(text=f"Task: {task}")
-        from . import publish_blender
+        draw_team(box, asset_dir, task)
         publish_blender.draw_status(box)
-        col = box.column(align=True)
-        labels = dict((k, v) for k, v, _ in TASK_STATUSES)
+        publish_blender.draw_checkin(box)
+
+        tb = layout.box()
+        tb.label(text="Other tasks", icon="CHECKBOX_HLT")
+        col = tb.column(align=True)
+        name = data.get("name")
         for t, info in data.get("tasks", {}).items():
+            if t == task:
+                continue
             r = col.row(align=True)
-            r.label(text=t)
+            r.label(text=f"{t}  {pc.TASK_LABELS.get(t, t)}")
             st = info.get("status", "not_started")
             r.operator_menu_enum("gameart.set_status", "status", text=labels.get(st, st)).task = t
+            if t == "TEX":
+                spp = latest_task_file(asset_dir, name, "TEX")
+                sub = r.row(align=True)
+                sub.enabled = task == "MDL"
+                sub.operator("gameart.send_to_painter", text="Painter" if spp else "Start",
+                             icon="BRUSH_DATA")
+            else:
+                exists = bool(latest_task_file(asset_dir, name, t))
+                sub = r.row(align=True)
+                sub.enabled = exists or t != "ANIM" or bool(latest_task_file(asset_dir, name, "RIG"))
+                sub.operator("gameart.new_task_file", text="Open" if exists else "Create",
+                             icon="FILE_FOLDER" if exists else "FILE_NEW").task = t
+        if "TEX" in data.get("tasks", {}) and task != "MDL":
+            tb.label(text="Texturing starts from the MDL file.", icon="INFO")
 
         cat = category(data.get("category", ""))
-        if cat[4]:
+        if cat[4] and task in ("MDL", None):
             b = layout.box()
             b.label(text="Model", icon="MESH_DATA")
             b.operator("gameart.reload_refs", icon="IMAGE_REFERENCE")
@@ -2041,22 +2133,23 @@ class GAS_PT_panel(bpy.types.Panel):
             b.prop(scene, "gas_use_ao_ui")
             b.operator_menu_enum("gameart.preview_look", "view",
                                  text=f"Look: {scene.view_settings.view_transform}")
+        if cat[4]:
             b = layout.box()
-            b.label(text="Export", icon="EXPORT")
+            b.label(text="Export (files for any engine)", icon="EXPORT")
             b.operator_menu_enum("gameart.apply_engine", "engine",
                                  text=f"Engine: {scene.get('gas_engine', 'UE5')}")
             b.operator("gameart.export_mesh", icon="EXPORT")
             if data.get("mesh_type") == "skeletal":
                 b.operator("gameart.export_anims", icon="ACTION")
-                r = b.row(align=True)
-                r.operator("gameart.new_task_file", text="New RIG File").task = "RIG"
-                r.operator("gameart.new_task_file", text="New ANIM File").task = "ANIM"
 
 
 class GAS_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__ or __name__
 
-    painter_exe: StringProperty(name="Painter executable", subtype="FILE_PATH", default=PAINTER_EXE_DEFAULT)
+    painter_exe: StringProperty(
+        name="Painter executable (override)", subtype="FILE_PATH", default="",
+        description="Leave empty: the path set in GM's Screen > Settings is used. Only fill this in if you use "
+        "the add-on without GM's Screen")
     painter_startup_dir: StringProperty(
         name="Painter startup plugins folder", subtype="DIR_PATH",
         description="Leave empty for Documents/Adobe/Adobe Substance 3D Painter/python/startup")

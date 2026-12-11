@@ -668,7 +668,7 @@ class GAS_OT_rt_push(bpy.types.Operator):
     """Save, export and reimport this asset in the open Unreal Editor (same Unreal path, references kept).
     MDL/RIG: mesh and textures. ANIM: the animations"""
     bl_idname = "gameart.rt_push"
-    bl_label = "Push to UE5"
+    bl_label = "Push to Unreal Now"
 
     def execute(self, context):
         return {"FINISHED"} if push_current(context, self.report) else {"CANCELLED"}
@@ -1961,11 +1961,22 @@ def startup_job():
 # UI
 # ---------------------------------------------------------------------------
 class GAS_PT_unreal(bpy.types.Panel):
-    bl_label = "Unreal Round Trip"
+    """Everything Unreal in one place: live updates, push, level / library sync."""
+    bl_label = "Unreal"
     bl_idname = "GAS_PT_unreal"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Pipeline"
+    bl_parent_id = "GAS_PT_panel"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        g = G()
+        return g.project_mode_of_open_file() != pc.MODE_VFX
+
+    def draw_header(self, context):
+        self.layout.label(icon="LINKED" if _server else "UNLINKED")
 
     def draw(self, context):
         g = G()
@@ -1974,18 +1985,20 @@ class GAS_PT_unreal(bpy.types.Panel):
         if scene.get("gas_env"):
             col = layout.column(align=True)
             col.operator("gameart.rt_level_sync", icon="UV_SYNC_SELECT").prefer = "blender"
-            col.label(text="Both ways, with a review list. Blender wins conflicts.", icon="INFO")
+            col.label(text="Sends your layout to the Unreal level and brings", icon="INFO")
+            col.label(text="Unreal's changes back. You review every change first.")
         else:
             asset_dir, data = g.current_asset()
             if data:
                 col = layout.column(align=True)
-                col.operator("gameart.rt_push", icon="EXPORT")
                 col.prop(scene, "gms_push_on_save_ui")
+                col.operator("gameart.rt_push", icon="EXPORT")
                 if _push_state["last"]:
                     col.label(text=_push_state["last"])
         layout.operator("gameart.rt_library_sync", icon="ASSET_MANAGER")
-        layout.label(text=("Unreal link: listening" if _server else "Unreal link: another Blender has it"),
-                       icon="LINKED" if _server else "UNLINKED")
+        layout.label(text=("Unreal can reach this Blender" if _server
+                           else "Unreal is talking to another open Blender"),
+                     icon="CHECKMARK" if _server else "INFO")
 
 
 classes = (GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,

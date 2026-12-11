@@ -263,6 +263,18 @@ def checkin(paths, comment):
     return int(m.group(1)) if m else 0
 
 
+def checkin_keep_lock(paths, comment, keep_open=""):
+    """Check in, then check keep_open out again so the person who still has it open keeps the lock
+    (a check-in releases it). Returns the changeset number (0 = nothing to check in)."""
+    cs = checkin(paths, comment)
+    if keep_open and os.path.isfile(keep_open):
+        try:
+            checkout(keep_open)
+        except PlasticError:
+            pass
+    return cs
+
+
 def undo(paths):
     paths = [p for p in paths if p]
     if not paths:

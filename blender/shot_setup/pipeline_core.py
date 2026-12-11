@@ -249,6 +249,62 @@ def find_project_root(folder):
         folder = parent
 
 
+def project_mode(root):
+    """MODE_GAME / MODE_VFX from GM's Screen's .gmscreen/project.json; None when GM's Screen never opened it."""
+    data = read_json(os.path.join(root, ".gmscreen", "project.json")) if root else None
+    if not isinstance(data, dict):
+        return None
+    return data.get("mode") or MODE_GAME
+
+
+def team_info(root, entity_dir, task=""):
+    """What GM's Screen knows about one task, for the Blender panels:
+    {"status", "assignee" (name), "note": {"author", "time", "text"} or None}. Never raises."""
+    out = {"status": "", "assignee": "", "note": None}
+    try:
+        data = read_json(os.path.join(entity_dir, "asset.json")) or \
+            read_json(os.path.join(entity_dir, "environment.json")) or {}
+        t = (data.get("tasks") or {}).get(task) or {}
+        users = {u.get("id"): u for u in (read_json(os.path.join(root, ".gmscreen", "users.json")) or {})
+                 .get("users", []) if isinstance(u, dict)}
+
+        def name(uid):
+            return (users.get(uid) or {}).get("name") or uid or ""
+        out["status"] = t.get("status", "")
+        out["assignee"] = name(t.get("assignee", ""))
+        key = os.path.relpath(entity_dir, root).replace("\\", "/")
+        nd = os.path.join(root, ".gmscreen", "notes", re.sub(r"[^A-Za-z0-9_.-]", "__", key))
+        best = None
+        for fn in (os.listdir(nd) if os.path.isdir(nd) else []):
+            if not fn.lower().endswith(".json"):
+                continue
+            n = read_json(os.path.join(nd, fn))
+            if not isinstance(n, dict) or (task and n.get("task") not in ("", None, task)):
+                continue
+            if best is None or n.get("time", "") > best.get("time", ""):
+                best = n
+        if best:
+            out["note"] = {"author": name(best.get("author", "")), "time": best.get("time", ""),
+                           "text": best.get("text", "")}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return out
+
+
+def task_checkin_paths(entity_dir, task):
+    """What "Check in" sends for one task: its work folder plus the tracker json (statuses, assignees).
+    Personal exports live in .local, which Plastic ignores."""
+    is_env = os.path.isfile(os.path.join(entity_dir, "environment.json"))
+    meta = os.path.join(entity_dir, "environment.json" if is_env else "asset.json")
+    folder = TASK_DIRS.get(task, "")
+    paths = [os.path.join(entity_dir, folder)] if folder else []
+    return [p for p in paths + [meta] if os.path.exists(p)]
+
+
+def default_checkin_comment(entity_dir, task):
+    return f"{os.path.basename(os.path.normpath(entity_dir))} {TASK_LABELS.get(task, task)}: update"
+
+
 def project_name(root):
     cfg = os.path.join(root, BLENDER_PROJECT_MARKER, "project.toml")
     try:

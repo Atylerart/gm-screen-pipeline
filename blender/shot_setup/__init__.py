@@ -851,12 +851,34 @@ def import_tracking_file(context, path, source_dir="", plate=""):
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+_mode_cache = {}
+
+
+def _project_mode():
+    """"game" / "vfx" of the open file's project (GM's Screen project.json), None if unknown. Cached."""
+    import time
+    path = bpy.data.filepath
+    root = pc.find_project_root(os.path.dirname(path)) if path else active_project_root()[0]
+    if not root:
+        return None
+    hit = _mode_cache.get(root)
+    if hit and time.monotonic() - hit[0] < 10.0:
+        return hit[1]
+    mode = pc.project_mode(root)
+    _mode_cache[root] = (time.monotonic(), mode)
+    return mode
+
+
 class SHOTSETUP_PT_panel(bpy.types.Panel):
     bl_label = "Shot Setup"
     bl_idname = "SHOTSETUP_PT_panel"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "Pipeline"
+
+    @classmethod
+    def poll(cls, context):
+        return _project_mode() != pc.MODE_GAME          # game projects use the Game Art panel
 
     def draw(self, context):
         self.layout.operator("shotsetup.new_shot", text="New Shot / Effect", icon="FILE_NEW")
