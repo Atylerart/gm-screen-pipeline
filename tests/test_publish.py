@@ -343,6 +343,13 @@ def test_connect_version_control(ws, tmp_path, monkeypatch):
         {"name": "old_profile", "server": "oldorg@cloud", "user": "a"},
         {"name": "new_profile", "server": "neworg@cloud", "user": "a"}]}, open(tmp_path / "server.json", "w"))
     assert prov.servers(["mine@cloud"]) == ["mine@cloud", "oldorg@cloud", "neworg@cloud"]
+    srv = json.load(open(tmp_path / "server.json"))
+    srv["signed_out"] = ["oldorg@cloud"]
+    json.dump(srv, open(tmp_path / "server.json", "w"))
+    ok, user, err, _repos = prov.sign_in("oldorg@cloud")
+    assert not ok and "not authenticated" in err
+    ok, user, _err, _repos = prov.sign_in("neworg@cloud")
+    assert ok and user == "a"
     prov.remove_profile("old_profile")
     assert prov.servers() == ["neworg@cloud"]
     spec = prov.create_repo("neworg@cloud", "Demo")

@@ -83,6 +83,20 @@ class VcsDialog(QDialog):
         sw = QWidget()
         sw.setLayout(srow)
         f.addRow("Server:", sw)
+        self.signin = QLabel("Choose a server to check your sign-in.")
+        self.signin.setWordWrap(True)
+        self.signin_btn = QPushButton("Sign in…")
+        self.signin_btn.setToolTip("Open the Plastic (Unity Version Control) app to sign in to this organization, "
+                                   "then click List repositories")
+        self.signin_btn.clicked.connect(self._open_client)
+        self.signin_btn.hide()
+        irow = QHBoxLayout()
+        irow.setContentsMargins(0, 0, 0, 0)
+        irow.addWidget(self.signin, 1)
+        irow.addWidget(self.signin_btn)
+        iw = QWidget()
+        iw.setLayout(irow)
+        f.addRow("Sign-in:", iw)
         manage = QPushButton("Remove an old organization…")
         manage.setFlat(True)
         manage.setToolTip("Delete a connection profile you no longer use from your Plastic client, so it stops "
@@ -167,15 +181,12 @@ class VcsDialog(QDialog):
             self._update_go()
             return
         self.get_client.hide()
-        self.client.setText("Installed. Checking your sign-in…")
+        self.client.setText("Installed.")
 
         remembered = list((self.settings["vcs_servers"] if self.settings else None) or [])
 
-        def got(res):
-            me, servers = res if isinstance(res, tuple) else ("", [])
-            self.client.setText(f"Installed. Signed in as <b>{me}</b>." if me else
-                                "<b style='color:#f59e0b'>Installed, but not signed in.</b> Open Plastic, sign in "
-                                "once, then click Check again.")
+        def got(servers):
+            servers = servers if isinstance(servers, list) else []
             typed = self.server.currentText().strip()
             self.server.clear()
             self.server.addItems(servers)
@@ -187,12 +198,17 @@ class VcsDialog(QDialog):
             else:                         # several (or none): let the person choose, never assume
                 self.server.setCurrentIndex(-1)
                 self.server.lineEdit().setPlaceholderText("Choose your organization/server, or type it")
-        self._bg(lambda: (plastic.whoami(), prov.servers(remembered)), got)
+        self._bg(lambda: prov.servers(remembered), got)
         if ws:
             self.connected.setText(f"<b>Already connected.</b> This folder is the Plastic workspace {ws}. "
                                    "Click Connect to keep it.")
             self.checkin.hide()
         self._update_go()
+
+    def _open_client(self):
+        if not vcs.provider("plastic").open_client():
+            QMessageBox.information(self, "Plastic", "Open the Unity Version Control (Plastic) app yourself, sign "
+                                    "in to your organization, then click List repositories.")
 
     def _remove_profile(self):
         prov = vcs.provider("plastic")
@@ -228,16 +244,34 @@ class VcsDialog(QDialog):
         self.repo.addItem("Loading…")
         self.repo.setEnabled(False)
 
+        self.signin.setText(f"Checking {server or 'the default server'}…")
+        self.signin_btn.hide()
+        prov = vcs.provider("plastic")
+
+        def work():
+            ok, user, err, repos = prov.sign_in(server)
+            return {"ok": ok, "user": user, "err": err, "repos": repos}
+
         def got(res):
             self.repo.clear()
             self.repo.setEnabled(True)
-            if isinstance(res, dict):
-                self.repo.setPlaceholderText("Could not list repositories")
-                QMessageBox.warning(self, "Plastic", f"Could not list the repositories:\n{res['error']}")
+            if not isinstance(res, dict) or "repos" not in res:
+                res = {"ok": False, "user": "", "err": (res or {}).get("error", "unknown error"), "repos": []}
+            if res["ok"]:
+                who = f" as <b>{res['user']}</b>" if res["user"] else ""
+                self.signin.setText(f"<span style='color:#22c55e'>Signed in</span> to {server or 'the server'}{who}.")
+                self.repo.addItems(res["repos"])
+                if not res["repos"]:
+                    self.repo.setPlaceholderText("No repositories yet: click New repository…")
             else:
-                self.repo.addItems(res)
+                self.signin.setText(f"<b style='color:#f59e0b'>Can't reach {server or 'the server'}.</b> Usually "
+                                    "this means you are not signed in to it. Click Sign in…, sign in to this "
+                                    f"organization in Plastic, then List repositories.<br><span style='color:"
+                                    f"#a1a1aa'>Plastic said: {res['err'][:300]}</span>")
+                self.signin_btn.show()
+                self.repo.setPlaceholderText("Could not list repositories")
             self._update_go()
-        self._bg(lambda: vcs.provider("plastic").list_repos(server), got)
+        self._bg(work, got)
 
     def _new_repo(self):
         server = self.server.currentText().strip()

@@ -132,6 +132,12 @@ def whoami():
         name = _ok(["whoami"], timeout=30).strip()
     except PlasticError:
         name = ""
+    if not name:          # whoami only asks the default server (it can be an old organization): use a profile's user
+        try:
+            out = _ok(["profile", "list", "--format={user}"], timeout=30)
+            name = next((ln.strip() for ln in out.splitlines() if ln.strip()), "")
+        except PlasticError:
+            name = ""
     if name:
         _me.append(name)
     return name

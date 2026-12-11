@@ -74,6 +74,38 @@ class PlasticProvider:
     def remove_profile(self, name):
         plastic._ok(["profile", "delete", f"--name={name}"], timeout=30)
 
+    def sign_in(self, server):
+        """(ok, user, error, repos) for one server/organization. `cm whoami` only asks the client's default server, so
+        the real test is listing that server's repositories; the user name comes from its connection profile."""
+        user = next((u for _i, _n, s, u in self.profiles() if s.lower() == (server or "").lower() and u), "")
+        try:
+            repos = self.list_repos(server)
+        except plastic.PlasticError as e:
+            return False, user, str(e), []
+        return True, user or plastic.whoami(), "", repos
+
+    def open_client(self):
+        """Start the Plastic / Unity Version Control desktop app (to sign in). Returns False if not found."""
+        import subprocess
+        import sys
+        cm = plastic.cm_path()
+        cands = []
+        if cm:
+            d = os.path.dirname(cm)
+            cands += [os.path.join(d, n) for n in ("unityvcs.exe", "plastic.exe", "plasticx.exe")]
+        cands += [r"C:\Program Files\Unity Version Control\client\unityvcs.exe",
+                  r"C:\Program Files\PlasticSCM5\client\plastic.exe"]
+        for c in cands:
+            if os.path.isfile(c):
+                subprocess.Popen([c])
+                return True
+        if sys.platform == "darwin":
+            for app in ("/Applications/Unity Version Control.app", "/Applications/PlasticSCM.app"):
+                if os.path.isdir(app):
+                    subprocess.Popen(["open", app])
+                    return True
+        return False
+
     def list_repos(self, server=""):
         """[repo spec "name@server"] on server (the client's default server when empty)."""
         args = ["repo", "ls"] + ([server] if server else []) + ["--format={repname}@{repserver}"]

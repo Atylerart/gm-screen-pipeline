@@ -72,6 +72,10 @@ def main(argv):
         srv = json.load(open(server_file)) if server_file and os.path.isfile(server_file) else \
             {"server": "testorg@cloud", "repos": {}}
         if cmd == "repo" and args[0] in ("ls", "list"):
+            asked = next((a for a in args[1:] if not a.startswith("--")), "")
+            if asked and asked in srv.get("signed_out", []):
+                print(f"The user is not authenticated on {asked}", file=sys.stderr)
+                return 1
             fmt = next((a.split("=", 1)[1] for a in args if a.startswith("--format=")), "{repname}")
             for name in sorted(srv["repos"]):
                 print(fmt.replace("{repname}", name).replace("{repserver}", srv["server"]))
