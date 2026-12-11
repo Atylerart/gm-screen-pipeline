@@ -4,9 +4,11 @@ Pure Python, standard library only, no bpy / Qt. Single file so the Blender add-
 Shot Setup) and the Painter plugin can ship a copy of it. GM's Screen owns this file; bump CORE_VERSION
 when rules change.
 
-Game projects (relative to the project root):
-  Library/<Category>/<Asset>/asset.json, 00_Ref, MDL, TEX/{Bake,Export,.pipeline[,Designer]}, [RIG, ANIM], Export[/Anim]
-  Environments/<Env>/environment.json, Blockout, Layout, Unique/<Asset>/..., 00_Ref, Export
+Game projects (relative to the project root; default names, a project can rename them in .gmscreen/layout.json):
+  Assets/<Category>/<Asset>/asset.json, Ref, MDL, TEX/{Bake,.pipeline[,Designer]}, [RIG, ANIM], Publish/<TASK>
+  Environments/<Env>/environment.json, Ref, Blockout, Layout, Assets/<Asset>/..., Publish
+  .pipeline/BlenderAssetLibrary.blend; per-person exports in <asset>/.local (not checked in)
+  One work file per task (<Asset>_<TASK>.blend, <Asset>.spp); Plastic keeps the history.
   (environment tasks: Blockout and Layout are Blender files; Set Dressing, Lighting and Polish happen in the
   environment's Unreal level)
 

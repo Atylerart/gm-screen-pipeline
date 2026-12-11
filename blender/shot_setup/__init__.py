@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Shot Setup",
     "author": "Team6",
-    "version": (1, 1, 1),
+    "version": (1, 2, 0),
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > Pipeline",
     "description": "Creates a shot/effect folder structure, saves the open scene as v001, copies source media, "

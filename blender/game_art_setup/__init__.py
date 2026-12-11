@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Game Art Setup",
     "author": "Team6",
-    "version": (1, 4, 0),
+    "version": (1, 5, 0),
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > Pipeline",
     "description": "Game asset and environment folders, MDL/RIG/ANIM and Blockout/Layout files, refs, Substance Painter round-trip, UE5 preview material, export",

@@ -24,12 +24,13 @@ program reads and writes those same folders and files, and they are versioned in
 ```
 Project root/
   .gmscreen/project.json        project type (game / vfx), name, Unreal content root, users
+  .gmscreen/layout.json         Game folder and file names (optional; defaults in pipeline_core.DEFAULT_LAYOUT)
+  .pipeline/BlenderAssetLibrary.blend
   Assets/<Category>/<Asset>/
       asset.json                tasks + statuses + assignees + what was exported where
-      MDL/<Asset>_MDL_v001.blend
-      TEX/<Asset>.spp  TEX/Export/T_<Set>_BC.png ...
-      Export/SM_<Asset>.fbx
-  Environments/<Env>/environment.json  Blockout/  Layout/  .pipeline/level_sync.json
+      Ref/  MDL/<Asset>_MDL.blend  TEX/<Asset>.spp  Publish/MDL/...
+      .local/Textures/T_<Set>_BC.png  .local/Export/SM_<Asset>.fbx   (per person, not checked in)
+  Environments/<Env>/environment.json  Blockout/  Layout/  Assets/  Publish/  .pipeline/level_sync.json
 ```
 
 Five programs work on it:
@@ -53,7 +54,7 @@ Six modules hold rules that must be identical everywhere. GM's Screen owns the o
 
 | Module | Original | Copied to | What it holds |
 |---|---|---|---|
-| `pipeline_core.py` | `gmscreen/core/` | both add-ons, Unreal bridge | Folder layout, file names (`<Asset>_<TASK>_v###`), categories, tasks, statuses, how to read/write the JSON files, shot codes |
+| `pipeline_core.py` | `gmscreen/core/` | both add-ons, Unreal bridge | Folder layout (the `LAYOUT` roles, read from `.gmscreen/layout.json` by `use_layout` / `_ensure`), file names (`<Asset>_<TASK>`), categories, tasks, statuses, how to read/write the JSON files, shot codes |
 | `roundtrip.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter as `gms_rt`) | Talking to the other apps: Unreal remote execution, the Blender command port, Painter remote scripting; where an asset lives in Unreal |
 | `levelsync.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge | Level sync data model, Blender<->Unreal unit and axis conversion, the three-way merge |
 | `ue_import.py` | `gmscreen/scripts/` | Game Art Setup, Unreal bridge | The script that runs **inside Unreal** to import an asset (mesh, textures, materials, animations) |
@@ -230,7 +231,10 @@ the save.
 | `gmscreen/core/levelsync.py` | Shared level-sync model. The original. Transforms: Blender is metres, right-handed and Z up. Unreal is centimetres, left-handed and Z up, so position (x, y, z) becomes (x, -y, z) x 100 and rotations are mirrored. `merge()` is a three-way merge: last synced state vs Blender vs Unreal. |
 | `gmscreen/core/integrations.py` | Installs, updates and removes the add-ons, the Painter plugin and modules, and the Unreal bridge. It finds every Blender 5.3+, copies the add-ons and enables them with a background Blender. Used by the installer, Settings and the Mac first-run dialog. |
 | `gmscreen/core/media.py`, `blendthumb.py` | Movie frames and info via PyAV, and the preview image stored inside a `.blend`, read without Blender. |
-| `gmscreen/scripts/blender_setup.py` | Runs inside background Blender to build v001 files. |
+| `gmscreen/core/upgrade.py` | Folder layout changes: `detect`/`plan`/`apply` upgrade a 1.0-1.5 project to layout 2; `plan_layout_change`/`apply_layout_change` move files when `layout.json` changes. Plastic moves, `.blend` link remap, one check-in. |
+| `gmscreen/core/plastic.py` | Shared `cm` wrapper: status, checkout, check-in (`checkin_keep_lock`), history, incoming, the automatic tracker check-in (`checkin_tracker`). |
+| `gmscreen/core/setupcheck.py` | Setup check rows (name, apps, add-ons, Unreal project, Plastic, trigger, lock rules), each with a fix id. |
+| `gmscreen/scripts/blender_setup.py` | Runs inside background Blender to build new work files. |
 | `gmscreen/scripts/blender_enable_addon.py` | Runs inside background Blender to enable the add-ons and save preferences. |
 | `gmscreen/scripts/ue_import.py` | Runs inside Unreal to import an asset (section 4, step 8). The original. |
 | `gmscreen/ue_bridge/init_unreal.py` | Unreal runs every `init_unreal.py` on its Python path at start. This one loads `gms_bridge`. |
@@ -242,7 +246,11 @@ the save.
 | `gmscreen/ui/media.py` | The background thumbnail loader with a disk cache. |
 | `gmscreen/ui/dashboard.py`, `browser.py`, `detail.py`, `devtracker.py`, `shots.py` | The pages: dashboard, asset/environment grid and table, right-hand detail panel, code issues (list and kanban), VFX shots. |
 | `gmscreen/ui/dialogs.py`, `settings_dialog.py`, `first_run.py` | New asset, environment, project and shot dialogs (each shows a review of what will be written), Settings, Mac first-run. |
-| `gmscreen/ui/widgets.py`, `theme.py` | Shared widgets (status pills, thumbnails) and the dark theme. |
+| `gmscreen/ui/widgets.py`, `theme.py` | Shared widgets (status pills, status tooltips and legend, filter memory, thumbnails) and the dark theme. |
+| `gmscreen/ui/notices.py` | The notice bar (messages with action buttons) and the job tray (background jobs with progress, log and cancel). |
+| `gmscreen/ui/teamsync.py` | Every 2 minutes on a worker thread: checks in tracker data (`[GMS tracker]`) and counts incoming changesets for the toolbar badge. |
+| `gmscreen/ui/tips.py` | Tooltip registry: fills in a tooltip for any control that has none, keyed by its text, placeholder or form label (app-wide event filter). |
+| `gmscreen/ui/layout_page.py`, `upgrade_dialog.py`, `setup_dialog.py` | Settings > Folder Layout, the move review dialog (upgrade and layout change), the Setup check dialog. |
 | `gmscreen/core/publisher.py` | Automatic publishing: the Plastic trigger entry (`trigger_main`), the queue and the one-per-computer worker (`worker_main`), catch-up of missed check-ins, `publish_task` (export -> validate -> publish -> Unreal -> check in), the Unreal step from the publish (`update_unreal`, open editor or `UnrealEditor-Cmd`), restoring your Unreal after undone live edits. |
 | `gmscreen/scripts/blender_publish.py` | Runs inside background Blender on a checked-in work file: exports the publish files into a staging folder and validates them. |
 | `gmscreen/ui/publishing.py` | Runs catch-up, the queue and live restore every minute on a worker thread while a Game project in a Plastic workspace is open. |
@@ -255,16 +263,16 @@ the save.
 ### Game Art Setup (`blender/game_art_setup/`)
 | File | Job |
 |---|---|
-| `__init__.py` | The add-on: the sidebar **Pipeline** panel, New Asset / New Environment, Version Up, statuses, export collections and FBX settings (`export_fbx_collection`, `GAS_OT_export_mesh`, `GAS_OT_export_anims`), Send to Painter, texture reload, background ref copy. |
+| `__init__.py` | The add-on: the sidebar **Pipeline** panel (team info, other tasks, Show in GM's Screen), New Asset / New Environment, statuses, export collections and FBX settings (`export_fbx_collection`, `GAS_OT_export_mesh`, `GAS_OT_export_anims`), Send to Painter, texture reload, background ref copy. |
 | `rt_blender.py` | The round trip inside Blender: the command server and `_drain`, Push to UE5 and Push on Save, adopting Unreal assets, Sync Level with UE5 (gather Blender objects, `ue_call("level_state")`, `levelsync.merge`, review list, apply both ways), the asset library build. |
-| `publish_blender.py` | Publishing inside Blender: Plastic lock on open (read-only notice), linking publishes, swapping your own edited assets in your layouts (save writes the publish path back), the panel's publish line. |
+| `publish_blender.py` | Publishing inside Blender: Plastic lock on open (read-only notice), Check In (keeps the lock), linking publishes, swapping your own edited assets in your layouts (save writes the publish path back), the panel's publish line. |
 | `pipeline_core.py`, `roundtrip.py`, `levelsync.py`, `ue_import.py`, `publish.py`, `plastic.py` | Shared copies. Don't edit them here. |
 | `painter/pipeline_bridge.py` | The Painter startup plugin (section 3.3). Creates and bakes projects, exports `T_*` on save, and pushes textures to Unreal. Painter locks the project during save events, so every handler schedules its work for later (`_later`) and retries while the project is locked. |
 
 ### Shot Setup (`blender/shot_setup/`)
 | File | Job |
 |---|---|
-| `__init__.py` | The VFX add-on: pick a source folder, read the `SHOT####` code, create the shot and effect folders and JSON, save v001 per task, import the camera track (Alembic, FBX or USD) with the ref movie as camera background. |
+| `__init__.py` | The VFX add-on: pick a source folder, read the `SHOT####` code, create the shot and effect folders and JSON, save the first task file (`_v001`; VFX keeps versions), import the camera track (Alembic, FBX or USD) with the ref movie as camera background. |
 | `pipeline_core.py` | Shared copy. |
 
 ### Repository
@@ -291,7 +299,11 @@ the save.
   what you don't want. Blender applies its side, and `ue_call("level_apply", ops)` applies Unreal's and saves the level.
   Then `level_verify` compares world bounds, and the new base is saved.
 - **New Asset (in GM's Screen).** `dialogs.py` shows the review -> `pipeline_core.create_asset_folders` -> copy refs ->
-  `jobs.build_asset_scene` runs background Blender with `blender_setup.py` -> `MDL/<Asset>_MDL_v001.blend`.
+  `jobs.build_asset_scene` runs background Blender with `blender_setup.py` -> `MDL/<Asset>_MDL.blend`.
+- **Show in GM's Screen (from Unreal or Blender).** `roundtrip.show_in_gmscreen(path)` writes
+  `%APPDATA%\GMScreen\show_request.json`; if `app_alive.json` is older than a few seconds it starts GM's Screen with the
+  command stored there. GM's Screen's poll (`main_window._alive`) refreshes `app_alive.json`, takes the request and
+  selects the item.
 
 - **Check-in -> publish.** Plastic runs `GMScreen --publish-trigger` (`gm_screen.py` -> `publisher.trigger_main`):
   the changeset goes into `%APPDATA%\GMScreen\publish_queue.json` and a detached `--publish-worker` starts. The worker
@@ -314,4 +326,6 @@ the save.
   fields are always kept.
 - **Same path, replace in place.** Unreal imports use `replace_existing`, never delete and re-create, so references
   survive.
-- **Versioned files, never overwritten:** `_v001`, `_v002`... `pipeline_core.next_version_path`.
+- **One work file per task (Game), history in Plastic.** VFX keeps `_v001`, `_v002`... (`pipeline_core.next_version_path`).
+- **Names come from the layout.** Never write `"MDL"` or `"Publish"` in a path: use `pc.task_dir`, `pc.PUBLISH_DIR`,
+  `pc.asset_dir_for` and friends, which follow the project's `layout.json`.
