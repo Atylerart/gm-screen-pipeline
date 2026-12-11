@@ -13,6 +13,7 @@ from ..core.project import Project
 from ..core.util import open_path
 from .browser import Browser
 from .dashboard import ActivityPage, Dashboard
+from .widgets import filter_state, restore_filters
 from .detail import DetailPanel
 from .devtracker import DevTracker
 from .dialogs import (CastDialog, NewAssetDialog, NewEnvDialog, NewProjectDialog, NewShotDialog, NewVfxAssetDialog,
@@ -50,9 +51,14 @@ class Welcome(QWidget):
         row.addWidget(button("New Project…", win.new_project))
         row.addStretch(1)
         lay.addLayout(row)
+        self.recent_title = label("Recent projects (click to open)", "H2")
+        self.recent_title.setAlignment(Qt.AlignCenter)
         self.recent = QListWidget()
-        self.recent.setMaximumWidth(600)
-        self.recent.itemDoubleClicked.connect(lambda it: win.open_project(it.text()))
+        self.recent.setMaximumWidth(640)
+        self.recent.setToolTip("Click a project to open it")
+        self.recent.itemClicked.connect(lambda it: win.open_project(it.data(Qt.UserRole)))
+        lay.addSpacing(16)
+        lay.addWidget(self.recent_title)
         r2 = QHBoxLayout()
         r2.addStretch(1)
         r2.addWidget(self.recent)
@@ -61,10 +67,21 @@ class Welcome(QWidget):
         lay.addStretch(2)
 
     def fill(self, recent):
+        from ..core.util import read_json
         self.recent.clear()
         for r in recent:
-            if os.path.isdir(r):
-                self.recent.addItem(r)
+            if not os.path.isdir(r):
+                continue
+            cfg = read_json(os.path.join(r, ".gmscreen", "project.json"), {}) or {}
+            kind = "VFX" if cfg.get("mode") == pc.MODE_VFX else "Game"
+            it = QListWidgetItem(f"{cfg.get('name') or os.path.basename(r)}   ·   {kind}\n{r}")
+            it.setData(Qt.UserRole, r)
+            it.setToolTip(r)
+            self.recent.addItem(it)
+        has = self.recent.count() > 0
+        self.recent.setVisible(has)
+        self.recent_title.setVisible(has)
+        self.recent.setFixedHeight(min(6, max(1, self.recent.count())) * 44 + 6)
 
 
 class MainWindow(QMainWindow):
@@ -89,6 +106,13 @@ class MainWindow(QMainWindow):
         self._info_timer.timeout.connect(self._refresh_shots_info)
         self.setWindowTitle(APP_NAME)
         self.resize(1600, 950)
+        geo = settings["window_geometry"]
+        if geo:
+            from PySide6.QtCore import QByteArray
+            try:
+                self.restoreGeometry(QByteArray.fromHex(geo.encode()))
+            except (TypeError, ValueError):
+                pass
 
         central = QWidget()
         h = QHBoxLayout(central)
@@ -127,6 +151,7 @@ class MainWindow(QMainWindow):
         self.vfx_assets = Browser("vfx", self.thumbs)
         self.vfx_asset_detail = DetailPanel(self, self.thumbs)
         self.activity_page = ActivityPage()
+        self.activity_page.goto_entity.connect(self.goto_entity)
         for b, d in ((self.assets, self.asset_detail), (self.envs, self.env_detail),
                      (self.vfx_assets, self.vfx_asset_detail)):
             b.selection_changed.connect(lambda e, d=d: d.show_entity(self.project, e))
@@ -328,6 +353,47 @@ class MainWindow(QMainWindow):
             return
         self.open_project(root, mode=dlg.mode())
 
+    # ------------------------------------------------------------------ remembered layout
+    def _filter_pages(self):
+        return {"assets": self.assets, "envs": self.envs, "vfx_assets": self.vfx_assets, "shots": self.shots}
+
+    def save_ui_state(self):
+        """Window size, and for the open project: page, splitter positions, filters, list/grid view."""
+        self.settings["window_geometry"] = bytes(self.saveGeometry().toHex()).decode()
+        p = self.project
+        if p:
+            st = self.settings.project(p.root)
+            st["page"] = self._page_key() or "dashboard"
+            st["splitters"] = {k: w.sizes() for k, w in self.pages.items() if isinstance(w, QSplitter)}
+            st["filters"] = {k: filter_state(w) for k, w in self._filter_pages().items()}
+            st["list_view"] = {k: bool(getattr(w, "table_mode", False)) for k, w in self._filter_pages().items()
+                               if hasattr(w, "btn_list")}
+            st["last_seen"] = pc.now_iso()
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _restore_ui_state(self, p):
+        st = self.settings.project(p.root)
+        for k, sizes in (st.get("splitters") or {}).items():
+            w = self.pages.get(k)
+            if isinstance(w, QSplitter) and sizes and sum(sizes) > 0:
+                w.setSizes(sizes)
+        for k, f in (st.get("filters") or {}).items():
+            w = self._filter_pages().get(k)
+            if w is not None:
+                restore_filters(w, f)
+        for k, on in (st.get("list_view") or {}).items():
+            w = self._filter_pages().get(k)
+            if w is not None and on and hasattr(w, "btn_list"):
+                w.btn_list.setChecked(True)
+        return st.get("page") or "dashboard"
+
+    def closeEvent(self, ev):
+        self.save_ui_state()
+        super().closeEvent(ev)
+
     def open_project(self, root, mode=None):
         if not os.path.isdir(root):
             QMessageBox.warning(self, APP_NAME, f"Folder not found:\n{root}")
@@ -343,6 +409,8 @@ class MainWindow(QMainWindow):
         except OSError as e:
             QMessageBox.warning(self, APP_NAME, f"Cannot open project: {e}")
             return
+        if self.project is not None:
+            self.save_ui_state()               # remember the project we are leaving
         uid = p.ensure_current_user()
         p.read_on_demand = False              # everything is read on the scan thread
         self.settings.set_project(p.root, "user_id", uid)
@@ -360,10 +428,15 @@ class MainWindow(QMainWindow):
         self.sidebar.setEnabled(True)
         self._last_full = 0.0
         self._apply_ui()                      # empty pages until the first read arrives
+        self.dashboard.last_seen = self.settings.project(p.root).get("last_seen", "")
+        self.settings.set_project(p.root, "last_seen", pc.now_iso())
+        page = self._restore_ui_state(p)
         self.refresh()
         self.goto_page("dashboard")
         self.stack.setCurrentWidget(self.dashboard)
         self.dashboard.refresh(p)
+        if page != "dashboard":
+            self.goto_page(page)
         self.notices.clear()
         if not p.vfx:
             self._check_upgrade(p)
@@ -490,6 +563,8 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ navigation
     def goto_entity(self, key):
+        if key and key.startswith("issue:"):
+            return self.goto_issue(key[6:])
         p = self.project
         e = p.entity(key) if p else None
         if not e:

@@ -590,10 +590,30 @@ class DetailPanel(QWidget):
         self.actions.refresh()
 
 
-ACTION_TEXT = {"status": "status", "assign": "assigned", "note": "note", "create": "created",
-               "edit": "edited", "open": "opened", "ue_push": "pushed to UE5", "delete": "deleted",
-               "version": "versioned up", "cast": "assets added", "uncast": "assets removed",
-               "copy": "source copied"}
+ACTION_TEXT = {"status": "changed status", "assign": "assigned", "note": "wrote a note on", "create": "created",
+               "edit": "edited", "open": "opened", "ue_push": "pushed to Unreal", "delete": "deleted",
+               "version": "versioned up", "cast": "added assets to", "uncast": "removed assets from",
+               "copy": "copied the source of"}
+
+
+def ago(iso):
+    """"just now", "5 min ago", "3 h ago", "yesterday", else the date (for activity lists)."""
+    from datetime import datetime, timezone
+    try:
+        t = datetime.fromisoformat(iso)
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        s = (datetime.now(timezone.utc) - t).total_seconds()
+    except (TypeError, ValueError):
+        return fmt_time(iso)
+    if s < 60:
+        return "just now"
+    if s < 3600:
+        return f"{int(s // 60)} min ago"
+    if s < 86400:
+        return f"{int(s // 3600)} h ago"
+    if s < 172800:
+        return "yesterday"
+    return fmt_time(iso)[:10]
 
 
 PUBLISH_COLORS = {"ok": "#22c55e", "warning": "#f59e0b", "failed": "#ef4444", "waiting": "#3b82f6"}
@@ -619,21 +639,29 @@ def publish_line(data, task):
     return f"<span style='color:{col}'>{text}</span>"
 
 
-def describe_activity(a, short=False):
-    ent = "" if short else a.get("entity", "") + " "
+def describe_activity(a, short=False, project=None):
+    """One plain sentence (without who/when): "Crate Modeling: In Progress → Review"."""
+    key = a.get("entity", "")
+    if key.startswith("issue:"):
+        key = "issue " + key[6:]
+    game = key.split("/")[0] in (pc.LIBRARY_DIR, pc.ENV_DIR, pc.OLD_LIBRARY_DIR)
+    ent = "" if short else (key.split("/")[-1] if game else key) + " "
     tid = a.get("task") or ""
-    task = f"{pc.env_task(tid)[1] if tid in pc.ENV_TASK_IDS else tid} " if tid else ""
+    tl = pc.TASK_LABELS.get(tid) or (pc.env_task(tid)[1] if tid in pc.ENV_TASK_IDS else tid)
+    task = f"{tl} " if tid else ""
     act = a.get("action")
+    who = (lambda uid: project.user_name(uid) or uid) if project else (lambda uid: uid)
     if act == "status":
         frm, to = a.get("from", ""), a.get("to", "")
         lab = pc.STATUS_LABEL
         from ..core.constants import ISSUE_STATUS_LABEL
         f = lab.get(frm) or ISSUE_STATUS_LABEL.get(frm, frm)
         t = lab.get(to) or ISSUE_STATUS_LABEL.get(to, to)
-        return f"{ent}{task}{f} → {t}"
+        head = f"{ent}{task}".strip()
+        return (f"{head}: " if head else "status: ") + f"{f} → {t}"
     if act == "assign":
-        return f"{ent}{task}assigned to {a.get('to') or 'nobody'}"
+        return f"{ent}{task}assigned to {who(a.get('to')) or 'nobody'}"
     if act == "note":
-        return f"{ent}{task}note: {a.get('text', '')}"
+        return f"note on {ent}{task}: \u201c{a.get('text', '')}\u201d".replace("  ", " ")
     txt = f": {a['text']}" if a.get("text") else ""
-    return f"{ent}{task}{ACTION_TEXT.get(act, act)}{txt}"
+    return f"{ACTION_TEXT.get(act, act)} {ent}{task}".strip() + txt

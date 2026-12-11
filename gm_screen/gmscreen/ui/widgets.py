@@ -159,6 +159,22 @@ class ChoiceCombo(QComboBox):
             self.picked.emit(self.value())
 
 
+PERSIST_FILTERS = ("f_cat", "f_status", "f_task", "f_tstatus", "f_due")
+
+
+def filter_state(page):
+    """{attribute: value} of a page's remembered filter combos."""
+    return {k: getattr(page, k).value() for k in PERSIST_FILTERS if isinstance(getattr(page, k, None), ChoiceCombo)}
+
+
+def restore_filters(page, state):
+    for k, v in (state or {}).items():
+        w = getattr(page, k, None)
+        if isinstance(w, ChoiceCombo) and v and w.findData(v) >= 0:
+            w.set_value(v)
+            w.picked.emit(v)
+
+
 def status_choices(mode=None):
     """Task statuses offered in this project (VFX adds Delivered)."""
     return [(s[0], s[1], s[3]) for s in pc.statuses_for(mode)]
