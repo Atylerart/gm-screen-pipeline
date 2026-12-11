@@ -145,6 +145,43 @@ def no_window_flags():
     return 0
 
 
+# ---------------------------------------------------------------------------
+# "Show in GM's Screen" (from Unreal or Blender): hand a path to the running GM's Screen, or start it
+# ---------------------------------------------------------------------------
+SHOW_REQUEST = "show_request.json"
+APP_ALIVE = "app_alive.json"          # the running GM's Screen rewrites it every few seconds
+
+
+def gmscreen_alive(max_age=15.0):
+    data = read_json(os.path.join(app_data_dir(), APP_ALIVE), {}) or {}
+    return time.time() - float(data.get("time", 0)) < max_age
+
+
+def show_in_gmscreen(path):
+    """Select the asset / environment / effect holding path in GM's Screen. Returns a short status text."""
+    write_json(os.path.join(app_data_dir(), SHOW_REQUEST), {"path": path, "time": time.time()})
+    if gmscreen_alive():
+        return "shown in GM's Screen"
+    cmd = (read_json(os.path.join(app_data_dir(), APP_ALIVE), {}) or {}).get("command") or []
+    if not cmd:
+        raise RuntimeError("GM's Screen has not been started on this PC yet. Start it once, then try again.")
+    subprocess.Popen(list(cmd), **detached_kwargs())
+    return "starting GM's Screen"
+
+
+def take_show_request(max_age=120.0):
+    """For GM's Screen: the path asked for (once), or ""."""
+    p = os.path.join(app_data_dir(), SHOW_REQUEST)
+    data = read_json(p, {}) or {}
+    if not data.get("path"):
+        return ""
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+    return data["path"] if time.time() - float(data.get("time", 0)) < max_age else ""
+
+
 def detached_kwargs():
     if IS_WIN:
         return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,

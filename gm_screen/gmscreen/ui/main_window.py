@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QInputDialog, QLabel, Q
                                QWidget)
 
 from ..core import jobs, launch, pipeline_core as pc, ue
+from ..core import roundtrip as rt
 from ..core.constants import APP_NAME, APP_VERSION
 from ..core.project import Project
 from ..core.util import open_path
@@ -106,6 +107,8 @@ class MainWindow(QMainWindow):
         self._info_timer.timeout.connect(self._refresh_shots_info)
         self.setWindowTitle(APP_NAME)
         self.resize(1600, 950)
+        from . import tips
+        tips.install()
         geo = settings["window_geometry"]
         if geo:
             from PySide6.QtCore import QByteArray
@@ -507,9 +510,48 @@ class MainWindow(QMainWindow):
         elif key == "activity":
             self.activity_page.refresh(p)
 
+    def _alive(self):
+        """Tell Unreal / Blender that GM's Screen is running (and how to start it), and pick up their
+        "Show in GM's Screen" requests."""
+        from ..core import publisher
+        try:
+            rt.write_json(os.path.join(rt.app_data_dir(), rt.APP_ALIVE),
+                          {"time": time.time(), "command": publisher.app_command()})
+            path = rt.take_show_request()
+        except OSError:
+            path = ""
+        if path:
+            self.show_path(path)
+
+    def show_path(self, path):
+        """Select whatever holds path (asset, environment, effect), opening its project first if needed."""
+        from ..core import publish as pub
+        root = pc.find_project_root(path) or ""
+        probe = os.path.dirname(path) if os.path.splitext(path)[1] else path
+        while probe and not os.path.isdir(os.path.join(probe, ".gmscreen")):
+            nxt = os.path.dirname(probe)
+            if nxt == probe:
+                probe = ""
+                break
+            probe = nxt
+        root = probe or root
+        if not root:
+            self.warn(f"{path} is not inside a GM's Screen project.")
+            return
+        if not self.project or os.path.normcase(self.project.root) != os.path.normcase(os.path.normpath(root)):
+            self.open_project(root)
+        ed = pub.find_entity_dir(path, root)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if ed and self.project:
+            key = os.path.relpath(ed, self.project.root).replace("\\", "/")
+            QTimer.singleShot(800, lambda: self.goto_entity(key))
+
     def _poll(self):
         """Pick up changes from Blender, Painter, a teammate on the shared drive or a version-control update.
         The check runs on the scan thread; _polled gets the result."""
+        self._alive()
         p = self.project
         if not p or not p.loaded:
             return

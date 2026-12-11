@@ -1206,18 +1206,24 @@ class GAS_OT_new_asset(bpy.types.Operator):
         ("LIBRARY", "Shared asset", "Reusable asset under Assets/<Category>, usable in any environment"),
         ("UNIQUE", "Only in one environment", "Asset used only by one environment: <Env>/Assets/<Asset>"),
     ], default="LIBRARY")
-    env: EnumProperty(name="Environment", items=env_items)
+    env: EnumProperty(name="Environment", items=env_items,
+                      description="The environment this asset belongs to (only for 'Only in one environment')")
     category: EnumProperty(name="Category", items=category_items, default=3,
                            update=lambda s, c: setattr(s, "mesh_type", category(s.category)[2]))
     asset_name: StringProperty(name="Asset Name", description="PascalCase, letters/digits/_ e.g. Crate_Wood_A")
-    mesh_type: EnumProperty(name="Mesh", items=[("STATIC", "Static", ""), ("SKELETAL", "Skeletal", "")])
-    texture_size: EnumProperty(name="Texture Size", items=TEXTURE_SIZES, default="2048")
+    mesh_type: EnumProperty(name="Mesh", items=[("STATIC", "Static", "No bones: props, weapons, buildings (SM_)"),
+                                                 ("SKELETAL", "Skeletal", "Has bones: characters, creatures (SK_)")],
+                            description="Static meshes have no bones; skeletal meshes get RIG and ANIM tasks")
+    texture_size: EnumProperty(name="Texture Size", items=TEXTURE_SIZES, default="2048",
+                               description="Texture resolution Painter starts with (512 px per meter is the target)")
     approx_height: FloatProperty(name="Approx Height (m)", default=1.0, min=0.01, soft_max=50,
                                  description="Used to scale front/side/top reference images")
     ref_source: StringProperty(name="Ref Images (optional)", subtype="DIR_PATH",
                                description="Folder whose images are copied into Ref")
-    engine: EnumProperty(name="Engine Preset", items=ENGINE_PRESETS, default="UE5")
-    clear_startup: BoolProperty(name="Remove startup Cube/Light/Camera", default=True)
+    engine: EnumProperty(name="Engine Preset", items=ENGINE_PRESETS, default="UE5",
+                         description="Export settings and naming for this game engine")
+    clear_startup: BoolProperty(name="Remove startup Cube/Light/Camera", default=True,
+                                description="Start the new file without Blender's default cube, light and camera")
 
     def invoke(self, context, event):
         p = prefs()
@@ -1375,7 +1381,8 @@ class GAS_OT_new_env(bpy.types.Operator):
     bl_label = "New Environment"
 
     env_name: StringProperty(name="Environment Name", description="PascalCase, e.g. DesertOutpost")
-    clear_startup: BoolProperty(name="Remove startup Cube/Light/Camera", default=True)
+    clear_startup: BoolProperty(name="Remove startup Cube/Light/Camera", default=True,
+                                description="Start the new file without Blender's default cube, light and camera")
 
     def invoke(self, context, event):
         return props_dialog(context, self, 520, "New Environment", "Create")
@@ -1520,7 +1527,8 @@ class GAS_OT_link_asset(bpy.types.Operator):
     bl_label = "Link Asset"
     bl_property = "asset"
 
-    asset: EnumProperty(name="Asset", items=library_asset_items)
+    asset: EnumProperty(name="Asset", items=library_asset_items,
+                        description="The asset to link into this layout (its published version when there is one)")
 
     def invoke(self, context, event):
         context.window_manager.invoke_search_popup(self)
@@ -1604,7 +1612,8 @@ class GAS_OT_apply_engine(bpy.types.Operator):
     bl_idname = "gameart.apply_engine"
     bl_label = "Apply Engine Preset"
 
-    engine: EnumProperty(name="Engine", items=ENGINE_PRESETS)
+    engine: EnumProperty(name="Engine", items=ENGINE_PRESETS,
+                         description="Export settings and naming for this game engine")
 
     def execute(self, context):
         coll = find_export_collection()
@@ -1961,7 +1970,8 @@ class GAS_OT_preview_look(bpy.types.Operator):
     bl_idname = "gameart.preview_look"
     bl_label = "Set Preview Look"
 
-    view: EnumProperty(name="View Transform", items=[(v, v, "") for v in VIEW_TRANSFORMS])
+    view: EnumProperty(name="View Transform", items=[(v, v, "") for v in VIEW_TRANSFORMS],
+                       description="How colors look in the viewport. ACES 1.3 is closest to Unreal's default")
 
     def execute(self, context):
         got = set_view_transform(context.scene, self.view)
@@ -2044,6 +2054,8 @@ class GAS_PT_panel(bpy.types.Panel):
         row = layout.row(align=True)
         row.operator("gameart.start", text="New Asset", icon="FILE_NEW").what = "ASSET"
         row.operator("gameart.start", text="New Environment", icon="WORLD").what = "ENV"
+        if bpy.data.filepath:
+            layout.operator("gameart.show_in_gmscreen", icon="WINDOW")
 
         scene = context.scene
         labels = dict((k, v) for k, v, _ in TASK_STATUSES)
@@ -2152,7 +2164,8 @@ class GAS_Preferences(bpy.types.AddonPreferences):
     mannequin_path: StringProperty(
         name="Mannequin (FBX/glTF/OBJ)", subtype="FILE_PATH",
         description="e.g. SKM_Manny exported from UE5. Empty = 1.8 m proxy box")
-    engine_preset: EnumProperty(name="Default engine", items=ENGINE_PRESETS, default="UE5")
+    engine_preset: EnumProperty(name="Default engine", items=ENGINE_PRESETS, default="UE5",
+                                description="Engine preset new assets start with")
     view_transform: EnumProperty(name="Preview look", items=[(v, v, "") for v in VIEW_TRANSFORMS],
                                  default=VIEW_TRANSFORMS[0],
                                  description="ACES 1.3 is the closest to UE5's default ACES-based tonemapper")

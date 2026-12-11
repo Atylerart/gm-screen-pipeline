@@ -83,3 +83,20 @@ def test_layout_change_moves_files(proj):
     assert pc.latest_task_file(na, "Crate", "MDL") == os.path.join(na, "Model", "Crate-MDL.blend")
     # Unreal tags written with the old names still find the asset
     assert rt.asset_for_ue_path(proj, "/Game/X/SM_Crate.SM_Crate", tag="Assets/Prop/Crate") == na
+
+
+def test_show_in_gmscreen_handoff(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(rt, "app_data_dir", lambda: str(tmp_path))
+    started = []
+    monkeypatch.setattr(rt.subprocess, "Popen", lambda cmd, **k: started.append(cmd))
+    with pytest.raises(RuntimeError):
+        rt.show_in_gmscreen("/p/Assets/Prop/Crate")          # never started on this PC: nothing to launch
+    rt.write_json(os.path.join(str(tmp_path), rt.APP_ALIVE), {"time": 0, "command": ["GMScreen"]})
+    assert rt.show_in_gmscreen("/p/Assets/Prop/Crate") == "starting GM's Screen" and started == [["GMScreen"]]
+    import time
+    rt.write_json(os.path.join(str(tmp_path), rt.APP_ALIVE), {"time": time.time(), "command": ["GMScreen"]})
+    assert rt.show_in_gmscreen("/p/Assets/Prop/Box") == "shown in GM's Screen" and len(started) == 1
+    assert rt.take_show_request() == "/p/Assets/Prop/Box"
+    assert rt.take_show_request() == ""

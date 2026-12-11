@@ -235,7 +235,9 @@ class GAS_OT_rt_switch_file(bpy.types.Operator):
     bl_idname = "gameart.rt_switch_file"
     bl_label = "Open Another File"
 
-    save: EnumProperty(name="Unsaved changes", items=[("SAVE", "Save", ""), ("DISCARD", "Don't Save", "")],
+    save: EnumProperty(name="Unsaved changes", items=[("SAVE", "Save", "Save your changes, then open the other file"),
+                                                      ("DISCARD", "Don't Save", "Throw your changes away")],
+                       description="What to do with the changes in the file you have open",
                        default="SAVE")
 
     def invoke(self, context, event):
@@ -414,10 +416,12 @@ class GAS_OT_rt_adopt(bpy.types.Operator):
     bl_idname = "gameart.rt_adopt"
     bl_label = "Bring into Library"
 
-    asset_name: StringProperty(name="Name")
-    category: EnumProperty(name="Category", items=category_items)
-    env: EnumProperty(name="Environment", items=env_items)
-    save_current: BoolProperty(name="Save the open file first", default=True)
+    asset_name: StringProperty(name="Name", description="Name of the new pipeline asset (letters, numbers, _)")
+    category: EnumProperty(name="Category", items=category_items, description="Category folder of the new asset")
+    env: EnumProperty(name="Environment", items=env_items,
+                      description="Leave on Shared for an asset any environment can use")
+    save_current: BoolProperty(name="Save the open file first", default=True,
+                               description="Save your open file before switching to the new asset")
 
     def invoke(self, context, event):
         c = _pending_adopt
@@ -1336,10 +1340,11 @@ class GMS_RT_Change(bpy.types.PropertyGroup):
     key: StringProperty()
     label: StringProperty()
     detail: StringProperty()
-    apply: BoolProperty(name="Apply", default=True)
+    apply: BoolProperty(name="Apply", default=True, description="Tick to apply this change, untick to skip it")
     conflict: BoolProperty()
     winner: EnumProperty(name="Keep", items=[("blender", "Blender", "Keep Blender's version"),
-                                              ("ue", "Unreal", "Keep Unreal's version")])
+                                              ("ue", "Unreal", "Keep Unreal's version")],
+                          description="Both sides changed this: which version to keep")
 
 
 class GMS_UL_rt_changes(bpy.types.UIList):
@@ -1461,7 +1466,9 @@ class GAS_OT_rt_level_sync(bpy.types.Operator):
     bl_idname = "gameart.rt_level_sync"
     bl_label = "Sync Level with UE5"
 
-    prefer: EnumProperty(name="Conflicts", items=[("blender", "Blender wins", ""), ("ue", "Unreal wins", "")],
+    prefer: EnumProperty(name="Conflicts", description="When both sides changed the same object, which wins by default "
+                         "(you can still pick per object in the review list)",
+                         items=[("blender", "Blender wins", ""), ("ue", "Unreal wins", "")],
                          default="blender")
     select: StringProperty(default="[]", options={"HIDDEN"})
     index: IntProperty(options={"HIDDEN"})
@@ -1960,6 +1967,25 @@ def startup_job():
 # ---------------------------------------------------------------------------
 # UI
 # ---------------------------------------------------------------------------
+class GAS_OT_show_in_gmscreen(bpy.types.Operator):
+    """Select this file's asset or environment in GM's Screen (statuses, notes, versions). Starts GM's Screen if
+    it is closed"""
+    bl_idname = "gameart.show_in_gmscreen"
+    bl_label = "Show in GM's Screen"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(bpy.data.filepath)
+
+    def execute(self, context):
+        try:
+            self.report({"INFO"}, rt.show_in_gmscreen(bpy.data.filepath))
+        except Exception as e:  # noqa: BLE001
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 class GAS_PT_unreal(bpy.types.Panel):
     """Everything Unreal in one place: live updates, push, level / library sync."""
     bl_label = "Unreal"
@@ -2001,7 +2027,7 @@ class GAS_PT_unreal(bpy.types.Panel):
                      icon="CHECKMARK" if _server else "INFO")
 
 
-classes = (GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,
+classes = (GAS_OT_show_in_gmscreen, GMS_RT_Change, GMS_UL_rt_changes, GAS_OT_rt_switch_file, GAS_OT_rt_adopt, GAS_OT_rt_push,
            GAS_OT_rt_level_sync, GAS_OT_rt_library_sync, GAS_PT_unreal)
 
 

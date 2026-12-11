@@ -25,6 +25,8 @@ ACTIONS = {
     "actor_substance": ops.edit_in_substance,
     "level_blender": ops.edit_level_in_blender,
     "library_sync": ops.sync_asset_library,
+    "asset_show": lambda: ops.from_content_browser(ops.show_in_gmscreen),
+    "actor_show": ops.show_in_gmscreen,
 }
 
 
@@ -65,7 +67,14 @@ def register():
         _add(f"ContentBrowser.AssetContextMenu.{cls}", "GmsEditInSubstance", "Edit in Substance",
              "Open the Substance Painter project (Designer for Material assets); creates it if there is none",
              "asset_substance")
+    for cls in ("StaticMesh", "SkeletalMesh", "AnimSequence", "MaterialInstanceConstant", "Texture2D"):
+        _add(f"ContentBrowser.AssetContextMenu.{cls}", "GmsShowInGMScreen", "Show in GM's Screen",
+             "Select this asset in GM's Screen (status, tasks, notes, versions). Starts GM's Screen if it is closed",
+             "asset_show")
     for menu_name in ("LevelEditor.ActorContextMenu", "LevelEditor.LevelEditorSceneOutliner.ContextMenu"):
+        _add(menu_name, "GmsActorShow", "Show in GM's Screen",
+             "Select the selected actor's asset in GM's Screen (or the level's environment if it has none)",
+             "actor_show")
         _add(menu_name, "GmsActorEditInBlender", "Edit in Blender",
              "One mesh actor: edit its asset. Several actors or other actors: edit the level in Blender",
              "actor_blender")

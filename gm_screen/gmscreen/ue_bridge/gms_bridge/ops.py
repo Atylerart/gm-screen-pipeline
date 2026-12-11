@@ -339,6 +339,31 @@ def edit_in_blender(mode="mesh"):
           rt.latest_task_file(asset_dir, task) or rt.latest_task_file(asset_dir, "MDL"))
 
 
+def show_in_gmscreen():
+    """Select the chosen asset (or the selected actor's asset, or this level's environment) in GM's Screen."""
+    root = project_root()
+    if not root:
+        return
+    target = None
+    actors = selected_actors() if not selected_assets_focus() else []
+    if actors:
+        mesh, _kind = actor_mesh(actors[0])
+        target = mesh
+    else:
+        objs = selected_assets()
+        target = objs[0] if objs else None
+    if target is not None and asset_class(target) in ("MaterialInstanceConstant", "Material", "Texture2D"):
+        target = mesh_using(target) or target
+    d = asset_dir_for(root, target) if target is not None else ""
+    if not d:
+        level = current_level()
+        d = rt.env_for_level(root, level) if level else ""
+    if not d:
+        message("This isn't part of a GM's Screen project yet (no pipeline asset or environment found).")
+        return
+    notify(rt.show_in_gmscreen(d))
+
+
 def selected_assets_focus():
     """True when the Content Browser selection should win over the viewport selection (the menu that was
     clicked sets this before calling)."""
