@@ -140,8 +140,10 @@ until checked in), cleans the references to them, and moves files Plastic does n
   project, version control, publish trigger, lock rules. Each problem has a Fix button; the window stays open and
   updates as you fix things.
 - **Connect to version control** (Setup check > Version control > Connect…): pick the system from a list (Plastic
-  now; `core/vcs.py` takes more providers), then the server and repository (or New repository…). It makes the
-  project folder a Plastic workspace, adds the ignore rules (`.local`, staging folders) and can do the first
+  now; `core/vcs.py` takes more providers), then the organization/server (every one your client knows; sign-in is checked per
+  organization, Sign in… opens Plastic), the workspace (a new one in the project folder with a name you choose, or
+  an existing one: the project moves into it, or the project already there opens) and the repository (or New
+  repository…). A new workspace makes the project folder a Plastic workspace, adds the ignore rules (`.local`, staging folders) and can do the first
   check-in. "None" keeps the project on this PC. The choice is stored in `.gmscreen/project.json` (`vcs`).
 - **Show in GM's Screen:** from Unreal (asset or actor right-click menu) and Blender (Pipeline panel). Brings
   GM's Screen forward on that item, starting it if needed.

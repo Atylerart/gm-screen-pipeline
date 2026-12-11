@@ -379,3 +379,25 @@ def test_install_trigger_name_and_server(ws):
     assert st["triggers"][-1]["name"] == plastic.TRIGGER_NAME
     assert st["triggers"][-1]["server"] == "testorg@cloud"
     assert plastic.trigger_installed(root)
+
+
+def test_existing_workspace_move_into(ws, tmp_path, monkeypatch):
+    """Use an existing workspace: the project folder moves into it and is checked in."""
+    import json
+    import shutil
+    from gmscreen.core import vcs
+    root, _asset = ws
+    shutil.rmtree(os.path.join(root, ".plastic"))
+    plastic._ws_cache.clear()
+    monkeypatch.setenv("FAKE_CM_SERVER", str(tmp_path / "server.json"))
+    other = tmp_path / "plasticws"
+    other.mkdir()
+    prov = vcs.provider("plastic")
+    prov.create_repo("neworg@cloud", "Main")
+    plastic.run(["wk", "mk", "Main_ws", str(other), "Main@neworg@cloud"])
+    assert ("Main_ws", str(other)) in prov.list_workspaces()
+    new = prov.move_into(root, str(other), log=lambda *_: None)
+    assert new == os.path.join(str(other), "ws") and not os.path.exists(root)
+    assert plastic.workspace_root(new) == str(other)
+    st = json.load(open(other / ".plastic" / "fake.json"))
+    assert st["changesets"] and any("asset.json" in p for p in st["changesets"][-1]["paths"])

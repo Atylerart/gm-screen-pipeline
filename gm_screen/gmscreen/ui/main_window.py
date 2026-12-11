@@ -1719,7 +1719,17 @@ class MainWindow(QMainWindow):
             (QMessageBox.information if ok else QMessageBox.warning)(par, "Publish on check-in", msg)
         elif fix == "vcs" and p:
             from .vcs_dialog import VcsDialog
-            if VcsDialog(p, par, self.settings).exec():
+            dlg = VcsDialog(p, par, self.settings)
+            if dlg.exec() and dlg.new_root:
+                if parent is not None:
+                    parent.close()        # the setup check belongs to the old folder
+                vcs_choice = p.config.get("vcs")
+                self.open_project(dlg.new_root)
+                if self.project and vcs_choice is None:
+                    from ..core import vcs as _vcs
+                    _vcs.set_choice(self.project, "plastic")
+                return
+            if dlg.result():
                 self.publishing.set_project(p)
                 self.team.set_project(p)
                 self.refresh()

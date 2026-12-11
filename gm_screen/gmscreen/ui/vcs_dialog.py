@@ -4,7 +4,7 @@ import webbrowser
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout,
-                               QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+                               QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
 from ..core import plastic, vcs
@@ -16,6 +16,7 @@ class VcsDialog(QDialog):
         super().__init__(parent)
         self.project = project
         self.settings = settings
+        self.new_root = ""             # set when the project moved / another project should open
         self.setWindowTitle("Connect to version control")
         self.resize(640, 520)
         self._jobs = []
@@ -103,6 +104,22 @@ class VcsDialog(QDialog):
                           "showing up here and in Plastic")
         manage.clicked.connect(self._remove_profile)
         f.addRow("", manage)
+        self.wk = QComboBox()
+        self.wk.setToolTip("Where the project lives in Plastic.\nNew workspace: this project folder becomes a "
+                           "workspace.\nExisting workspace: move the project into one you already have (or open "
+                           "the project that is already there).")
+        self.wk.addItem("New workspace in this project folder", "")
+        self.wk_name = QLineEdit(vcs.PlasticProvider.default_workspace_name(project.root))
+        self.wk_name.setToolTip("Name of the new workspace (only letters, digits, - and _). It is how Plastic "
+                                "lists it on this PC.")
+        wrow = QHBoxLayout()
+        wrow.setContentsMargins(0, 0, 0, 0)
+        wrow.addWidget(self.wk, 2)
+        wrow.addWidget(self.wk_name, 1)
+        ww = QWidget()
+        ww.setLayout(wrow)
+        f.addRow("Workspace:", ww)
+        self.wk.currentIndexChanged.connect(self._wk_changed)
         self.repo = QComboBox()
         self.repo.setToolTip("The repository this project goes into. Pick an empty one or make a new one.")
         new = QPushButton("New repository…")
@@ -114,6 +131,7 @@ class VcsDialog(QDialog):
         rrow.addWidget(new)
         rw = QWidget()
         rw.setLayout(rrow)
+        self.repo_row = rw
         f.addRow("Repository:", rw)
         self.checkin = QCheckBox("Check in the project's files now (first check-in)")
         self.checkin.setChecked(True)
@@ -162,12 +180,20 @@ class VcsDialog(QDialog):
         self.go.setText("Connect" if pid != vcs.NONE else "Use no version control")
         self._update_go()
 
+    def _wk_changed(self, *_):
+        existing = bool(self.wk.currentData())
+        self.wk_name.setVisible(not existing)
+        self.repo_row.setEnabled(not existing)       # an existing workspace already has its repository
+        self._update_go()
+
     def _update_go(self):
         if self.pid() != "plastic":
             self.go.setEnabled(True)
             return
         ws = plastic.workspace_root(self.project.root)
-        self.go.setEnabled(bool(plastic.available()) and (bool(ws) or bool(self.repo.currentText().strip())))
+        existing = bool(self.wk.currentData())
+        self.go.setEnabled(bool(plastic.available()) and (bool(ws) or existing or
+                                                         bool(self.repo.currentText().strip())))
 
     def _plastic_state(self):
         prov = vcs.provider("plastic")
@@ -199,6 +225,13 @@ class VcsDialog(QDialog):
                 self.server.setCurrentIndex(-1)
                 self.server.lineEdit().setPlaceholderText("Choose your organization/server, or type it")
         self._bg(lambda: prov.servers(remembered), got)
+
+        def got_wks(wks):
+            while self.wk.count() > 1:
+                self.wk.removeItem(1)
+            for name, path in (wks if isinstance(wks, list) else []):
+                self.wk.addItem(f"Existing: {name}  ({path})", path)
+        self._bg(prov.list_workspaces, got_wks)
         if ws:
             self.connected.setText(f"<b>Already connected.</b> This folder is the Plastic workspace {ws}. "
                                    "Click Connect to keep it.")
@@ -303,6 +336,10 @@ class VcsDialog(QDialog):
             vcs.set_choice(self.project, pid)
             self.accept()
             return
+        wk_path = self.wk.currentData()
+        if wk_path:
+            self._use_existing(prov, root, wk_path)
+            return
         spec = self.repo.currentText().strip()
         if not spec or spec == "Loading…":
             return
@@ -321,7 +358,7 @@ class VcsDialog(QDialog):
         if self.settings and server:
             self.settings["vcs_servers"] = [server] + [s for s in (self.settings["vcs_servers"] or []) if s != server]
         def work(log, _cancelled):
-            msg = prov.connect(root, spec, log, check_in=do_ci)
+            msg = prov.connect(root, spec, log, check_in=do_ci, ws_name=self.wk_name.text())
             log(msg)
             return {"ok": True, "message": msg}
         dlg = JobDialog(f"Connecting to {spec}", work, self, auto_close=lambda r: bool(r and r.get("ok")))
@@ -329,4 +366,35 @@ class VcsDialog(QDialog):
         res = dlg.result_value or {}
         if res.get("ok"):
             vcs.set_choice(self.project, pid)
+            self.accept()
+
+    def _use_existing(self, prov, root, wk_path):
+        """Existing workspace: open the GM's Screen project already in it, or move this project into it."""
+        self.new_root = ""
+        if os.path.isfile(os.path.join(wk_path, ".gmscreen", "project.json")):
+            if QMessageBox.question(self, "Open the project in that workspace?",
+                                    f"{wk_path} already holds a GM's Screen project.\n\nOpen that project instead "
+                                    "of this one? (Nothing is moved.)") == QMessageBox.Yes:
+                self.new_root = wk_path
+                self.accept()
+            return
+        dst = os.path.join(wk_path, os.path.basename(os.path.normpath(root)))
+        if QMessageBox.question(
+                self, "Move the project into the workspace?",
+                f"This project folder is not inside that workspace. GM's Screen can move it there:\n\n"
+                f"{root}\n→ {dst}\n\nClose Blender, Painter and Unreal files from this project first. "
+                + ("The project is then checked in." if self.checkin.isChecked() else ""),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        do_ci = self.checkin.isChecked()
+
+        def work(log, _cancelled):
+            new = prov.move_into(root, wk_path, log, check_in=do_ci)
+            return {"ok": True, "root": new}
+        dlg = JobDialog("Moving the project into the workspace", work, self,
+                        auto_close=lambda r: bool(r and r.get("ok")))
+        dlg.exec()
+        res = dlg.result_value or {}
+        if res.get("ok"):
+            self.new_root = res["root"]
             self.accept()

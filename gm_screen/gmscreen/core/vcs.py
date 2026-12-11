@@ -129,13 +129,47 @@ class PlasticProvider:
         ids = [ln.strip() for ln in out.splitlines() if ln.strip().isdigit()]
         return any(i != "0" for i in ids)
 
+    # -------------------------------------------------------------- workspaces
+    def list_workspaces(self):
+        """[(name, path)] of this PC's Plastic workspaces."""
+        try:
+            out = plastic._ok(["wk", "ls", "--format={wkname}#~#{path}"], timeout=30)
+        except plastic.PlasticError:
+            return []
+        return [tuple(ln.strip().split("#~#", 1)) for ln in out.splitlines() if "#~#" in ln]
+
+    @staticmethod
+    def default_workspace_name(root):
+        return re.sub(r"[^A-Za-z0-9_\-]", "_", os.path.basename(os.path.normpath(root))) or "project"
+
+    def move_into(self, root, ws_path, log=print, check_in=True):
+        """Move the project folder into an existing workspace (<ws>/<project folder name>) and check it in.
+        Returns the new project root."""
+        import shutil
+        dst = os.path.join(ws_path, os.path.basename(os.path.normpath(root)))
+        if os.path.exists(dst):
+            raise plastic.PlasticError(f"{dst} already exists in that workspace.")
+        log(f"Moving {root} -> {dst}…")
+        shutil.move(root, dst)
+        plastic._ws_cache.clear()
+        added = plastic.ensure_ignore_rules(dst, IGNORE_RULES)
+        if added:
+            log("Ignore rules added: " + ", ".join(added))
+        if check_in:
+            log("Checking in the project…")
+            cs = plastic.checkin([dst] + [os.path.join(ws_path, plastic.IGNORE_FILE)],
+                                 "GM's Screen: first check-in of the project")
+            log(f"Checked in (changeset {cs})." if cs else "Nothing to check in.")
+        return dst
+
     # -------------------------------------------------------------- connect
-    def connect(self, root, spec, log=print, check_in=True):
+    def connect(self, root, spec, log=print, check_in=True, ws_name=""):
         """Make the project folder a workspace of repository `spec`, add the ignore rules, and (check_in) add and
         check in the project's files. Returns a message."""
         if self.workspace(root):
             raise plastic.PlasticError(f"This folder is already in a Plastic workspace ({self.workspace(root)}).")
-        base = re.sub(r"[^A-Za-z0-9_\-]", "_", os.path.basename(os.path.normpath(root))) or "project"
+        base = re.sub(r"[^A-Za-z0-9_\-]", "_", ws_name.strip()) if ws_name.strip() else \
+            self.default_workspace_name(root)
         last = ""
         for n in range(0, 20):
             name = base if n == 0 else f"{base}_{n + 1}"

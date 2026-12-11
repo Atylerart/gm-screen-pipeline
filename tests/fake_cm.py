@@ -82,6 +82,10 @@ def main(argv):
             return 0
         if cmd == "repo" and args[0] in ("mk", "create"):
             srv["repos"][args[-1]] = srv["repos"].get(args[-1], 0)
+        elif cmd == "wk" and args[0] in ("ls", "list"):
+            for w in srv.get("workspaces", []):
+                print(f"{w['name']}#~#{w['path']}")
+            return 0
         elif cmd == "wk" and args[0] in ("mk", "create"):
             name, path, spec = args[1], args[2], args[3]
             if os.path.isdir(os.path.join(path, ".plastic")):
@@ -90,6 +94,7 @@ def main(argv):
             os.makedirs(os.path.join(path, ".plastic"), exist_ok=True)
             json.dump({"locks": {}, "checkedout": [], "changesets": [], "triggers": [], "controlled": {},
                        "repo": spec, "name": name}, open(os.path.join(path, ".plastic", "fake.json"), "w"))
+            srv.setdefault("workspaces", []).append({"name": name, "path": path})
         elif cmd == "find":
             spec = next(a for a in args if a.startswith("'")).strip("'")
             print("0")
