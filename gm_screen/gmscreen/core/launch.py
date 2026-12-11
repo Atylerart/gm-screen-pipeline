@@ -80,7 +80,7 @@ def plastic_checkout(path):
         return True, "Plastic cm not found; skipped checkout."
     try:
         r = subprocess.run([cm, "checkout", path], cwd=os.path.dirname(path), capture_output=True,
-                           text=True, timeout=60, creationflags=no_window_flags())
+                           text=True, timeout=60, creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"cm checkout failed: {e}"
     out = (r.stdout + r.stderr).strip()

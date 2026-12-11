@@ -746,12 +746,12 @@ def launch_blender(cmd, blend_file="", background=False, extra_args=(), capture=
     if background:
         if capture:
             return subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    creationflags=no_window_flags())
+                                    creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         out = open(job_log_path(), "ab")
         out.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} {cmd.get('op')} {blend_file}\n".encode("utf-8"))
         out.flush()
         return subprocess.Popen(args, env=env, stdout=out, stderr=subprocess.STDOUT,
-                                creationflags=no_window_flags())
+                                creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
     return subprocess.Popen(args, env=env, **detached_kwargs())
 
 

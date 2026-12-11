@@ -42,6 +42,9 @@ Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.
 - Blender panel: status, assignee and latest note; Open/Create for other tasks; Unreal box is a collapsed sub-panel;
   each add-on's panel only shows in its project type; Painter path comes from GM's Screen.
 ### Fixed
+- "The handle is invalid" from Plastic commands (Install publish on check-in and others) when GM's Screen runs
+  without a console: standard handles point at NUL at start, and every background command gets stdin from NUL.
+- Plastic trigger name (Plastic refuses `'`), and the trigger is made on the workspace's server.
 - Task labels collapsing to one letter, clipped combos and text in narrow panels, "." browse buttons, dialogs showing
   errors before any input, a stray pill in the empty detail panel; the Plastic checkout setting now says it is for VFX (Game always takes the lock).
 

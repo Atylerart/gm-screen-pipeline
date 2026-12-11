@@ -81,12 +81,16 @@ def run(args, cwd=None, timeout=TIMEOUT, stdin=None):
     if not cm:
         raise PlasticError("Plastic's cm command was not found")
     try:
+        extra = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}   # never a console
         p = subprocess.run([cm] + list(args), cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                           input=stdin, creationflags=_flags(), encoding="utf-8", errors="replace")
+                           creationflags=_flags(), encoding="utf-8", errors="replace", **extra)
     except subprocess.TimeoutExpired:
         raise PlasticError(f"cm {args[0]} took longer than {timeout} s")
     except OSError as e:
         raise PlasticError(f"cm could not run: {e}")
+    if p.returncode != 0 and "handle is invalid" in (p.stderr or p.stdout or "").lower():
+        raise PlasticError("cm wanted a console window (\"The handle is invalid\"). It usually asks to sign in: "
+                           "open the Plastic app, sign in to your organization, then try again.")
     return p.returncode, p.stdout or "", p.stderr or ""
 
 

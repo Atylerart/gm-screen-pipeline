@@ -199,14 +199,14 @@ def process_running(image):
         if IS_WIN:
             r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {image}", "/NH", "/FO", "CSV"],
                                capture_output=True, text=True, timeout=30, creationflags=no_window_flags(),
-                               errors="replace")
+                               errors="replace", stdin=subprocess.DEVNULL)
             return f'"{image.lower()}"' in (r.stdout or "").lower()
         if IS_MAC:
             part = MAC_PROCESS.get(image.lower())
             if not part:
                 return False
             pattern = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", part) + "( |$)"   # POSIX ERE, spaces kept
-            r = subprocess.run(["/usr/bin/pgrep", "-if", pattern], capture_output=True, text=True, timeout=10)
+            r = subprocess.run(["/usr/bin/pgrep", "-if", pattern], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
             return r.returncode == 0 and bool((r.stdout or "").strip())
     except (OSError, subprocess.SubprocessError):
         return False

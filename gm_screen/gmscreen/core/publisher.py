@@ -663,7 +663,7 @@ def export_blender(root, entity_dir, task, src, settings):
     tail = []
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env,
-                           timeout=3600, creationflags=no_window_flags())
+                           timeout=3600, creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         for line in (p.stdout or "").splitlines():
             if line.startswith("GMS_RESULT "):
                 res = json.loads(line[len("GMS_RESULT "):])
@@ -781,7 +781,7 @@ def run_ue_offline(ue_exe, uproject, code, log_fn=log):
     res, tail = None, []
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                             errors="replace", cwd=os.path.dirname(uproject), creationflags=no_window_flags())
+                             errors="replace", cwd=os.path.dirname(uproject), creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip()
             r = rt.parse_result([line])

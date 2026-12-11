@@ -26,6 +26,36 @@ FREEZE_S = 10       # the window not answering this long writes every thread's s
 _log_path = ""
 
 
+def _fix_std_handles():
+    """Windows GUI process (GMScreen.exe, pythonw, a Plastic trigger): the standard handles are missing or invalid.
+    Python's subprocess then fails with "[WinError 6] The handle is invalid" whenever it redirects only some of a
+    child's streams (e.g. capture_output without stdin), and console tools like cm can fail the same way. Point
+    every missing standard handle at NUL once, for this process and everything it starts."""
+    if not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.GetStdHandle.restype = wintypes.HANDLE
+        k32.GetStdHandle.argtypes = [wintypes.DWORD]
+        k32.GetFileType.argtypes = [wintypes.HANDLE]
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        k32.SetStdHandle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+        invalid = wintypes.HANDLE(-1).value
+        for std, access in ((-10, 0x80000000), (-11, 0x40000000), (-12, 0x40000000)):   # in, out, err
+            h = k32.GetStdHandle(std & 0xFFFFFFFF)
+            if h and h != invalid and k32.GetFileType(h) != 0:
+                continue                                   # a real handle: leave it alone
+            nul = k32.CreateFileW("NUL", access, 3, None, 3, 0, None)   # share read|write, OPEN_EXISTING
+            if nul and nul != invalid:
+                k32.SetStdHandle(std & 0xFFFFFFFF, nul)
+    except Exception:  # noqa: BLE001 - never stop the app from starting over this
+        pass
+
+
 def _setup_logging():
     """No console (GMScreen.exe, pythonw): send print output, tracebacks and Qt warnings to the log file."""
     global _log_path
@@ -174,6 +204,7 @@ def _publish_cli(arg):
 
 
 def main():
+    _fix_std_handles()
     for arg in sys.argv[1:]:
         if arg in ("--publish-trigger", "--publish-worker"):
             return _publish_cli(arg)

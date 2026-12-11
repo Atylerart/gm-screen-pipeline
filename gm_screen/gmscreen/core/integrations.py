@@ -242,7 +242,7 @@ def exe_version(exe, timeout=60):
     """(major, minor) from 'blender --version', or None."""
     try:
         r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=timeout,
-                           creationflags=no_window_flags(), errors="replace")
+                           creationflags=no_window_flags(), errors="replace", stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
     m = re.search(r"Blender\s+(\d+)\.(\d+)", r.stdout or "")
@@ -323,7 +323,7 @@ def enable_addons(exe, modules, log=print, timeout=300):
     cmd = [exe, "-b", "-noaudio", "--python-exit-code", "1", "--python", ENABLE_SCRIPT, "--"] + list(modules)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=no_window_flags(),
-                           errors="replace")
+                           errors="replace", stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         log(f"    could not run Blender: {e}")
         return {m: "failed" for m in modules}

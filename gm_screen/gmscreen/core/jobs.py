@@ -55,7 +55,7 @@ def run_blender_job(blender_exe, job, log, cancelled=lambda: False, addon_path="
     res = {"ok": False, "error": "Blender gave no result"}
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                             encoding="utf-8", errors="replace", env=env, creationflags=no_window_flags())
+                             encoding="utf-8", errors="replace", env=env, creationflags=no_window_flags(), stdin=subprocess.DEVNULL)
         for line in p.stdout:
             line = line.rstrip()
             if line.startswith("GMS_RESULT "):

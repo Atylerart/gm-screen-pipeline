@@ -401,3 +401,45 @@ def test_existing_workspace_move_into(ws, tmp_path, monkeypatch):
     assert plastic.workspace_root(new) == str(other)
     st = json.load(open(other / ".plastic" / "fake.json"))
     assert st["changesets"] and any("asset.json" in p for p in st["changesets"][-1]["paths"])
+
+
+def test_project_in_workspace_subfolder(ws, tmp_path, monkeypatch):
+    """Workspace at Elixir/, GM's Screen project at Elixir/Art, Unreal beside it: check-in, tracker check-in,
+    trigger -> publish target, trigger install, ignore.conf at the workspace root, setup check."""
+    import shutil
+    from gmscreen.core import setupcheck, vcs
+    from gmscreen.core.project import Project
+    from gmscreen.core.settings import Settings
+    old_root, _ = ws
+    wsroot = tmp_path / "Elixir"
+    (wsroot / "Unreal").mkdir(parents=True)
+    shutil.move(os.path.join(old_root, ".plastic"), wsroot / ".plastic")
+    shutil.move(old_root, wsroot / "Art")
+    root = str(wsroot / "Art")
+    asset = os.path.join(root, "Assets", "Prop", "Crate")
+    plastic._ws_cache.clear()
+    assert plastic.workspace_root(root) == str(wsroot)
+    p = Project(root)
+    assert vcs.chosen(p) == "plastic"
+    # ignore rules go to the workspace root
+    vcs_rules = plastic.ensure_ignore_rules(root, vcs.IGNORE_RULES)
+    assert vcs_rules and os.path.isfile(wsroot / "ignore.conf") and not os.path.isfile(os.path.join(root, "ignore.conf"))
+    # task check-in from the subfolder
+    with open(os.path.join(asset, "TEX", "Crate.spp"), "wb") as f:
+        f.write(b"spp")
+    cs = plastic.checkin([os.path.join(asset, "TEX")], "Crate textures")
+    assert cs == 1
+    # the trigger maps the changeset back to the project in the subfolder
+    targets = publisher.job_targets({"workspace": str(wsroot), "changeset": cs})
+    assert (root, asset, "TEX") in targets
+    # tracker data check-in
+    pc.update_json(os.path.join(asset, "asset.json"), lambda d: d.setdefault("tasks", {}).setdefault(
+        "MDL", {}).__setitem__("status", "review"))
+    tcs, n = plastic.checkin_tracker(root, "austin")
+    assert tcs and n >= 1
+    # trigger install from the project folder (Setup check passes the workspace root, the dialog the project)
+    ok, msg = plastic.install_trigger(["GMScreen.exe"], cwd=plastic.workspace_root(root))
+    assert ok, msg
+    assert plastic.trigger_installed(root)
+    rows = {r["id"]: r for r in setupcheck.run(Settings(), Project(root))}
+    assert rows["vcs"]["ok"] and rows["trigger"]["ok"]

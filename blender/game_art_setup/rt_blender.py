@@ -1328,7 +1328,7 @@ def subprocess_export(mdl):
     try:
         out = subprocess.run([bpy.app.binary_path, "-b", "-noaudio", mdl, "--python-expr",
                               "import bpy; bpy.ops.gameart.export_mesh()"],
-                             capture_output=True, text=True, timeout=600, creationflags=rt.no_window_flags())
+                             capture_output=True, text=True, timeout=600, creationflags=rt.no_window_flags(), stdin=subprocess.DEVNULL)
         if out.returncode != 0:
             return f"{os.path.basename(mdl)}: background export failed"
     except Exception as e:  # noqa: BLE001
