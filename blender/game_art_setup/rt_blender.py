@@ -231,15 +231,15 @@ _pending_switch = {}
 
 
 class GAS_OT_rt_switch_file(bpy.types.Operator):
-    """Save the open file, then open another one (requested from Unreal)"""
+    """Save the open file, then open another one (asked for by GM's Screen or Unreal)"""
     bl_idname = "gameart.rt_switch_file"
-    bl_label = "Open File from Unreal"
+    bl_label = "Open Another File"
 
     save: EnumProperty(name="Unsaved changes", items=[("SAVE", "Save", ""), ("DISCARD", "Don't Save", "")],
                        default="SAVE")
 
     def invoke(self, context, event):
-        return G().props_dialog(context, self, 480, "Unreal wants to open a file", "Open")
+        return G().props_dialog(context, self, 480, "Open another file", "Open")
 
     def draw(self, context):
         col = self.layout.column()
@@ -1944,7 +1944,7 @@ def startup_job():
 
     def go():
         try:
-            if cmd.get("op") == "open_asset" and bpy.data.filepath:
+            if cmd.get("op") == "open_asset" and bpy.data.filepath and not cmd.get("create"):
                 post_open(cmd)
             elif cmd.get("op") == "level_sync" and bpy.data.filepath:
                 run_op("gameart.rt_level_sync", "INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),

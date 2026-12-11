@@ -20,7 +20,7 @@ from .scanner import Scanner
 from .settings_dialog import SettingsDialog
 from .shots import ShotDetail, ShotsPage
 from .notices import JobTray, NoticeBar
-from .widgets import JobDialog, ThumbCache, button, label
+from .widgets import ThumbCache, button, label
 
 POLL_MS = (3000, 10000, 30000, 60000)   # change checks: more often on fast drives
 FULL_SCAN_MIN_S = 180                   # full re-read (new renders, work files) at most this often
@@ -633,9 +633,7 @@ class MainWindow(QMainWindow):
                 publisher._sinks.remove(log)
             log(msg)
             return msg
-        dlg = JobDialog(f"Update Unreal: {e.name}", fn, self)
-        dlg.exec()
-        self._after_change(e.key)
+        self.jobs.run(f"Updating Unreal: {e.name}", fn, on_done=lambda _r: self._after_change(e.key))
 
     def publish_now(self, e, task):
         """Task menu: publish what is checked in now (same as a check-in would)."""
@@ -657,26 +655,57 @@ class MainWindow(QMainWindow):
             msg = res.get("message") or ("Published." if res.get("ok") else "Not published (see the task).")
             log(msg)
             return res
-        dlg = JobDialog(f"Publish {e.name} {task}", fn, self)
-        dlg.exec()
-        self._after_change(e.key)
+        self.jobs.run(f"Publishing {e.name} {task}", fn, on_done=lambda _r: self._after_change(e.key))
+
+    # ------------------------------------------------------------------ helpers
+    APP_NAMES = {"blender_exe": "Blender", "painter_exe": "Substance 3D Painter", "designer_exe": "Substance 3D "
+                 "Designer", "ue_editor_exe": "Unreal Editor", "nuke_exe": "Nuke"}
+
+    def need_app(self, key):
+        """True if the application path is set; else a notice with a button to the right Settings field."""
+        if self.settings[key]:
+            return True
+        what = self.APP_NAMES.get(key, key)
+        self.notices.show_notice(f"GM's Screen doesn't know where {what} is installed yet.", "warn",
+                                 [("Set it in Settings", lambda: self.open_settings(focus=key),
+                                   f"Settings > Applications > {what}")], key="need_" + key)
+        return False
+
+    def warn(self, text, title=None):
+        self.notices.show_notice(text, "error")
+
+    def _started(self, entity, task, path_or_text):
+        """Bookkeeping after something was opened for a task: activity log, Not Started/Ready -> In Progress."""
+        if not entity:
+            return
+        self.project.log("open", entity.key, task=task or "", text=os.path.basename(path_or_text))
+        if task and self.settings.data.get("auto_wip_on_open", True):
+            t = entity.task(task) or {}
+            if t.get("status", "not_started") in ("not_started", "ready") or t.get("derived"):
+                if t.get("status") != "wip" or t.get("derived"):
+                    self.project.set_task_status(entity.key, task, "wip")
+                self._after_change(entity.key)
 
     def open_file(self, path, entity=None, task=None):
+        """Open a work file in its application. A .blend goes to the Blender that is already running (it asks to
+        save the open file first) and only starts a new Blender when none is running."""
+        key = launch.app_for(path)
+        if key and not self.need_app(key):
+            return False
         if not self._checkout(path):
             return False
         try:
-            launch.open_file(self.settings, path)
-        except launch.LaunchError as ex:
-            QMessageBox.warning(self, APP_NAME, str(ex))
+            if path.lower().endswith(".blend"):
+                from ..core import roundtrip as rt
+                how = rt.blender_do({"op": "open_file", "path": path}, path)
+                self.statusBar().showMessage(f"{os.path.basename(path)}: " + (
+                    "opened in your running Blender" if how == "sent to Blender" else "starting Blender…"), 8000)
+            else:
+                launch.open_file(self.settings, path)
+        except (launch.LaunchError, RuntimeError) as ex:
+            self.warn(f"Could not open {os.path.basename(path)}: {ex}")
             return False
-        if entity:
-            self.project.log("open", entity.key, task=task or "", text=os.path.basename(path))
-            if task and self.settings.data.get("auto_wip_on_open", True):
-                t = entity.task(task) or {}
-                if t.get("status", "not_started") in ("not_started", "ready") or t.get("derived"):
-                    if t.get("status") != "wip" or t.get("derived"):
-                        self.project.set_task_status(entity.key, task, "wip")
-                    self._after_change(entity.key)
+        self._started(entity, task, path)
         return True
 
     # ------------------------------------------------------------------ VFX: shots
@@ -689,8 +718,7 @@ class MainWindow(QMainWindow):
         if t[4] == "nuke":
             self._new_comp(e)
             return
-        if not self.settings["blender_exe"]:
-            QMessageBox.warning(self, APP_NAME, "Set the Blender path in Settings first.")
+        if not self.need_app("blender_exe"):
             return
         tracks = pc.track_files(e.shot.source_dir)
         pick = self._preferred_track(tracks)
@@ -709,9 +737,9 @@ class MainWindow(QMainWindow):
                 ne = self.project.entity(e.key) or e
                 self.open_file(out, ne, task_id)
 
-        JobDialog(f"New {t[1]} file for {e.key}", lambda log, c: jobs.build_shot_file(
+        self.jobs.run(f"Creating {os.path.basename(out)}", lambda log, c: jobs.build_shot_file(
             self.settings, e, task_id, pick[1] if pick else "", pick[0] if pick else "", log, c, addon, out),
-            self, on_done=done).exec()
+            on_done=done, success_text=f"{os.path.basename(out)} created; opening it in Blender")
 
     @staticmethod
     def _preferred_track(tracks):
@@ -753,9 +781,8 @@ class MainWindow(QMainWindow):
             return
         self._after_change(e.key)
         ne = self.project.entity(e.key) or e
-        if not self.settings["nuke_exe"]:
-            QMessageBox.information(self, APP_NAME, f"Created {out}.\nSet the Nuke path in Settings to open comp "
-                                    "scripts from GM's Screen.")
+        if not self.need_app("nuke_exe"):
+            self.notices.show_notice(f"Created {os.path.basename(out)}.", "ok")
             return
         self.open_file(out, ne, "COMP")
 
@@ -816,12 +843,15 @@ class MainWindow(QMainWindow):
                 self.project.log("copy", code, text=f"{len(pairs)} item(s) from {v['src']}")
             self._store_frames(code, res, pick)
             self._after_change(e.key)
+            f = isinstance(res, dict) and res.get("ok") and build and (res.get("file") or "")
+            if f and os.path.isfile(f):
+                self.open_file(f, self.project.entity(e.key) or e, v["task"])
 
-        if pairs or build:
-            JobDialog(f"New {e.key}", work, self, on_done=done).exec()
-        else:
-            self._after_change(e.key)
+        self._after_change(e.key)
         self.goto_entity(e.key)
+        if pairs or build:
+            self.jobs.run(f"Setting up {e.key}", work, on_done=done,
+                          success_text=f"{e.key} is ready" + ("; opening the first file in Blender" if build else ""))
 
     def cast_dialog(self, effect):
         dlg = CastDialog(self.project, effect, self)
@@ -849,6 +879,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ game + VFX assets
     def open_task(self, e, task, app=None):
+        """Open a task's work file. A missing file is created first (asked once), then opened."""
         if e.vfx:
             self._open_vfx_asset_task(e, task)
             return
@@ -857,15 +888,17 @@ class MainWindow(QMainWindow):
             return
         if task == "TEX":
             if app == "designer" or (app is None and e.category == "Material"):
+                if not self.need_app("designer_exe"):
+                    return
                 sbs = e.latest_file("TEX", "sbs")
                 try:
                     if sbs:
                         self.open_file(sbs, e, task)
                     else:
                         launch.launch(self.settings["designer_exe"])
-                        self.project.log("open", e.key, task=task, text="Designer")
+                        self._started(e, task, "Designer")
                 except launch.LaunchError as ex:
-                    QMessageBox.warning(self, APP_NAME, str(ex))
+                    self.warn(str(ex))
                 return
             spp = e.latest_file("TEX", "spp")
             if spp:
@@ -873,34 +906,89 @@ class MainWindow(QMainWindow):
                 return
             mdl = e.latest_file("MDL")
             if e.has_model() and mdl:
-                if QMessageBox.question(self, "No Painter project yet",
-                                        "The Painter project is made by Send to Painter in Blender (it exports, "
-                                        "bakes and saves the .spp).\n\nOpen the MDL file in Blender now?") == QMessageBox.Yes:
-                    self.open_file(mdl, e, "MDL")
+                if not (self.need_app("blender_exe") and self.need_app("painter_exe")):
+                    return
+                if QMessageBox.question(
+                        self, "No Painter project yet",
+                        f"{e.name} has no Painter project yet.\n\nGM's Screen will export the low and high meshes "
+                        f"from {os.path.basename(mdl)}, bake them, create {e.name}.spp and open it in Painter. "
+                        "This runs in the background and takes a minute or two.\n\nGo ahead?") != QMessageBox.Yes:
+                    return
+                self._send_to_painter(e, mdl)
+                return
+            if not self.need_app("painter_exe"):
                 return
             try:
                 launch.launch(self.settings["painter_exe"])
+                self._started(e, task, "Painter")
             except launch.LaunchError as ex:
-                QMessageBox.warning(self, APP_NAME, str(ex))
+                self.warn(str(ex))
             return
         f = e.latest_file(task)
         if f:
             self.open_file(f, e, task)
             return
-        if task == "MDL":
-            if QMessageBox.question(self, "No file yet", f"No {task} file yet. Create it now in Blender "
-                                    "(background)?") == QMessageBox.Yes:
-                self.build_scene(e)
+        if not self.need_app("blender_exe"):
             return
-        src_task = "MDL" if task == "RIG" else "RIG"
-        src = e.latest_file(src_task) or e.latest_file("MDL")
-        if src:
-            QMessageBox.information(self, f"No {task} file yet",
-                                    f"Opening the latest {src_task} file. Use 'New {task} File' in Blender's "
-                                    "Pipeline panel to create it.")
-            self.open_file(src, e, src_task)
-        else:
-            QMessageBox.information(self, APP_NAME, f"No {task} file and no {src_task}/MDL file to start from.")
+        if task == "MDL":
+            out = pc.task_file(e.dir, e.name, "MDL")
+            if QMessageBox.question(self, "No Modeling file yet",
+                                    f"Create {os.path.basename(out)} (scale reference, collections and your "
+                                    "reference images) and open it in Blender?") == QMessageBox.Yes:
+                self.build_scene(e, open_after=True)
+            return
+        # RIG starts as a copy of the MDL file; ANIM links the RIG (made first if it is missing).
+        src = e.latest_file("MDL")
+        if not src:
+            self.warn(f"{e.name} has no Modeling file yet. Create the MDL file first: the {e.task_label(task)} file "
+                      "starts from it.")
+            return
+        what = "a copy of the Modeling file" if task == "RIG" else \
+            ("the Rigging file (made first from the Modeling file)" if not e.latest_file("RIG") else
+             "the Rigging file, linked")
+        out = pc.task_file(e.dir, e.name, task)
+        if QMessageBox.question(self, f"No {e.task_label(task)} file yet",
+                                f"Create {os.path.basename(out)} from {what} and open it in Blender?") != QMessageBox.Yes:
+            return
+        if not self._checkout(src):
+            return
+        from ..core import roundtrip as rt
+        try:
+            how = rt.blender_do({"op": "open_asset", "root": self.project.root, "asset_dir": e.dir, "task": task,
+                                 "create": True}, src)
+        except RuntimeError as ex:
+            self.warn(f"Could not create the {e.task_label(task)} file: {ex}")
+            return
+        self.statusBar().showMessage(f"{os.path.basename(out)}: " + (
+            "being created in your running Blender" if how == "sent to Blender" else "starting Blender…"), 8000)
+        self._started(e, task, out)
+
+    def _send_to_painter(self, e, mdl):
+        """Background Blender: export low/high, bake, create the .spp and open Painter (the add-on's Send to
+        Painter, the same thing Unreal's Edit in Substance runs)."""
+        from ..core import roundtrip as rt
+        root = self.project.root
+
+        def work(log, cancelled):
+            p = rt.launch_blender({"op": "send_to_painter", "root": root, "asset_dir": e.dir}, mdl,
+                                  background=True, capture=True)
+            for raw in p.stdout:
+                line = raw.decode("utf-8", "replace").rstrip() if isinstance(raw, bytes) else raw.rstrip()
+                if line:
+                    log(line)
+                if cancelled():
+                    p.kill()
+                    return {"ok": False, "error": "cancelled"}
+            p.wait()
+            return {"ok": p.returncode == 0, "error": "" if p.returncode == 0 else
+                    f"Blender stopped with code {p.returncode} (see the log)"}
+
+        def done(res):
+            self._after_change(e.key)
+            if res.get("ok"):
+                self._started(self.project.entity(e.key) or e, "TEX", f"{e.name}.spp")
+        self.jobs.run(f"Preparing {e.name} for Painter (export + bake)", work, on_done=done,
+                      success_text=f"{e.name}: Painter is opening with the new project")
 
     # ------------------------------------------------------------------ game environments
     def _open_env_task(self, e, task):
@@ -919,15 +1007,16 @@ class MainWindow(QMainWindow):
             blk = e.latest_file("BLOCKOUT")
             extra = f", with {os.path.basename(blk)} linked as a wireframe guide" if blk else \
                 " (there is no Blockout file to link as a guide yet)"
+        if not self.need_app("blender_exe"):
+            return
         if QMessageBox.question(self, f"No {e.task_label(task)} file yet",
-                                f"Create {os.path.basename(out)} in Blender (background){extra}, and open it?") \
+                                f"Create {os.path.basename(out)}{extra}, and open it in Blender?") \
                 != QMessageBox.Yes:
             return
         self._build_env_file(e, task, open_after=True)
 
     def _build_env_file(self, e, task, open_after=False):
-        if not self.settings["blender_exe"]:
-            QMessageBox.warning(self, APP_NAME, "Set the Blender path in Settings first.")
+        if not self.need_app("blender_exe"):
             return
         addon = self.settings.data.get("addon_dev_path", "")
         out = pc.env_task_file(e.dir, e.name, task)
@@ -940,17 +1029,18 @@ class MainWindow(QMainWindow):
             if open_after and isinstance(res, dict) and res.get("ok"):
                 self.open_file(out, self.project.entity(e.key) or e, task)
 
-        JobDialog(f"New {e.task_label(task)} file for {e.name}", work, self, on_done=done).exec()
+        self.jobs.run(f"Creating {os.path.basename(out)}", work, on_done=done,
+                      success_text=f"{os.path.basename(out)} created" + ("; opening it in Blender" if open_after else ""))
 
     def _ue_project(self):
         """(UnrealEditor path, .uproject) or None after telling the user what to set."""
-        if not self.settings["ue_editor_exe"]:
-            QMessageBox.warning(self, "Unreal", "Set the Unreal Editor path in Settings > Applications first.")
+        if not self.need_app("ue_editor_exe"):
             return None
         up = self.settings.project(self.project.root).get("uproject", "")
         if not up or not os.path.isfile(up):
-            QMessageBox.information(self, "Unreal", "Set this project's Unreal project (.uproject) in "
-                                                    "Settings > Project first.")
+            self.notices.show_notice("This project isn't linked to an Unreal project (.uproject) yet.", "warn",
+                                     [("Link it in Settings", lambda: self.open_settings(focus="uproject"),
+                                       "Settings > Project > Unreal project")], key="need_uproject")
             return None
         return self.settings["ue_editor_exe"], up
 
@@ -973,26 +1063,23 @@ class MainWindow(QMainWindow):
         self._run_open_level(e, task, template, allow_second=False)
 
     def _run_open_level(self, e, task, template, allow_second):
-        out = {}
-
         def work(log, cancelled):
-            return ue.open_level(self.project, e, self.settings, template, log, cancelled, allow_second=allow_second)
+            res = ue.open_level(self.project, e, self.settings, template, log, cancelled, allow_second=allow_second)
+            if isinstance(res, dict) and res.get("running"):
+                res = dict(res, ok=True, _ask=True)        # not a failure: we ask below
+            return res
 
         def done(res):
-            out["res"] = res
-
-        JobDialog(f"Open {e.name} in Unreal", work, self, on_done=done,
-                  auto_close=lambda r: isinstance(r, dict) and (r.get("ok") or r.get("running"))).exec()
-        res = out.get("res")
-        if not isinstance(res, dict):
-            return
-        if res.get("running") and not allow_second:
-            if QMessageBox.question(self, "Unreal Editor is open", res.get("error", "") +
-                                    "\n\nStart another Unreal Editor anyway?") == QMessageBox.Yes:
-                self._run_open_level(e, task, template, allow_second=True)
-            return
-        if res.get("ok"):
-            self._level_opened(e, task, res)
+            if not isinstance(res, dict):
+                return
+            if res.get("_ask") and not allow_second:
+                if QMessageBox.question(self, "Unreal Editor is open", res.get("error", "") +
+                                        "\n\nStart another Unreal Editor anyway?") == QMessageBox.Yes:
+                    self._run_open_level(e, task, template, allow_second=True)
+                return
+            if res.get("ok"):
+                self._level_opened(e, task, res)
+        self.jobs.run(f"Opening {e.name} in Unreal", work, on_done=done, quiet=True)
 
     def _level_opened(self, e, task, res):
         level = res.get("level", "")
@@ -1033,6 +1120,8 @@ class MainWindow(QMainWindow):
                 self.open_file(spp, e, task)
                 return
             target = pc.vfx_asset_task_file(e.dir, e.name, task, 1, "spp")
+            if not self.need_app("painter_exe"):
+                return
             QMessageBox.information(self, "No Painter project yet",
                                     f"Painter opens now. Save the project as\n{target}\nso GM's Screen finds it.")
             try:
@@ -1046,15 +1135,16 @@ class MainWindow(QMainWindow):
             self.open_file(f, e, task)
             return
         out = pc.vfx_asset_task_file(e.dir, e.name, task, 1)
+        if not self.need_app("blender_exe"):
+            return
         if QMessageBox.question(self, f"No {label_} file yet",
-                                f"Create {os.path.basename(out)} in Blender (background) from your startup scene "
-                                "and open it?") != QMessageBox.Yes:
+                                f"Create {os.path.basename(out)} from your Blender startup scene and open it?"
+                                ) != QMessageBox.Yes:
             return
         self._build_vfx_asset_file(e, task, open_after=True)
 
     def _build_vfx_asset_file(self, e, task, open_after=False):
-        if not self.settings["blender_exe"]:
-            QMessageBox.warning(self, APP_NAME, "Set the Blender path in Settings first.")
+        if not self.need_app("blender_exe"):
             return
         out = pc.vfx_asset_task_file(e.dir, e.name, task, 1)
 
@@ -1069,30 +1159,46 @@ class MainWindow(QMainWindow):
             if open_after and isinstance(res, dict) and res.get("ok"):
                 self.open_file(out, self.project.entity(e.key) or e, task)
 
-        JobDialog(f"New {e.task_label(task)} file for {e.name}", work, self, on_done=done).exec()
+        self.jobs.run(f"Creating {os.path.basename(out)}", work, on_done=done,
+                      success_text=f"{os.path.basename(out)} created" + ("; opening it in Blender" if open_after else ""))
 
-    def build_scene(self, e):
+    def build_scene(self, e, open_after=True, engine=None, height=None):
+        """Create the first work file (asset: MDL; environment: Blockout; VFX asset: its first Blender task) and,
+        by default, open it when it is ready."""
         if e.vfx:
             first = e.tasks()[0][0] if e.tasks() else None
             if first and first != "TEXTURE":
-                self._build_vfx_asset_file(e, first)
+                self._build_vfx_asset_file(e, first, open_after)
             return
         if e.type == "environment":
-            self._build_env_file(e, "BLOCKOUT")
+            self._build_env_file(e, "BLOCKOUT", open_after)
+            return
+        if not self.need_app("blender_exe"):
             return
         addon = self.settings.data.get("addon_dev_path", "")
+        out = pc.task_file(e.dir, e.name, "MDL")
 
         def work(log, cancelled):
-            return jobs.build_asset_scene(self.settings, e, e.mesh_type.upper(), log=log,
-                                          cancelled=cancelled, addon_path=addon)
-        JobDialog(f"Building {e.name}", work, self, on_done=lambda _r: self._after_change(e.key)).exec()
+            kw = {}
+            if engine:
+                kw["engine"] = engine
+            if height:
+                kw["approx_height"] = height
+            return jobs.build_asset_scene(self.settings, e, e.mesh_type.upper(), log=log, cancelled=cancelled,
+                                          addon_path=addon, **kw)
+
+        def done(res):
+            self._after_change(e.key)
+            if open_after and isinstance(res, dict) and res.get("ok") and os.path.isfile(out):
+                self.open_file(out, self.project.entity(e.key) or e, "MDL")
+        self.jobs.run(f"Creating {os.path.basename(out)}", work, on_done=done,
+                      success_text=f"{os.path.basename(out)} created" + ("; opening it in Blender" if open_after else ""))
 
     def push_ue(self, e):
-        if not self.settings["ue_editor_exe"]:
-            QMessageBox.warning(self, "Push to UE5", "Set the Unreal Editor path in Settings first.")
+        if not self.need_app("ue_editor_exe"):
             return
-        JobDialog(f"Push {e.name} to UE5", lambda log, c: ue.push_entity(self.project, e, self.settings, log),
-                  self, on_done=lambda _r: self._after_change(e.key)).exec()
+        self.jobs.run(f"Sending {e.name} to Unreal", lambda log, c: ue.push_entity(self.project, e, self.settings, log),
+                      on_done=lambda _r: self._after_change(e.key), success_text=f"{e.name} is up to date in Unreal")
 
     def open_ue(self):
         if not self.project:
@@ -1127,18 +1233,26 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "New Asset", str(ex))
             return
         addon = self.settings.data.get("addon_dev_path", "")
+        build = v["build"] and self.need_app("blender_exe")
+        out = pc.task_file(e.dir, e.name, "MDL")
 
         def work(log, cancelled):
             n = jobs.copy_refs(v["refs"], os.path.join(e.dir, pc.REF_DIR), log, cancelled) if v["refs"] else 0
             log(f"Created {e.dir} ({n} refs)")
-            if v["build"]:
+            if build:
                 return jobs.build_asset_scene(self.settings, e, v["mesh_type"], v["engine"], v["height"], log,
                                               cancelled, addon)
             return {"ok": True}
-        if v["refs"] or v["build"]:
-            JobDialog(f"New asset {e.name}", work, self).exec()
+
+        def done(res):
+            self._after_change(e.key)
+            if build and isinstance(res, dict) and res.get("ok") and os.path.isfile(out):
+                self.open_file(out, self.project.entity(e.key) or e, "MDL")
         self._after_change(e.key)
         self.goto_entity(e.key)
+        if v["refs"] or build:
+            self.jobs.run(f"Setting up {e.name}", work, on_done=done,
+                          success_text=f"{e.name} created" + ("; opening it in Blender" if build else ""))
 
     def new_vfx_asset(self):
         if not self.project or not self.project.vfx:
@@ -1156,7 +1270,7 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as ex:
             QMessageBox.warning(self, "New Asset", str(ex))
             return
-        build = v["build"] and v["first_task"] != "TEXTURE" and bool(self.settings["blender_exe"])
+        build = v["build"] and v["first_task"] != "TEXTURE" and self.need_app("blender_exe")
         out = pc.vfx_asset_task_file(e.dir, e.name, v["first_task"], 1)
 
         def work(log, cancelled):
@@ -1168,10 +1282,16 @@ class MainWindow(QMainWindow):
                     pc.set_task(e.dir, v["first_task"], status="wip", file_path=out)
                 return res
             return {"ok": True}
-        if v["refs"] or build:
-            JobDialog(f"New asset {e.name}", work, self).exec()
+
+        def done(res):
+            self._after_change(e.key)
+            if build and isinstance(res, dict) and res.get("ok") and os.path.isfile(out):
+                self.open_file(out, p.entity(e.key) or e, v["first_task"])
         self._after_change(e.key)
         self.goto_entity(e.key)
+        if v["refs"] or build:
+            self.jobs.run(f"Setting up {e.name}", work, on_done=done,
+                          success_text=f"{e.name} created" + ("; opening it in Blender" if build else ""))
 
     def new_env(self):
         if not self.project or self.project.vfx:
@@ -1186,13 +1306,11 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as ex:
             QMessageBox.warning(self, "New Environment", str(ex))
             return
-        if v["build"]:
-            addon = self.settings.data.get("addon_dev_path", "")
-            JobDialog(f"New environment {e.name}", lambda log, c: jobs.build_env_scene(
-                self.settings, e, log, c, addon, task="BLOCKOUT"), self).exec()
         self._after_change(e.key)
         self.goto_entity(e.key)
+        if v["build"]:
+            self._build_env_file(e, "BLOCKOUT", open_after=True)
 
-    def open_settings(self):
-        if SettingsDialog(self.settings, self.project, self).exec():
+    def open_settings(self, focus=None):
+        if SettingsDialog(self.settings, self.project, self, focus=focus).exec():
             self.refresh()
