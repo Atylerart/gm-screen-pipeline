@@ -328,6 +328,56 @@ class MainWindow(QMainWindow):
         self.goto_page("dashboard")
         self.stack.setCurrentWidget(self.dashboard)
         self.dashboard.refresh(p)
+        self.notices.clear()
+        if not p.vfx:
+            self._check_upgrade(p)
+
+    # ------------------------------------------------------------------ upgrade (projects from GM's Screen 1.5-)
+    def _check_upgrade(self, p):
+        from ..core import upgrade
+
+        def found(res):
+            if p is not self.project or not res or not res.get("moves"):
+                return
+            self.notices.show_notice(
+                "This project was made by an older GM's Screen. Upgrade its folders to the new layout "
+                "(clearer names, one work file per task)?", "warn",
+                [("Review upgrade…", lambda: self._review_upgrade(p, res["moves"]),
+                  "See every change before anything is moved")], key="upgrade")
+
+        def look(_log, _c):
+            return {"moves": upgrade.plan(p.root)["moves"]} if upgrade.detect(p.root) else {}
+        self.jobs.run("Checking the project's folder layout", look, on_done=found, quiet=True)
+
+    def _review_upgrade(self, p, moves):
+        from ..core import upgrade
+        from .upgrade_dialog import UpgradeDialog
+        if not UpgradeDialog(p.root, moves, bool(self.settings["blender_exe"]), self).exec():
+            return
+        remap = None
+        if self.settings["blender_exe"]:
+            def remap(job, log=None):
+                return jobs.remap_blend_paths(self.settings, job, log or (lambda *_: None))
+
+        def work(log, cancelled):
+            r = upgrade.apply(p.root, moves, log, cancelled,
+                              remap_blend=(lambda job: remap(job, log)) if remap else None)
+            if r["errors"]:
+                return {"ok": False, "error": r["errors"][0] + (f" (+{len(r['errors']) - 1} more)"
+                                                                 if len(r["errors"]) > 1 else "")}
+            rm = r.get("remap")
+            if rm is not None and not rm.get("ok"):
+                return {"ok": False, "error": "Folders moved, but some Blender links could not be fixed: " +
+                        (rm.get("error") or "see the log")}
+            return {"ok": True}
+
+        def done(res):
+            if p is self.project:
+                self.scanner.scan(p)
+            if res.get("ok"):
+                self.notices.show_notice("Project upgraded. Check in the changes in Plastic so the team gets the "
+                                         "new layout in one go.", "ok", timeout_s=0)
+        self.jobs.run("Upgrade project folders", work, on_done=done, quiet=True)
 
     def refresh_light(self):
         p = self.project

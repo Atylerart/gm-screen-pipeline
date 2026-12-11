@@ -249,6 +249,8 @@ class Entity:
         if self.scanned:
             return self._ref_image
         ref = os.path.join(self.dir, pc.VFX_REF_DIR if self.vfx else pc.REF_DIR)
+        if not self.vfx and not os.path.isdir(ref):
+            ref = os.path.join(self.dir, pc.OLD_REF_DIR)
         if os.path.isdir(ref):
             for f in sorted(os.listdir(ref)):
                 if f.lower().endswith(pc.IMAGE_EXT) and not f.lower().endswith(".exr"):
@@ -366,6 +368,8 @@ class Entity:
         else:
             self._tex_sets = {}
         rfolder, rents = sub(pc.VFX_REF_DIR if self.vfx else pc.REF_DIR)
+        if rents is None and not self.vfx:
+            rfolder, rents = sub(pc.OLD_REF_DIR)
         refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(pc.IMAGE_EXT) and not n.lower().endswith(".exr")))
         self._ref_image = (refs[0][1], self._files[refs[0][1]]) if refs else None
         self.scanned = True
@@ -537,8 +541,9 @@ class Project:
             for t in subdirs(os.path.join(r, pc.VFX_ASSET_DIR)):
                 out += [("asset", a) for a in subdirs(t)]
         else:
-            for c in subdirs(os.path.join(r, pc.LIBRARY_DIR)):
-                out += [("asset", a) for a in subdirs(c)]
+            for lib in (pc.LIBRARY_DIR, pc.OLD_LIBRARY_DIR):      # Library: projects not upgraded yet
+                for c in subdirs(os.path.join(r, lib)):
+                    out += [("asset", a) for a in subdirs(c)]
             out += [("environment", e) for e in subdirs(os.path.join(r, pc.ENV_DIR))]
         return out
 
@@ -553,8 +558,8 @@ class Project:
             data = read_json_entry(os.path.join(folder, j.name), j, self._json_cache)
             if isinstance(data, dict):
                 out.append(Entity(self.root, folder, data, kind, mtime=j.mtime).scan_files(lister, ents))
-        if kind == "environment":
-            u = ents.folder(pc.ENV_UNIQUE_DIR)
+        for u in ((ents.folder(pc.ENV_UNIQUE_DIR), ents.folder(pc.OLD_ENV_UNIQUE_DIR)) if kind == "environment"
+                  else ()):
             if u:
                 udir = os.path.join(folder, u.name)
                 for x in sorted((lister(udir) or {}).values()):
@@ -735,8 +740,10 @@ class Project:
             L2 = recorder(out)
             ents = L2(folder)
             if what == "entity":
-                u = ents.folder(pc.ENV_UNIQUE_DIR) if kind == "environment" and ents else None
-                if u:
+                for u in ((ents.folder(pc.ENV_UNIQUE_DIR), ents.folder(pc.OLD_ENV_UNIQUE_DIR))
+                          if kind == "environment" and ents else ()):
+                    if not u:
+                        continue
                     udir = os.path.join(folder, u.name)
                     for x in sorted((L2(udir) or {}).values()):
                         if x.is_dir and not x.name.startswith("."):

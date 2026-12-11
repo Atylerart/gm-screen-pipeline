@@ -339,11 +339,11 @@ def asset_ue_mesh(root, asset_dir, data=None):
 
 def iter_assets(root):
     """Every asset folder (Library and environment-unique) of a project."""
-    bases = [os.path.join(root, pc.LIBRARY_DIR)]
+    bases = [os.path.join(root, pc.LIBRARY_DIR), os.path.join(root, pc.OLD_LIBRARY_DIR)]
     env_base = os.path.join(root, pc.ENV_DIR)
     if os.path.isdir(env_base):
         for env in sorted(os.listdir(env_base)):
-            bases.append(os.path.join(env_base, env, pc.ENV_UNIQUE_DIR))
+            bases += [os.path.join(env_base, env, pc.ENV_UNIQUE_DIR), os.path.join(env_base, env, pc.OLD_ENV_UNIQUE_DIR)]
     for base in bases:
         if not os.path.isdir(base):
             continue

@@ -375,7 +375,7 @@ def summary(moves):
     """Counts for the review dialog."""
     return {"folders": sum(1 for m in moves if m.get("dst") and not os.path.splitext(m["src"])[1]),
             "work_files": sum(1 for m in moves if m["src"].lower().endswith((".blend", ".spp")) and
-                              not m.get("old_version")),
+                              not m.get("old_version") and NEW_LIBRARY_DIR not in m.get("dst", "")),
             "old_versions": sum(1 for m in moves if m.get("old_version")),
             "local": sum(1 for m in moves if m.get("local"))}
 
