@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHe
                                QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from ..core import pipeline_core as pc
-from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, user_choices
+from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
 ASSET_COLS = ["Name", "Status", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees", "Updated"]
 ENV_TASK_COLS = {t[3]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
@@ -54,6 +54,19 @@ class EntityModel(QAbstractTableModel):
             return pc.TASK_LABELS.get(tid, tid)
         return None
 
+    def _name_tip(self, e):
+        """Hover text for a card or name: what it is, then every task's status in words."""
+        lines = [f"<b>{e.name}</b> ({e.type_label()})"]
+        if e.description:
+            lines.append(e.description)
+        for k, t in e.tasks():
+            s = t.get("status", "not_started")
+            who = self.project.user_name(t.get("assignee", "")) if self.project else ""
+            lines.append(f"{e.task_code(k)} {e.task_label(k)}: <b>{pc.STATUS_LABEL.get(s, s)}</b>"
+                         + (f" ({who})" if who else ""))
+        lines.append("<i>Click to see its tasks on the right. Open tasks from there.</i>")
+        return "<br>".join(lines)
+
     def _users(self, e):
         return ", ".join(self.project.user_name(u) for u in e.assignees())
 
@@ -69,9 +82,13 @@ class EntityModel(QAbstractTableModel):
                 if self.parent() and getattr(self.parent(), "table_mode", False) else self.thumbs.get(e)
         if role in (Qt.DisplayRole, SortRole, Qt.ToolTipRole):
             if col == "Name":
-                return e.name if role != Qt.ToolTipRole else f"{e.key}\n{e.description}".strip()
+                if role != Qt.ToolTipRole:
+                    return e.name
+                return self._name_tip(e)
             if col == "Status":
                 s = e.status()
+                if role == Qt.ToolTipRole:
+                    return status_tip(s) + "<br><i>Overall status, worked out from the tasks.</i>"
                 return pc.STATUS_IDS.index(s) if role == SortRole else pc.STATUS_LABEL.get(s, s)
             if col in ("Category", "Type"):
                 return e.type_label()
@@ -86,8 +103,8 @@ class EntityModel(QAbstractTableModel):
                 if role == SortRole:
                     return pc.STATUS_IDS.index(s) if s in pc.STATUS_IDS else 0
                 if role == Qt.ToolTipRole:
-                    who = self.project.user_name(t.get("assignee", ""))
-                    return f"{e.task_label(tid)}: {pc.STATUS_LABEL.get(s, s)}" + (f" ({who})" if who else "")
+                    who = self.project.user_name(t.get("assignee", "")) or "nobody yet"
+                    return status_tip(s, e.task_label(tid)) + f"<br>Assigned to: {who}"
                 return pc.STATUS_LABEL.get(s, s)
             if col == "Assignees":
                 return self._users(e)
@@ -255,8 +272,21 @@ class Browser(QWidget):
         filters = [self.f_cat, self.f_env] if mode == "asset" else ([self.f_cat] if mode == "vfx" else [])
         for w in filters + [self.f_status, self.f_task, self.f_tstatus, self.f_user]:
             bar.addWidget(w)
+        what = {"vfx": "assets", "env": "environments"}.get(mode, "assets")
+        self.search.setToolTip(f"Type to show only {what} whose name, tag or description contains this text.")
+        self.f_cat.setToolTip("Show one category only.")
+        self.f_env.setToolTip("Shared assets can be used anywhere. Environment assets belong to one environment "
+                              "(they live in its Assets folder). Pick an environment to see only its own assets.")
+        self.f_status.setToolTip(f"Show {what} with this overall status.")
+        self.f_task.setToolTip(f"Pick a task, then a task status, to find e.g. every {what[:-1]} whose "
+                               "texturing is in Review.")
+        self.f_tstatus.setToolTip("Show items where the chosen task (or any task) has this status.")
+        self.f_user.setToolTip("Show only work assigned to this person.")
+        bar.addWidget(status_key_button(lambda: pc.MODE_VFX if mode == "vfx" else None, self))
         self.btn_grid = QToolButton(text="Grid", checkable=True, checked=True)
+        self.btn_grid.setToolTip("Show thumbnails.")
         self.btn_list = QToolButton(text="List", checkable=True)
+        self.btn_list.setToolTip("Show a table you can sort by any column (click a column title).")
         g = QButtonGroup(self)
         g.addButton(self.btn_grid)
         g.addButton(self.btn_list)
@@ -264,6 +294,7 @@ class Browser(QWidget):
         bar.addWidget(self.btn_grid)
         bar.addWidget(self.btn_list)
         new_btn = QToolButton(text="+ New")
+        new_btn.setToolTip(f"Create a new {what[:-1]}: makes the folders and the first work file, then opens it.")
         new_btn.clicked.connect(self.new_requested.emit)
         bar.addWidget(new_btn)
         lay.addLayout(bar)

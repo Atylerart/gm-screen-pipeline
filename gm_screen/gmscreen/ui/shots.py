@@ -13,7 +13,7 @@ from ..core import pipeline_core as pc
 from ..core.shots import TASK_THUMB_FILE
 from ..core.util import open_path
 from .detail import NotesWidget, describe_activity, fmt_time
-from .widgets import ChoiceCombo, Pill, button, label, paint_pill, pill_width, status_choices, user_choices
+from .widgets import ChoiceCombo, Pill, button, label, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
 ObjRole = Qt.UserRole + 1
 SortRole = Qt.UserRole + 2
@@ -169,7 +169,18 @@ class ShotsPage(QWidget):
         for w in (self.f_seq, self.f_status, self.f_task, self.f_tstatus, self.f_user, self.f_due):
             w.picked.connect(self._apply_filter)
             bar.addWidget(w)
+        self.search.setToolTip("Type to show only shots and effects whose code, name, description or tag "
+                               "contains this text. Matching shots open up automatically.")
+        self.f_seq.setToolTip("Show one sequence only (the letters before the shot number).")
+        self.f_status.setToolTip("Show effects with this overall status.")
+        self.f_task.setToolTip("Pick a task, then a task status, to find e.g. every effect whose FX task is in Review.")
+        self.f_tstatus.setToolTip("Show effects where the chosen task (or any task) has this status.")
+        self.f_user.setToolTip("Show only work assigned to this person.")
+        self.f_due.setToolTip("Show shots due soon or already late.")
+        bar.addWidget(status_key_button(lambda: pc.MODE_VFX, self))
         new_btn = QToolButton(text="+ New Shot / Effect")
+        new_btn.setToolTip("Add a new shot from a plate, or a new effect to an existing shot. "
+                           "Creates the folders and the first files for you.")
         new_btn.clicked.connect(lambda: self.new_requested.emit(None))
         bar.addWidget(new_btn)
         lay.addLayout(bar)
@@ -255,7 +266,8 @@ class ShotsPage(QWidget):
                     roll = pc.rollup_status(sts)
                     it.setData(TASK_COL0 + i, StatusRole, roll)
                     it.setData(TASK_COL0 + i, SortRole, pc.STATUS_IDS.index(roll))
-                    it.setToolTip(TASK_COL0 + i, f"{t[1]} (all effects): {pc.STATUS_LABEL.get(roll, roll)}")
+                    it.setToolTip(TASK_COL0 + i, status_tip(roll, f"{t[1]} (all effects)")
+                                  + "<br><i>Worked out from this task on every effect in the shot.</i>")
             first, last, fps, _o = obj.frame_range()
             it.setText(COL_FRAMES, frames_text(obj))
             it.setData(COL_FRAMES, SortRole, (last - first + 1) if first is not None and last is not None else -1)
@@ -266,7 +278,9 @@ class ShotsPage(QWidget):
                 it.setForeground(COL_DUE, QColor("#ef4444"))
             elif days is not None and days <= 7 and st not in ("delivered", "omitted"):
                 it.setForeground(COL_DUE, QColor("#f59e0b"))
-            it.setToolTip(0, f"{obj.dir}\n{obj.description}".strip())
+            it.setToolTip(0, f"<b>{obj.code}</b><br>{obj.description}<br>{obj.dir}<br>"
+                             "<i>Click the arrow (or double-click) to show its effects. "
+                             "Select an effect to see and open its tasks.</i>")
         else:
             assigned = [p.user_name(u) for u in obj.assignees()]
             sub = [obj.description.splitlines()[0] if obj.description else ("Not tracked yet: status from files"
@@ -281,13 +295,16 @@ class ShotsPage(QWidget):
                 it.setData(TASK_COL0 + i, SortRole, pc.STATUS_IDS.index(s) if s in pc.STATUS_IDS else 0)
                 who = p.user_name(task.get("assignee", ""))
                 f = obj.latest_file(t[0])
-                it.setToolTip(TASK_COL0 + i, f"{t[1]}: {pc.STATUS_LABEL.get(s, s)}" + (f" ({who})" if who else "")
-                              + (f"\n{os.path.basename(f)}" if f else "\nno file yet")
-                              + ("\n(from the files: not set in GM's Screen yet)" if task.get("derived") and s != "not_started" else ""))
+                it.setToolTip(TASK_COL0 + i, status_tip(s, t[1]) + f"<br>Assigned to: {who or 'nobody yet'}"
+                              + (f"<br>File: {os.path.basename(f)}" if f else "<br>No file yet")
+                              + ("<br><i>Guessed from the files: nobody has set it in GM's Screen yet.</i>"
+                                 if task.get("derived") and s != "not_started" else ""))
             it.setText(COL_USERS, ", ".join(assigned))
-            it.setToolTip(0, f"{obj.dir}\n{obj.description}".strip())
+            it.setToolTip(0, f"<b>{obj.name}</b><br>{obj.description}<br>{obj.dir}<br>"
+                             "<i>Select it to see its tasks on the right. Open tasks from there.</i>")
         it.setData(0, Qt.UserRole + 10, "  ·  ".join(x for x in sub if x))
         it.setData(1, StatusRole, st)
+        it.setToolTip(1, status_tip(st) + "<br><i>Overall status, worked out from the tasks.</i>")
         it.setData(1, SortRole, pc.STATUS_IDS.index(st) if st in pc.STATUS_IDS else 0)
         if obj.type == "shot":
             it.setText(COL_USERS, ", ".join(p.user_name(u) for u in obj.assignees()))
@@ -587,6 +604,7 @@ class ShotDetail(QWidget):
     def _header(self, title, status, lines):
         self.title.setText(title)
         self.status.set(pc.STATUS_LABEL.get(status, status), pc.STATUS_COLOR.get(status, "#6b7280"))
+        self.status.setToolTip(status_tip(status) + '<br><i>Overall status, worked out from the tasks.</i>')
         self.meta.setText("<br>".join(x for x in lines if x))
         self.thumb.show_pixmap(self.thumbs.get(self.obj))
 

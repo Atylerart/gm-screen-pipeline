@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QGridLayout, QH
 from ..core import pipeline_core as pc
 from ..core import ue
 from ..core.util import open_path
-from .widgets import ChoiceCombo, Pill, button, label, status_choices, user_choices
+from .widgets import ChoiceCombo, Pill, button, label, status_choices, status_tip, user_choices
 
 
 def fmt_time(iso):
@@ -252,6 +252,7 @@ class DetailPanel(QWidget):
         self.title.setText(e.name)
         st = e.status()
         self.status.set(pc.STATUS_LABEL.get(st, st), pc.STATUS_COLOR.get(st, "#6b7280"))
+        self.status.setToolTip(status_tip(st) + '<br><i>Overall status, worked out from the tasks.</i>')
         if e.vfx:
             n = len(project.used_in(e.key))
             bits = [e.type_label(), f"used in {n} effect{'s' if n != 1 else ''}"]

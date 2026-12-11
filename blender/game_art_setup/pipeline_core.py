@@ -110,6 +110,18 @@ STATUS_IDS = [s[0] for s in VFX_STATUSES]          # every status, in display or
 STATUS_LABEL = {s[0]: s[1] for s in VFX_STATUSES}
 STATUS_CODE = {s[0]: s[2] for s in VFX_STATUSES}
 STATUS_COLOR = {s[0]: s[3] for s in VFX_STATUSES}
+# What each status means, in plain words (tooltips and the status key in GM's Screen).
+STATUS_HELP = {
+    "not_started": "Nobody has started this task yet. Waiting to be picked up.",
+    "ready": "Everything this task needs is in place. An artist can start now.",
+    "wip": "Someone is working on it right now.",
+    "review": "Done for now and waiting for a lead to look at it.",
+    "retake": "Reviewed and needs changes. Read the latest note, then fix it.",
+    "approved": "Signed off. Only change it if a lead asks.",
+    "delivered": "Approved and sent to the client.",
+    "on_hold": "Paused on purpose. Don't work on it until it is set back.",
+    "omitted": "Cut from the project. Kept only for the record.",
+}
 
 # Project modes (GM's Screen .gmscreen/project.json "mode"; a project without one is a game project)
 MODE_GAME = "game"
