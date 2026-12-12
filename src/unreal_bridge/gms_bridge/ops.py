@@ -13,6 +13,7 @@ import unreal
 
 from .gms_core import apps, layout, model, project, ue_paths, unreal as ue
 from .gms_core import levelsync as ls
+from .gms_core import ue_level
 from .gms_core.util import cache_dir, os_user, rel, write_json
 
 LOG = []
@@ -823,15 +824,12 @@ def level_state(p):
             if not p.get("create"):
                 return {"ok": False, "code": "no_level", "level": want, "current": current_level(),
                         "error": f"The level {want} does not exist in Unreal yet."}
-            les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
-            ok = les.new_level_from_template(want, "/Engine/Maps/Templates/Template_Default") \
-                if eal.does_asset_exist("/Engine/Maps/Templates/Template_Default") else les.new_level(want, False)
-            if not ok:
-                return {"ok": False, "error": f"Unreal could not create the level {want}"}
-            les.save_current_level()
-        dirty = unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages() or \
-            unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()
-        if dirty and not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):
+            made = ue_level.create_level(want)     # saves unsaved work first (Unreal's dialog)
+            if not made.get("ok"):
+                return {"ok": False, "code": "create_failed", "level": want, "error": made.get("error", ""),
+                        "details": made.get("details", [])}
+    if current_level() != want:     # it existed already (or was made but not opened)
+        if not ue_level.save_changes_first():
             return {"ok": False, "error": "Cancelled in Unreal (unsaved changes)"}
         if not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).load_level(want):
             return {"ok": False, "error": f"Unreal could not load {want}"}

@@ -7,7 +7,7 @@ import os
 from conftest import SRC
 
 CORE_MODULES = ["apps", "layout", "levelsync", "live", "model", "project", "publish", "relayout", "ue_paths",
-                "unreal", "util"]          # ue_import runs inside Unreal only (imports unreal)
+                "unreal", "util"]          # ue_import, ue_level run inside Unreal only (import unreal)
 
 
 def _aliases(tree):

@@ -282,14 +282,6 @@ P = json.loads(__PARAMS__)
 res = {"ok": False, "level": P["level"], "created": False, "loaded": False}
 
 
-def current_level():
-    try:
-        world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
-        return world.get_outermost().get_name() if world else ""
-    except Exception:
-        return ""
-
-
 def run():
     les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     level = P["level"]
@@ -297,25 +289,18 @@ def run():
     if exists and P.get("load") and current_level() == level:
         res.update(ok=True, loaded=True, note="already open")
         return
-    if P.get("save_first") and (unreal.EditorLoadingAndSavingUtils.get_dirty_map_packages()
-                                or unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()):
-        # Unreal's own Save Content dialog; Cancel keeps the current level open
-        if not unreal.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog(True, True):
-            res["error"] = "Cancelled in Unreal (unsaved changes)"
-            return
+    if P.get("save_first") and not save_changes_first():   # Cancel keeps the current level open
+        res["error"] = "Cancelled in Unreal (unsaved changes)"
+        return
     if not exists:
         if not P.get("template_id"):
             res["error"] = "The level does not exist: " + level
             return
-        if P.get("template"):
-            ok = les.new_level_from_template(level, P["template"])
-        else:
-            ok = les.new_level(level, bool(P.get("partitioned")))
-        if not ok:
-            res["error"] = "Unreal could not create " + level
+        made = create_level(level, P.get("template", ""), bool(P.get("partitioned")), save_first=False)
+        res.update({k: v for k, v in made.items() if k != "ok"})
+        if not made.get("ok"):
             return
-        les.save_current_level()
-        res.update(created=True, loaded=True)
+        res["loaded"] = True
     elif P.get("load"):
         if not les.load_level(level):
             res["error"] = "Unreal could not load " + level
@@ -332,6 +317,12 @@ print("GMS_UE_RESULT " + json.dumps(res))
 '''
 
 
+def _ue_level_src():
+    """ue_level.py's text, pasted ahead of LEVEL_CODE so an editor without the bridge has create_level()."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ue_level.py"), "r", encoding="utf-8") as f:
+        return f.read()
+
+
 def level_template(tid):
     for t in LEVEL_TEMPLATES:
         if t[0] == tid:
@@ -343,7 +334,7 @@ def level_code(level, template_id=None, load=True, save_first=True):
     t = level_template(template_id) if template_id else None
     params = {"level": level, "load": load, "save_first": save_first, "template_id": template_id or "",
               "template": t[2] if t else "", "partitioned": bool(t and t[3])}
-    return LEVEL_CODE.replace("__PARAMS__", repr(json.dumps(params)))
+    return _ue_level_src() + "\n" + LEVEL_CODE.replace("__PARAMS__", repr(json.dumps(params)))
 
 
 def level_exists(uproject, level):
