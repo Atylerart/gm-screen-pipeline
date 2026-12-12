@@ -175,7 +175,7 @@ def build_library(root):
     Every asset is a collection marked as asset, in a catalog named after its Content Browser folder; it holds
     gms_ref so level sync knows which Unreal asset an instance is."""
     lib_dir = library_dir(root)
-    manifest = read_json(os.path.join(lib_dir, ".pipeline", "ue_manifest.json"), {}) or {}
+    manifest = read_json(os.path.join(lib_dir, "ue_manifest.json"), {}) or {}
     items = manifest.get("items", [])
     out = library_file(root)
     old_meshes = {}

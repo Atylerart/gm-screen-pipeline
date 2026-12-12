@@ -35,58 +35,63 @@ def export_bake_fbx(coll, path, triangulate):
         add_leaf_bones=False, bake_anim=False, path_mode="STRIP", embed_textures=False)
 
 
+def send_to_painter(context, report):
+    """Export Low / High for baking, write the Painter job, start Painter or hand it the job. True on success."""
+    asset_dir, data = current_asset()
+    if not asset_dir:
+        report({"ERROR"}, "Open an asset file first")
+        return False
+    if bpy.data.is_dirty:
+        bpy.ops.wm.save_mainfile()
+    name = model.entity_name(asset_dir, data)
+    low, high = bpy.data.collections.get(COLL_LOW), bpy.data.collections.get(COLL_HIGH)
+    low_meshes, high_meshes = meshes_in(low), meshes_in(high)
+    if not low_meshes:
+        report({"ERROR"}, f"No meshes in the '{COLL_LOW}' collection")
+        return False
+    notes = []
+    bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots)]
+    if bare:
+        mat = ensure_material(name)
+        for ob in bare:
+            ob.data.materials.append(mat)
+        notes.append(f"material '{name}' given to {len(bare)} mesh(es) that had none")
+    bad = [ob.name for ob in low_meshes if not ob.name.endswith(LOW_SUFFIX)]
+    bad += [ob.name for ob in high_meshes if not ob.name.endswith(HIGH_SUFFIX) and HIGH_SUFFIX + "_" not in ob.name]
+    if bad:
+        notes.append("baking matches meshes by _low / _high names: rename " + ", ".join(bad[:4]))
+    bake_dir = os.path.join(model.task_dir(asset_dir, "TEX"), layout.TEX_BAKE_DIR)
+    os.makedirs(bake_dir, exist_ok=True)
+    os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
+    low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
+    export_bake_fbx(low, low_fbx, triangulate=True)
+    high_fbx = ""
+    if high_meshes:
+        high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
+        export_bake_fbx(high, high_fbx, triangulate=False)
+    job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
+    set_task(asset_dir, "TEX", "wip")
+    context.scene["gas_live_textures"] = True
+    try:
+        note = install_plugin()
+        if note:
+            notes.append(note)
+        how = apps.painter_run_job(job)
+    except (OSError, RuntimeError) as e:
+        report({"ERROR"}, str(e))
+        return False
+    msg = f"{name}: low{' and high' if high_fbx else ''} exported, {how}"
+    report({"WARNING"} if notes else {"INFO"}, msg + (". " + "; ".join(notes) if notes else ""))
+    return True
+
+
 class GAS_OT_send_to_painter(bpy.types.Operator):
     """Export Low and High for baking, then open the Painter project (made on first send, meshes updated after)"""
     bl_idname = "gameart.send_to_painter"
     bl_label = "Send to Painter"
 
     def execute(self, context):
-        asset_dir, data = current_asset()
-        if not asset_dir:
-            self.report({"ERROR"}, "Open an asset file first")
-            return {"CANCELLED"}
-        if bpy.data.is_dirty:
-            bpy.ops.wm.save_mainfile()
-        name = model.entity_name(asset_dir, data)
-        low, high = bpy.data.collections.get(COLL_LOW), bpy.data.collections.get(COLL_HIGH)
-        low_meshes, high_meshes = meshes_in(low), meshes_in(high)
-        if not low_meshes:
-            self.report({"ERROR"}, f"No meshes in the '{COLL_LOW}' collection")
-            return {"CANCELLED"}
-        notes = []
-        bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots)]
-        if bare:
-            mat = ensure_material(name)
-            for ob in bare:
-                ob.data.materials.append(mat)
-            notes.append(f"material '{name}' given to {len(bare)} mesh(es) that had none")
-        bad = [ob.name for ob in low_meshes if not ob.name.endswith(LOW_SUFFIX)]
-        bad += [ob.name for ob in high_meshes if not ob.name.endswith(HIGH_SUFFIX) and HIGH_SUFFIX + "_" not in ob.name]
-        if bad:
-            notes.append("baking matches meshes by _low / _high names: rename " + ", ".join(bad[:4]))
-        bake_dir = os.path.join(model.task_dir(asset_dir, "TEX"), layout.TEX_BAKE_DIR)
-        os.makedirs(bake_dir, exist_ok=True)
-        os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
-        low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
-        export_bake_fbx(low, low_fbx, triangulate=True)
-        high_fbx = ""
-        if high_meshes:
-            high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
-            export_bake_fbx(high, high_fbx, triangulate=False)
-        job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
-        set_task(asset_dir, "TEX", "wip")
-        context.scene["gas_live_textures"] = True
-        try:
-            note = install_plugin()
-            if note:
-                notes.append(note)
-            how = apps.painter_run_job(job)
-        except (OSError, RuntimeError) as e:
-            self.report({"ERROR"}, str(e))
-            return {"CANCELLED"}
-        msg = f"{name}: low{' and high' if high_fbx else ''} exported, {how}"
-        self.report({"WARNING"} if notes else {"INFO"}, msg + (". " + "; ".join(notes) if notes else ""))
-        return {"FINISHED"}
+        return {"FINISHED"} if send_to_painter(context, self.report) else {"CANCELLED"}
 
 
 class GAS_OT_build_material(bpy.types.Operator):

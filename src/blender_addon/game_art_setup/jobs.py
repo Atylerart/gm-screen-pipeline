@@ -7,6 +7,7 @@ Ops:
     build_env_scene    {env_dir, task, out_file}              new Blockout / Layout file
     publish_export     {root, entity_dir, task, out_dir}      publish files of the open work file
     export_mesh        {}                                     the open asset's mesh into .local/Export
+    send_to_painter    {}                                     the open Modeling file's bake meshes, then Painter
     build_library      {root}                                 the project's Blender asset library
     remap_paths        {files, pairs}                         fix paths inside .blend files after folders moved
 Each job prints one line "GMS_RESULT {json}" with at least "ok" (and "error" when it failed).
@@ -71,6 +72,14 @@ def export_mesh(cmd):
     if not out:
         raise RuntimeError("; ".join(msgs) or "Nothing exported")
     return {"file": out}
+
+
+def send_to_painter(cmd):
+    from .painter import send_to_painter as send
+    msgs = []
+    if not send(bpy.context, lambda kind, text: msgs.append(text)):
+        raise RuntimeError("; ".join(msgs) or "Could not send to Painter")
+    return {"message": "; ".join(msgs)}
 
 
 def build_library(cmd):
@@ -145,7 +154,7 @@ def remap_paths(cmd):
 
 
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
-       "export_mesh": export_mesh, "build_library": build_library, "remap_paths": remap_paths}
+       "export_mesh": export_mesh, "send_to_painter": send_to_painter, "build_library": build_library, "remap_paths": remap_paths}
 
 
 def run_job():
