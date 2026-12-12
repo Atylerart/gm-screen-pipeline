@@ -1,317 +1,224 @@
-# Code walkthrough
+# Code walkthrough (2.0)
 
-This document explains how the pipeline code works. It covers what each file does, how the five programs talk to
-each other, and a step-by-step trace of one button press, **Push to UE5**. The user-facing docs are in
-`gm_screen/README.md` and the add-on READMEs. This one is about the code.
+How the pipeline code works: the shared rules, how the programs talk to each other, two traces (the **Publish**
+button and **Live update UE**), and every file in one line.
 
-Contents
 1. [The big picture](#1-the-big-picture)
-2. [The rule files every program shares](#2-the-rule-files-every-program-shares)
+2. [gms_core: the rules every program shares](#2-gms_core-the-rules-every-program-shares)
 3. [How the programs talk to each other](#3-how-the-programs-talk-to-each-other)
-4. [Trace: Push to UE5, step by step](#4-trace-push-to-ue5-step-by-step)
-5. [File by file](#5-file-by-file)
-6. [Other flows in short](#6-other-flows-in-short)
+4. [Trace: the Publish button](#4-trace-the-publish-button)
+5. [Trace: Live update UE](#5-trace-live-update-ue)
+6. [File by file](#6-file-by-file)
 7. [Patterns you will see everywhere](#7-patterns-you-will-see-everywhere)
 
 ---
 
 ## 1. The big picture
 
-There is no server and no database. The **project folder is the database**: every asset, environment, shot and
-effect is a folder with a small JSON file in it (`asset.json`, `environment.json`, `shot.json`, `effect.json`). Every
-program reads and writes those same folders and files, and they are versioned in Plastic with the art.
+There is no server and no database. The **project folder is the database**: every asset and environment is a folder
+with a small JSON file in it. Every program reads and writes the same folders, and they are versioned in your
+version control with the art.
 
 ```
 Project root/
-  .gmscreen/project.json        project type (game / vfx), name, Unreal content root, users
+  .gmscreen/project.json        name, issue prefix, Unreal settings ("ue"), round-trip options
+  .gmscreen/layout.json         folder and file names (optional; defaults in gms_core/layout.py ROLES)
+  .gmscreen/users.json, notes/, issues/, activity/<user>.jsonl     the tracker
+  .pipeline/BlenderAssetLibrary.blend                               generated
+  Ref/  Documents/  Story/                                          project-wide folders
   Assets/<Category>/<Asset>/
-      asset.json                tasks + statuses + assignees + what was exported where
-      MDL/<Asset>_MDL_v001.blend
-      TEX/<Asset>.spp  TEX/Export/T_<Set>_BC.png ...
-      Export/SM_<Asset>.fbx
-  Environments/<Env>/environment.json  Blockout/  Layout/  .pipeline/level_sync.json
+      asset.json                tasks, statuses, assignees, publish state per task
+      Ref/  MDL/<Asset>_MDL.blend  TEX/<Asset>.spp  RIG/  ANIM/
+      Publish/MDL/  Publish/TEX/ ...   the approved copy (one live version each, publish.json inside)
+      .local/Textures/T_<Set>_BC.png  .local/Export/SM_<Asset>.fbx      this person's output, not shared
+  Environments/<Env>/environment.json  Blockout/  Layout/  Assets/<Asset>/  Publish/  .pipeline/level_sync.json
 ```
 
-Five programs work on it:
+Four programs work on it, and GM's Screen ships the other three:
 
-| Program | Code | Language / host |
+| Program | Code | Runs in |
 |---|---|---|
-| GM's Screen (the tracker app) | `gm_screen/` | Python 3.13 + PySide6 (Qt), its own runtime from the installer |
-| Game Art Setup (Blender add-on) | `blender/game_art_setup/` | Python inside Blender 5.3 (`bpy`) |
-| Shot Setup (Blender add-on) | `blender/shot_setup/` | Python inside Blender 5.3 |
-| Painter plugin | `blender/game_art_setup/painter/pipeline_bridge.py` | Python inside Substance 3D Painter |
-| Unreal bridge | `gm_screen/gmscreen/ue_bridge/` | Python inside Unreal Editor 5 (`unreal`) |
+| GM's Screen | `src/gm_screen.py`, `src/gmscreen/` | Python 3.13 + PySide6, its own runtime from the installer |
+| Game Art Setup add-on | `src/blender_addon/game_art_setup/` | Blender 5.3 (`bpy`) |
+| Painter plugin | `src/painter_plugin/pipeline_bridge.py` | Substance 3D Painter |
+| Unreal bridge | `src/unreal_bridge/` | Unreal Editor 5 (`unreal`) |
 
-GM's Screen ships every other piece. Its installer (or Settings > Integrations, or the first-run dialog on Mac) copies
-the add-ons into Blender, the plugin into Painter's startup folder and the bridge into
-`Documents/UnrealEngine/Python`. The code for that is `gmscreen/core/integrations.py`.
+The installer (or Settings > Integrations, or the first-run question on Mac) copies the add-on into every Blender
+5.3+, the plugin into Painter's python folder and the bridge into `Documents/UnrealEngine/Python`
+(`gmscreen/core/integrations.py`).
 
-## 2. The rule files every program shares
+## 2. gms_core: the rules every program shares
 
-Six modules hold rules that must be identical everywhere. GM's Screen owns the originals, and
-`gm_screen/tools/sync_shared.py` copies them out. A test and the installer build both fail if a copy differs.
+`src/gms_core` is plain Python (standard library only), so every host can load it. There is **one copy** in the
+repository. `tools/vendor.py` copies it into each program when it is built:
 
-| Module | Original | Copied to | What it holds |
-|---|---|---|---|
-| `pipeline_core.py` | `gmscreen/core/` | both add-ons, Unreal bridge | Folder layout, file names (`<Asset>_<TASK>_v###`), categories, tasks, statuses, how to read/write the JSON files, shot codes |
-| `roundtrip.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter as `gms_rt`) | Talking to the other apps: Unreal remote execution, the Blender command port, Painter remote scripting; where an asset lives in Unreal |
-| `levelsync.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge | Level sync data model, Blender<->Unreal unit and axis conversion, the three-way merge |
-| `ue_import.py` | `gmscreen/scripts/` | Game Art Setup, Unreal bridge | The script that runs **inside Unreal** to import an asset (mesh, textures, materials, animations) |
-| `publish.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter) | Where publishes live (`<asset>/Publish/<TASK>`), `publish.json`, writing a publish atomically, the publish state shown on tasks, which task a changed file belongs to |
-| `plastic.py` | `gmscreen/core/` | Game Art Setup, Unreal bridge (and Painter) | Plastic's `cm`: workspace detection, checkout/lock owner, pending changes, check-in, changesets, the check-in trigger |
+| Program | Copy |
+|---|---|
+| GM's Screen | `app/gms_core` (next to `gmscreen`) |
+| Blender add-on | `game_art_setup/gms_core` |
+| Unreal bridge | `gms_bridge/gms_core` |
+| Painter plugin | `python/modules/gms_core` (installed by GM's Screen or by the add-on) |
 
-Why copies and not one shared install: each host (Blender, Unreal, Painter, the app) has its own Python and its own
-import path, and a user can install any one of them alone. Copying keeps every piece self-contained. The cost is
-the sync step, which `tools/sync_shared.py` and CI handle for you.
+Every import inside the package is relative (`from . import model`), so the copies never mix even when two load in
+the same Python. Each program imports it its own way: the app `from gms_core import model`, the add-on
+`from .gms_core import model`, the bridge `from .gms_core import ...`.
 
-**Rule of thumb:** change a shared module only in `gm_screen/gmscreen/core/` (or `scripts/ue_import.py`), then run
-`python gm_screen/tools/sync_shared.py`.
+| Module | What it holds |
+|---|---|
+| `layout` | Every folder and file name (`ROLES`), read from `.gmscreen/layout.json`; `find_root()` |
+| `project` | `project.json`, users, the per-user `settings.json` shared by all apps, the activity log |
+| `model` | Categories, tasks, statuses, where an asset's folders and work files are, creating assets / environments |
+| `publish` | The Publish button's work: export, validate, write `Publish/<TASK>` atomically, then update Unreal |
+| `live` | Live update UE: the switch, sending work output to your Unreal, switching back to the publishes |
+| `ue_paths` | Where assets and levels live in Unreal; linking the `.uproject`; Set up Unreal project |
+| `unreal` | Talking to Unreal: remote execution, the command-line editor, imports, opening or creating levels |
+| `ue_import` | The script that runs **inside** Unreal to import a mesh, textures, materials and animations |
+| `apps` | Talking to Blender (command port, background jobs), Painter, Designer and GM's Screen |
+| `levelsync` | Blender layout <-> Unreal level: unit and axis conversion, the three-way merge |
+| `relayout` | Settings > Folder Layout: list the moves, move, rewrite paths |
+| `util` | JSON files, times, per-user folders, starting programs |
+
+**Rule of thumb:** a rule two programs need goes in `gms_core`, nowhere else.
 
 ## 3. How the programs talk to each other
 
 ```mermaid
 flowchart LR
-  GMS[GM's Screen app] -- "UE remote execution (UDP discovery + TCP)" --> UE[Unreal Editor + gms_bridge]
-  BL[Blender + Game Art Setup] -- "UE remote execution" --> UE
-  PT[Painter + pipeline_bridge] -- "UE remote execution" --> UE
+  GMS[GM's Screen] -- "UE remote execution" --> UE[Unreal Editor + gms_bridge]
+  BL[Blender + add-on] -- "UE remote execution" --> UE
+  PT[Painter + plugin] -- "UE remote execution" --> UE
   UE -- "TCP 127.0.0.1:60055 + user token" --> BL
   GMS -- "TCP 127.0.0.1:60055 + user token" --> BL
-  BL -- "HTTP localhost:60041 (Painter remote scripting)\nor start Painter with a job file" --> PT
+  BL -- "HTTP localhost:60041, or start Painter with a job file" --> PT
   UE -- "same, for Edit in Substance" --> PT
-  GMS -- "blender -b --python blender_setup.py job.json" --> BGB[Background Blender]
-  GMS & BL & PT & UE -- "read/write" --> FS[(Project folder: asset.json, .blend, .spp, FBX)]
+  GMS -- "blender -b + GMS_BLENDER_JOB" --> BGB[Background Blender]
+  GMS & BL & PT & UE -- "read / write" --> FS[(Project folder)]
 ```
 
-### 3.1 Anything -> Unreal: Python remote execution
-Unreal's **Python Editor Script Plugin** has a built-in feature called *remote execution*. When it is on, the editor
-answers a UDP multicast ping (239.0.0.1:6766) and then accepts Python code over a TCP connection, runs it, and sends
-back what it printed. Unreal ships the client library as `remote_execution.py` inside the engine folder.
+**Anything -> Unreal.** Unreal's Python plugin has *remote execution*: the editor answers a UDP ping and runs Python
+sent over TCP. `unreal.run_in_editor(code)` finds the editor that has this project open, sends the code and reads
+what it printed. Scripts answer with one line, `GMS_UE_RESULT {json}`. When no editor is open, `unreal.run_offline`
+runs the same code in `UnrealEditor-Cmd -run=pythonscript` (no window); publishes use that, Live update UE never does.
 
-`roundtrip.load_remote_execution()` finds that file from the Unreal Editor path in Settings and imports it.
-`roundtrip.run_in_ue(code)` pings, picks the editor that has *this* project open (it compares each editor's
-`project_root` with the `.uproject` linked to the pipeline root), sends the code and collects the printed lines.
+**Unreal / GM's Screen -> Blender.** The add-on listens on 127.0.0.1:60055 (`apps.CommandServer`, started by
+`server.py`). A message is one JSON line `{"token", "cmd"}`; the token is a secret in your app data folder, so only
+your own programs can drive your Blender. The socket thread only queues commands; a Blender timer runs them on the
+main thread (`bpy` is not thread-safe). `apps.blender_do(cmd, file)` tries the port and starts Blender with the
+command when nobody answers.
 
-There are two styles of call:
-- **Send a whole script.** `push_asset()` reads `ue_import.py`, swaps the placeholder `__PARAMS__` for a JSON
-  object, and sends the full text. The script prints one line, `GMS_UE_RESULT {json}`, as its answer.
-- **Call a bridge function.** `ue_call("level_state", {...})` sends a three-line stub that imports `gms_bridge.ops`
-  (installed per user) and calls `ops.remote("level_state", params_json)`. That function looks the name up in its
-  `FUNCS` table, runs it, and prints `GMS_UE_RESULT {json}` too.
+**-> Painter.** Painter started with `--enable-remote-scripting` runs Python posted to `localhost:60041`. When it is
+closed, `apps.launch_painter(job)` starts it with `PIPELINE_PAINTER_JOB=<painter_job.json>` and the plugin runs the
+job on start (make the project from the bake meshes, or open the `.spp`).
 
-`parse_result()` scans the printed output for that tag. This is the whole protocol: plain text in, a tagged JSON line out.
+**GM's Screen -> background Blender.** `apps.run_blender_job(cmd, file)` runs `blender -b` with the command in
+`GMS_BLENDER_JOB`; the add-on's `jobs.run_job()` does it (new MDL file, new Blockout, publish export, path remap) and
+prints `GMS_RESULT {json}`.
 
-### 3.2 Unreal or GM's Screen -> Blender: the command port
-Blender has no built-in remote control, so the Game Art Setup add-on opens one. `roundtrip.CommandServer` listens on
-**127.0.0.1:60055**, on localhost only. Each message is one JSON line: `{"token": "...", "cmd": {...}}`.
-- The **token** is a random secret stored in the user's app data folder (`roundtrip_token`). Only programs running
-  as the same OS user can read it, so other users or machines can't drive your Blender.
-- The server runs on a background thread but **never touches `bpy`** there, because Blender's API is not thread-safe.
-  It only appends the command to a queue. `rt_blender._drain()` is a Blender timer on the main thread. Every 0.3 s it
-  takes the queue and runs the commands, such as open this file, create a RIG, or start a level sync.
-- Only one Blender can own the port. If a second Blender is started, its `bind()` fails and it simply doesn't listen.
-- `roundtrip.blender_do(cmd, file)` is the sender. It tries the port first. If no Blender answers, it starts Blender
-  with the file and passes the command as a startup job.
+**Everyone <-> the project folder.** Nobody tells GM's Screen about changes: it checks the folders every few seconds
+on a background thread (`ui/scanner.py`) and redraws what changed. Every writer goes through `util.update_json()`
+(read, change, write to a temp file, `os.replace`), so a reader never sees half a file.
 
-### 3.3 -> Painter: remote scripting or a job file
-Painter started with `--enable-remote-scripting` runs JavaScript/Python posted to `http://localhost:60041/run.json`.
-`roundtrip.painter_remote()` uses that when Painter is already open. When it isn't, `launch_painter(job)` starts it with
-the environment variable `PIPELINE_PAINTER_JOB=<path to painter_job.json>`. The startup plugin `pipeline_bridge.py`
-reads that file on start and runs the job: create the project from the low-poly FBX and bake, or just open the `.spp`.
+## 4. Trace: the Publish button
 
-### 3.4 GM's Screen -> background Blender
-For **New Asset / New Environment / New Shot**, GM's Screen writes a small `job.json` and runs
-`blender -b --python gmscreen/scripts/blender_setup.py -- job.json` (`jobs.run_blender_job`). The script imports
-the add-on (installed, or the copy bundled with the app), builds the scene with the add-on's own functions, saves
-`v001`, and prints `GMS_RESULT {json}`. The same "tagged last line" idea as Unreal.
+**In Blender** (GM's Screen panel > Publish), `publish.py`:
+1. `GAS_OT_publish` asks for an optional comment, saves the file, then calls `export_open_file()` on the main thread:
+   it checks the scene (export collection, applied scale, materials) and exports into a staging folder
+   `Publish/.gms_<TASK>_...` next to `Publish/<TASK>` (same depth, so relative links in the saved `.blend` stay
+   right).
+2. A worker thread runs `gms_core.publish.publish_task(..., exporter=lambda *a: out)`:
+   - validation errors: nothing is replaced, the task's publish state becomes *failed* with the reason;
+   - otherwise `publish.write()` builds the new folder, writes `publish.json` (version, user, comment, files with
+     SHA-1) and swaps it in for the old one, records the state in `asset.json` and a line in Activity;
+   - for MDL / RIG / ANIM / TEX of an asset it then calls `update_unreal()`: `publish_import_params()` picks the
+     published files, `unreal.import_asset()` sends `ue_import.py` to the open editor (or the command-line editor),
+     which reimports into the same Unreal paths so every level keeps its references. With Live update UE on, Unreal
+     is left alone (it shows your work).
 
-### 3.5 Everyone <-> the project folder
-The JSON files are the shared memory. Blender records exports and statuses in `asset.json`, and Painter writes
-`TEX/.pipeline/last_export.json`, which Blender watches to reload textures. GM's Screen never gets told about any of
-this. It re-reads the folders every 3 s on a background thread (`ui/scanner.py`) and updates the pages when something
-changed. That is why every writer goes through `pipeline_core.update_json()`, which reads, changes and writes
-atomically (write to a temp file, then `os.replace`), so a reader never sees half a file.
+**In GM's Screen** (task row > Publish), `ui/actions.py publish_task()` runs the same `publish_task()` in a
+background job, without an exporter: `publish.export_in_blender()` runs the add-on's `publish_export` job in
+background Blender on the saved work file.
 
-## 4. Trace: Push to UE5, step by step
+**In Painter** (File > GM's Screen: Publish Textures), the plugin exports to `.local/Textures`, then
+`publish_task(..., "TEX")` validates the texture sets (names, sizes) and publishes them.
 
-The scenario: you are in Blender with `Crate_MDL_v003.blend` open and click **Pipeline > Unreal > Push to UE5**.
-Unreal Editor is open with the game project.
+## 5. Trace: Live update UE
 
-**1. The button** (`blender/game_art_setup/rt_blender.py`, `GAS_OT_rt_push.execute`). It calls
-`push_current(context, self.report)`.
+The switch is one setting, `live_update_ue` in `settings.json`, read by all three apps (`live.enabled()`).
 
-**2. Work out what to push** (`push_current`).
-- `G().current_asset()` finds the asset folder from the open file's path. It walks up until it finds `asset.json`.
-  `current_task()` reads the task from the file name (`MDL`).
-- A module-level flag `_push_state["busy"]` stops a second push from starting while one runs.
-- If the file has unsaved changes it is saved, so the export matches what you see.
-- MDL or RIG means push the mesh and textures. ANIM means push the animations.
+- **Turn it on** anywhere (GM's Screen status bar, Blender's Unreal panel, Painter's File menu). Blender also calls
+  `publish.swap_links(True)`: every linked asset library in the open layout is pointed at the asset's work file.
+- **Save in Blender** with it on: `roundtrip.on_save_post` exports the mesh to `.local/Export` and
+  `live.push_work()` imports it into your open Unreal (never the command-line editor; nothing happens if Unreal is
+  closed). `record_push()` notes the asset in `live_pushes.json`.
+- **Save in Painter** with it on: the plugin exports to `.local/Textures` and pushes the textures the same way.
+- **Saving a layout** always writes the publish paths into the `.blend` (`keep_publish_links` in save_pre / save_post),
+  so a teammate opening your file gets the publishes. On load, Live on swaps them to work files again.
+- **Turn it off**: `live.set_enabled(False)` reimports every asset in `live_pushes.json` from its publish
+  (`restore_publishes()`), and Blender swaps the links back.
 
-**3. Export the FBX** (`blender/game_art_setup/__init__.py`, `GAS_OT_export_mesh`).
-- Finds the `EXPORT_SM_Crate` collection, which the asset was created with, and its Blender 5 *collection exporter*.
-  The exporter holds the FBX settings: path `Export/SM_Crate.fbx`, -Z forward, Y up, apply unit scale.
-- Since 1.4.1, static meshes use "All Local" scale (`FBX_SCALE_NONE`), so centimetres are baked into the file. Files made
-  before that are switched over here on their next export.
-- `check_collision_names()` warns about `UCX_` collision meshes that don't match a render mesh.
-- Runs the exporter, then records `"exports": {"mesh": {"file": "Export/SM_Crate.fbx", "time": ...}}` in
-  `asset.json`.
+## 6. File by file
 
-**4. Hand the network part to a thread** (`run_async(work, done)`). Talking to Unreal can take seconds, and Blender's
-UI would freeze if it waited. `work()` runs on a worker thread and must not touch `bpy`. A Blender timer polls the
-thread every 0.25 s and calls `done()` back on the main thread.
+### gms_core (`src/gms_core/`)
+See the table in section 2.
 
-**5. Was it changed in Unreal?** (`work`, first part). It calls the bridge function
-`ue_call("asset_changed_since_import", {"paths": ["/Game/MyGame/Prop/Crate/SM_Crate"]})`. Inside Unreal,
-`ops.asset_changed_since_import` compares the `.uasset` file's save time with the `gms.imported` tag that the last
-import wrote. If Unreal saved it later, for example after an edit with Modeling Tools, you get a note that Blender's
-version won.
-
-**6. Build the parameters** (`roundtrip.push_asset` -> `build_push_params`). Everything Unreal needs, as one dict:
-```json
-{"asset": "Crate", "engine_name": "SM_Crate", "mesh_type": "static",
- "dest": "/Game/MyGame/Prop/Crate",            // asset_ue_dir: content root + category + asset
- "mesh": "D:/Proj/Assets/Prop/Crate/Export/SM_Crate.fbx",
- "textures": {"Crate": {"BC": ".../T_Crate_BC.png", "N": "...", "ORM": "..."}},
- "master_material": "/Game/MyGame/Materials/M_Master_Standard",
- "asset_tag": "Assets/Prop/Crate", "project": "MyGame", "skeleton": "", ...}
-```
-`dest` comes from `asset.json` if the asset was adopted from Unreal (`"ue": {"mesh": ...}`), so pushes go back to the
-original path. Otherwise it follows the UE style guide, one folder per asset.
-
-**7. Send the import script** (`push_asset`). Reads `ue_import.py`, replaces `__PARAMS__` with that JSON, and calls
-`run_in_ue(code, uproject)`, which does the UDP ping, picks the right editor, and sends over TCP (section 3.1).
-
-**8. Inside Unreal** (`ue_import.py`, `main()`). This runs in the editor's Python:
-- `import_textures()`: imports each `T_*` file into `dest`. Normal maps get Normalmap compression and ORM gets Masks,
-  both with sRGB off.
-- The mesh: `run_task()` builds an `AssetImportTask` with `replace_existing=True`. Replacing the asset in place
-  instead of deleting and re-creating it is what keeps every level and Blueprint reference intact. `LegacyFbx` turns
-  Unreal's newer Interchange FBX importer off for the duration, because the options set here
-  (`fbx_options()`) belong to the classic importer. For skeletal meshes it reuses `SKEL_Crate` if it exists and
-  renames a newly made skeleton and physics asset to `SKEL_` / `PHYS_`.
-- `tag()`: writes metadata on the asset (`gms.asset`, `gms.root`, `gms.imported`). Later this is how Edit in Blender
-  finds the asset folder, and how step 5 knows when it was last imported.
-- `master_material()` creates `M_Master_Standard` once per project. `material_instances()` makes `MI_<Set>` per texture
-  set, or only updates the texture slots of an existing one, so tints and tiling set in Unreal survive.
-  `assign_materials()` puts each instance on the mesh slot with the same name.
-- Animations, if any, go to `Animations/`, or to the adopted original path, on the asset's skeleton.
-- Finally it prints `GMS_UE_RESULT {"ok": true, "log": [...]}`. Any exception is caught and printed as
-  `{"ok": false, "error": ..., "trace": ...}`, so the sender always gets an answer.
-
-**9. Back in Blender.** `parse_result()` pulls the JSON out of the printed lines. On success
-`pc.record_export(asset_dir, "ue", {...})` writes the push into `asset.json`. `done()` runs on the main thread and shows
-a popup ("Crate is updated in Unreal") with the last log lines, or the error.
-
-**10. GM's Screen notices.** Within about 3 s the scanner sees that `asset.json` changed, re-reads that one asset, and
-the asset's detail panel shows the new export time. Nothing called it. It just watches the folder.
-
-**Push on Save** is the same path. `on_save_post` is a Blender save handler. If the scene's `gms_push_on_save` is on,
-it schedules `push_current(..., quiet=True)` 0.3 s later. It doesn't run right away because Blender is still finishing
-the save.
-
-**Push from GM's Screen** (the app's Push button) uses its own copy of the same steps in `gmscreen/core/ue.py`
-(`push_entity`), which builds the same parameters and sends the same `ue_import.py`.
-
-## 5. File by file
-
-### GM's Screen (`gm_screen/`)
-| File | Job |
+### GM's Screen (`src/gm_screen.py`, `src/gmscreen/`)
+| File | What it does |
 |---|---|
-| `gm_screen.py` | Entry point. Sets up logging (file in the user's log folder), error dialogs for uncaught exceptions, a watchdog that logs every thread's stack if the window hangs for 10 s, then opens `MainWindow`. `GMS_SELFTEST=<png>` takes a screenshot and quits, which CI uses. |
-| `gmscreen/core/constants.py` | `APP_VERSION` and app-wide constants. |
-| `gmscreen/core/pipeline_core.py` | Shared rules (section 2). The original. |
-| `gmscreen/core/project.py` | The storage layer. `Project` is one open project. Everything the UI reads or writes goes through it. `Entity` is one asset or environment, and `Snapshot` is a complete read of the project, built on a worker thread and then swapped in on the UI thread. `Recorder` writes the activity log. |
-| `gmscreen/core/shots.py` | The VFX model: shots -> effects -> tasks, task status worked out from which files exist, track and ref info. |
-| `gmscreen/core/settings.py` | Per-machine settings (app paths, the `.uproject` path) in the user's app data folder, not the project. Finds Blender, Painter, Designer, Unreal and Nuke in default install locations. |
-| `gmscreen/core/util.py` | Small helpers: JSON read/write, directory listing with a cache key, app data and log folders, the `.app` handling on Mac, `process_running`. |
-| `gmscreen/core/launch.py` | Opens a file in the right app (`.blend` in Blender, `.spp` in Painter, `.sbs` in Designer). Plastic `cm checkout`. |
-| `gmscreen/core/jobs.py` | Long work run from worker threads: background Blender jobs (section 3.4), copying refs and sources, writing a starting Nuke comp script. |
-| `gmscreen/core/ue.py` | Unreal from the app: Push to UE5 (`push_entity`), and opening or creating an environment's level (in the open editor, or offline with `-run=pythonscript`). |
-| `gmscreen/core/roundtrip.py` | Shared round-trip helpers (section 3). The original. |
-| `gmscreen/core/levelsync.py` | Shared level-sync model. The original. Transforms: Blender is metres, right-handed and Z up. Unreal is centimetres, left-handed and Z up, so position (x, y, z) becomes (x, -y, z) x 100 and rotations are mirrored. `merge()` is a three-way merge: last synced state vs Blender vs Unreal. |
-| `gmscreen/core/integrations.py` | Installs, updates and removes the add-ons, the Painter plugin and modules, and the Unreal bridge. It finds every Blender 5.3+, copies the add-ons and enables them with a background Blender. Used by the installer, Settings and the Mac first-run dialog. |
-| `gmscreen/core/media.py`, `blendthumb.py` | Movie frames and info via PyAV, and the preview image stored inside a `.blend`, read without Blender. |
-| `gmscreen/scripts/blender_setup.py` | Runs inside background Blender to build v001 files. |
-| `gmscreen/scripts/blender_enable_addon.py` | Runs inside background Blender to enable the add-ons and save preferences. |
-| `gmscreen/scripts/ue_import.py` | Runs inside Unreal to import an asset (section 4, step 8). The original. |
-| `gmscreen/ue_bridge/init_unreal.py` | Unreal runs every `init_unreal.py` on its Python path at start. This one loads `gms_bridge`. |
-| `gmscreen/ue_bridge/gms_bridge/__init__.py` | `startup()` registers the menus. `BRIDGE_VERSION`. |
-| `gmscreen/ue_bridge/gms_bridge/menus.py` | Adds the Content Browser, viewport, Outliner and main menu entries (ToolMenus). |
-| `gmscreen/ue_bridge/gms_bridge/ops.py` | Everything that runs inside Unreal: Edit in Blender / Substance, adopting non-pipeline assets, reading and writing actors for level sync, bounds checks, the asset library manifest. `remote()` and `FUNCS` are the entry points for `ue_call`. |
-| `gmscreen/ui/main_window.py` | The window: page switcher, menus, project open/new, the scanner and 3 s poll timer, and wiring actions (open, push, status changes) to `Project`. |
-| `gmscreen/ui/scanner.py` | The background reader thread (section 3.5). |
-| `gmscreen/ui/media.py` | The background thumbnail loader with a disk cache. |
-| `gmscreen/ui/dashboard.py`, `browser.py`, `detail.py`, `devtracker.py`, `shots.py` | The pages: dashboard, asset/environment grid and table, right-hand detail panel, code issues (list and kanban), VFX shots. |
-| `gmscreen/ui/dialogs.py`, `settings_dialog.py`, `first_run.py` | New asset, environment, project and shot dialogs (each shows a review of what will be written), Settings, Mac first-run. |
-| `gmscreen/ui/widgets.py`, `theme.py` | Shared widgets (status pills, thumbnails) and the dark theme. |
-| `gmscreen/core/publisher.py` | Automatic publishing: the Plastic trigger entry (`trigger_main`), the queue and the one-per-computer worker (`worker_main`), catch-up of missed check-ins, `publish_task` (export -> validate -> publish -> Unreal -> check in), the Unreal step from the publish (`update_unreal`, open editor or `UnrealEditor-Cmd`), restoring your Unreal after undone live edits. |
-| `gmscreen/scripts/blender_publish.py` | Runs inside background Blender on a checked-in work file: exports the publish files into a staging folder and validates them. |
-| `gmscreen/ui/publishing.py` | Runs catch-up, the queue and live restore every minute on a worker thread while a Game project in a Plastic workspace is open. |
-| `tools/sync_shared.py` | Copies the shared modules out (section 2). |
-| `installer/build_installer.py` | Builds the Windows installer. It downloads a pinned Python 3.13 and pinned wheels (SHA-256 checked), trims Qt to what is used, checks every DLL import, precompiles, and runs NSIS on `gmscreen.nsi`. |
-| `installer/gmscreen.nsi` | NSIS installer script: per-user install, shortcuts, optional Blender, Painter and Unreal integration, uninstaller. |
-| `installer/launcher/` | `GMScreen.exe`, a tiny C program that starts the bundled Python on `app\gm_screen.py`, so Windows shows "GM's Screen" and not "python". |
-| `installer/mac/build_mac.py`, `macho.py`, `launcher.c` | Builds `GMScreen.app` for Apple Silicon: conda-forge Python, PySide6 thinned to arm64, and a C launcher (built with zig) that loads `libpython`. |
+| `gm_screen.py` | Entry point: logging, crash and freeze logs, Windows handle fix, `GMS_SELFTEST` for CI |
+| `core/store.py` | The project in memory: scan snapshot, entities, task writes, notes, activity, issues, delete |
+| `core/listing.py` | One directory listing per folder for fast scans on slow drives |
+| `core/settings.py` | This computer's `settings.json`; saving merges only changed keys (keeps the plugins' keys) |
+| `core/integrations.py` | Install / update / remove the add-on, Painter plugin and Unreal bridge (also the installer's CLI) |
+| `core/jobs.py` | Background Blender work: first MDL / Blockout file, path remap after a layout change |
+| `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
+| `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
+| `ui/main_window.py` | The window: sidebar pages, opening a project, background reading, Show in GM's Screen |
+| `ui/actions.py` | What every button does: open task, Publish, Live update UE, create, delete, levels, settings, layout |
+| `ui/browser.py` | Assets / Environments grid and table, filters, bulk status / assign / delete |
+| `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, publish state), notes, info, activity |
+| `ui/dashboard.py` | Dashboard and the Activity page |
+| `ui/devtracker.py` | Dev Tracker: issues, list and board views |
+| `ui/dialogs.py` | New Asset / Environment / Project, and the review list for folder moves |
+| `ui/settings_dialog.py`, `ui/layout_page.py` | Settings: apps, integrations, project, folder layout, users |
+| `ui/setup_dialog.py`, `ui/first_run.py` | Setup check window; Mac first-start install offer |
+| `ui/scanner.py`, `ui/media.py` | Reading the project and thumbnails off the UI thread |
+| `ui/notices.py`, `ui/widgets.py`, `ui/tips.py`, `ui/theme.py` | Notices and job tray, shared widgets, tooltips, colours |
 
-### Game Art Setup (`blender/game_art_setup/`)
-| File | Job |
+### Game Art Setup (`src/blender_addon/game_art_setup/`)
+| File | What it does |
 |---|---|
-| `__init__.py` | The add-on: the sidebar **Pipeline** panel, New Asset / New Environment, Version Up, statuses, export collections and FBX settings (`export_fbx_collection`, `GAS_OT_export_mesh`, `GAS_OT_export_anims`), Send to Painter, texture reload, background ref copy. |
-| `rt_blender.py` | The round trip inside Blender: the command server and `_drain`, Push to UE5 and Push on Save, adopting Unreal assets, Sync Level with UE5 (gather Blender objects, `ue_call("level_state")`, `levelsync.merge`, review list, apply both ways), the asset library build. |
-| `publish_blender.py` | Publishing inside Blender: Plastic lock on open (read-only notice), linking publishes, swapping your own edited assets in your layouts (save writes the publish path back), the panel's publish line. |
-| `pipeline_core.py`, `roundtrip.py`, `levelsync.py`, `ue_import.py`, `publish.py`, `plastic.py` | Shared copies. Don't edit them here. |
-| `painter/pipeline_bridge.py` | The Painter startup plugin (section 3.3). Creates and bakes projects, exports `T_*` on save, and pushes textures to Unreal. Painter locks the project during save events, so every handler schedules its work for later (`_later`) and retries while the project is locked. |
+| `__init__.py` | `bl_info`, registers the modules below |
+| `common.py` | The open file's project / asset / environment / task, messages, helpers |
+| `scene.py` | Collections, units, preview look, exporter, scale reference, reference images, environment scenes |
+| `assets.py` | New Asset / Environment, open-or-create task files, link assets into a layout, status |
+| `export.py` | FBX export of the export collection and of each action |
+| `publish.py` | The Publish button, and which file linked assets come from (publish or work file) |
+| `roundtrip.py` | Live update UE switch, Send to Unreal Now, push after save |
+| `painter.py` | Send to Painter (bake meshes + job), materials from Painter's textures |
+| `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
+| `levelsync_ops.py` | Sync Level: diff, review list, apply both ways |
+| `library.py` | The project's Blender asset library, built from the Unreal content |
+| `jobs.py` | Background jobs for GM's Screen (`GMS_BLENDER_JOB`) |
+| `panels.py` | The sidebar panels and preferences |
 
-### Shot Setup (`blender/shot_setup/`)
-| File | Job |
-|---|---|
-| `__init__.py` | The VFX add-on: pick a source folder, read the `SHOT####` code, create the shot and effect folders and JSON, save v001 per task, import the camera track (Alembic, FBX or USD) with the ref movie as camera background. |
-| `pipeline_core.py` | Shared copy. |
+### Unreal bridge (`src/unreal_bridge/`)
+`init_unreal.py` (Unreal runs it at start) loads `gms_bridge`: `menus.py` adds Edit in Blender / Edit Rig in Blender /
+Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in GM's Screen to the editor menus, `ops.py` does the work and answers remote calls
+(`ops.remote(name, params)`).
+
+### Painter plugin (`src/painter_plugin/pipeline_bridge.py`)
+Runs jobs (bake setup, open), exports textures on save to `.local/Textures`, pushes them while Live update UE is on,
+and adds File > GM's Screen: Publish Textures, Export Textures and Live update UE.
 
 ### Repository
-| Path | Job |
-|---|---|
-| `tests/` | Pytest checks: shared copies in sync, every file compiles, versions agree with the READMEs and CHANGELOG, naming rules, transform round trip, merge. |
-| `.github/workflows/ci.yml` | On every PR and push to `main`: run `build.yml`. |
-| `.github/workflows/build.yml` | Tests, then the Windows installer (on a Windows runner, installed silently and started once) and the Mac app (on an Apple Silicon runner, started once). The built files are kept as run artifacts. |
-| `.github/workflows/release.yml` | On a `v*` tag: the same build, then a GitHub Release with both files and the CHANGELOG section. |
-
-## 6. Other flows in short
-
-- **Edit in Blender (from Unreal).** `menus.py` entry -> `ops.edit_in_blender()` reads the asset's `gms.asset` tag ->
-  finds the folder -> `roundtrip.blender_do({"op": "open", ...}, latest MDL)` -> the port (or a new Blender) -> `_drain`
-  opens the file. A mesh with no tag is *adopted*. Unreal exports it as FBX (`adopt_payload`), and Blender asks for a
-  name and category and creates the asset.
-- **Edit in Substance (from Unreal).** `ops.edit_in_substance()` -> the `.spp` exists? Write an `open` job and use
-  Painter remote or start Painter. If not, Blender exports low/high in the background, then Painter creates and bakes.
-- **Painter Ctrl+S.** `pipeline_bridge` exports `T_*` and writes `last_export.json`, so Blender reloads the textures.
-  Then `gms_rt.push_asset(..., what=("textures",))` sends the same `ue_import.py` with only textures.
-- **Sync Level with UE5.** Blender gathers each object as an item (`gms_id`, transform, mesh ref, light, camera,
-  folder). `ue_call("level_state")` returns Unreal's items. `levelsync.merge(base, blender, ue)` compares both with
-  the last synced state in `.pipeline/level_sync.json` and lists adds, moves, changes, deletes and conflicts. You untick
-  what you don't want. Blender applies its side, and `ue_call("level_apply", ops)` applies Unreal's and saves the level.
-  Then `level_verify` compares world bounds, and the new base is saved.
-- **New Asset (in GM's Screen).** `dialogs.py` shows the review -> `pipeline_core.create_asset_folders` -> copy refs ->
-  `jobs.build_asset_scene` runs background Blender with `blender_setup.py` -> `MDL/<Asset>_MDL_v001.blend`.
-
-- **Check-in -> publish.** Plastic runs `GMScreen --publish-trigger` (`gm_screen.py` -> `publisher.trigger_main`):
-  the changeset goes into `%APPDATA%\GMScreen\publish_queue.json` and a detached `--publish-worker` starts. The worker
-  takes the lock file, asks `cm diff cs:N` which files changed, maps each to (asset, task) with `publish.task_of_path`,
-  and for each runs `publish_task`: background Blender with `blender_publish.py` (or the TEX export folder) ->
-  validation -> `publish.create` (build in `.gms_new_<TASK>`, swap in) -> `update_unreal` (checkout `.uasset`s,
-  `ue_import.py` with the publish's files) -> `plastic.checkin` with a `[GMS publish]` comment, which the trigger
-  ignores.
+`installer/` (Windows NSIS installer with its own Python, Mac app zip), `tools/vendor.py`, `tests/`,
+`.github/workflows/` (tests and both installers on every PR; Release on a version), `CHANGELOG.md`.
 
 ## 7. Patterns you will see everywhere
 
-- **Never block a UI thread.** Qt: work goes to `threading.Thread` or the scanner, and results come back through Qt
-  signals. Blender: `run_async` plus `bpy.app.timers`. Painter: `_later`. Every app stays responsive while files or
-  networks are slow (see the 1.2.1 changelog entry for why this matters on Google Drive).
-- **Tagged result lines.** Code sent to another process prints one `GMS_..._RESULT {json}` line, and the sender looks
-  for it. Errors are caught and returned the same way, never raised across the boundary.
-- **Review before write.** Every action that creates files first shows exactly what it will write.
-- **Atomic JSON writes** (`write_json`: temp file + `os.replace`) and **read-modify-write through a function**
-  (`update_json(path, fn)`), so two programs writing the same `asset.json` don't lose each other's fields. Unknown
-  fields are always kept.
-- **Same path, replace in place.** Unreal imports use `replace_existing`, never delete and re-create, so references
-  survive.
-- **Versioned files, never overwritten:** `_v001`, `_v002`... `pipeline_core.next_version_path`.
+- **Tagged result lines.** Code run in another process prints one `GMS_RESULT {json}` / `GMS_UE_RESULT {json}` line.
+- **Atomic writes.** JSON through `util.write_json` / `update_json`; publishes built aside, then swapped in.
+- **Nothing slow on the UI thread.** GM's Screen: `self.jobs.run(title, fn(log, cancelled), on_done)`;
+  Blender: worker threads for anything that waits, `bpy` only on the main thread.
+- **Never block on a missing app.** No Unreal open: publishes use the command-line editor, live pushes skip quietly.
+- **Plain words.** Every message says what happened and what to do; every control has a tooltip (`ui/tips.py`).

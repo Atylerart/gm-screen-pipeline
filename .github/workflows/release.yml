@@ -1,6 +1,6 @@
 # Publishes a GitHub Release with the Windows installer and the Mac zip, built by CI from main.
 # Two ways to start it:
-#   - Actions > Release > Run workflow (version left empty = APP_VERSION from constants.py). Creates the tag vX.Y.Z.
+#   - Actions > Release > Run workflow (version left empty = APP_VERSION from src/gmscreen/__init__.py). Creates the tag vX.Y.Z.
 #   - Push a tag vX.Y.Z yourself.
 name: Release
 on:
@@ -28,7 +28,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          app=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' gm_screen/gmscreen/core/constants.py)
+          app=$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' src/gmscreen/__init__.py)
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then want="${GITHUB_REF_NAME#v}"; else want="$INPUT_VERSION"; want="${want:-$app}"; fi
           [ "$want" = "$app" ] || { echo "Version $want but APP_VERSION is $app"; exit 1; }
           echo "tag=v$app" >> "$GITHUB_OUTPUT"

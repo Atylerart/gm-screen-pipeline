@@ -1,34 +1,34 @@
 # GM's Screen pipeline
 
-All the code for the game / VFX pipeline, in one repository:
+The game art pipeline in one repository: **folder structure**, **round trip** between Blender, Substance 3D Painter
+and Unreal Engine 5, **publishing**, and a tracker (Dashboard, Assets, Environments, Dev Tracker, Activity).
 
 | Folder | What it is | Runs in |
 |---|---|---|
-| `gm_screen/` | **GM's Screen**, the asset, environment and shot tracker (PySide6 desktop app) and its installers | Windows, macOS |
-| `gm_screen/gmscreen/ue_bridge/` | Unreal Editor bridge: Edit in Blender / Substance menus, level sync | Unreal Editor 5 |
-| `blender/game_art_setup/` | **Game Art Setup** Blender add-on (assets, environments, Push to UE5, level sync) | Blender 5.3+ |
-| `blender/game_art_setup/painter/` | Substance 3D Painter startup plugin (bake setup, export on save, push textures) | Painter 12 |
-| `blender/shot_setup/` | **Shot Setup** Blender add-on (VFX shots and effects) | Blender 5.3+ |
-| `docs/WALKTHROUGH.md` | How the code works, file by file | |
+| `src/gms_core/` | The shared rules: folders, tasks, publishing, Live update UE, Unreal paths, level sync | every app below |
+| `src/gmscreen/`, `src/gm_screen.py` | **GM's Screen**, the desktop app (PySide6) | Windows, macOS |
+| `src/blender_addon/game_art_setup/` | **Game Art Setup** Blender add-on | Blender 5.3+ |
+| `src/painter_plugin/` | Substance 3D Painter plugin (bake setup, export on save, Publish Textures) | Painter 12 |
+| `src/unreal_bridge/` | Unreal Editor menus: Edit in Blender / Substance, Edit Level in Blender, asset library | Unreal Engine 5 |
+| `installer/` | Windows installer and macOS app builders | CI |
+| `tools/vendor.py` | Copies `gms_core` into each app at build time | |
+| `tests/` | pytest: core rules, the app (Qt offscreen), the add-on in Blender 5.3 (bpy), the Unreal bridge | CI |
 
-Project content (`.blend`, `.spp`, `.uasset`, textures) stays in **Plastic SCM**. This repo is only code.
+Project content (`.blend`, `.spp`, `.uasset`, textures) lives in your version control (Plastic), which you use
+directly; GM's Screen has no version-control features. This repository is only code.
 
-Start with [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). User docs: [gm_screen/README.md](gm_screen/README.md),
-[Game Art Setup](blender/game_art_setup/README.md), [Shot Setup](blender/shot_setup/README.md).
+How the code works, file by file: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Getting the installers
 Every version is a [GitHub Release](../../releases) with `GMScreen-Setup-<version>.exe` (Windows) and
-`GMScreen-<version>-mac-arm64.zip` (Apple Silicon) attached. They are built by CI from the tagged code.
-
-## How work gets in
-See [CONTRIBUTING.md](CONTRIBUTING.md): a branch per change, a pull request into `main`, CI must pass, then a version
-tag makes a release.
+`GMScreen-<version>-mac-arm64.zip` (Apple Silicon). Every pull request's CI run also has them under Artifacts.
 
 ## Running from source
 ```
-cd gm_screen
 python -m venv .venv && .venv/Scripts/activate      # macOS: source .venv/bin/activate
 pip install -r requirements.txt
-python gm_screen.py
+python tools/vendor.py --integrations src/integrations   # the add-on / plugin / Unreal menus the app installs
+python src/gm_screen.py
 ```
-Tests: `pip install pytest PySide6 && python -m pytest tests`
+Tests: `pip install pytest -r requirements.txt && python -m pytest tests` (the Blender test runs when the `bpy`
+module for Blender 5.3 is installed, and is skipped otherwise).

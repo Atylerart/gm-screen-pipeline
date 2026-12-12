@@ -1,0 +1,114 @@
+"""The Unreal bridge loads (with a stand-in unreal module) and its gms_core uses resolve."""
+import importlib
+import os
+import sys
+from unittest import mock
+
+from conftest import ROOT
+
+
+def test_bridge_imports(tmp_path, monkeypatch):
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import vendor
+    out = vendor.build_integrations(str(tmp_path / "integrations"))
+    ue = os.path.join(out, "unreal")
+    assert os.path.isfile(os.path.join(ue, "init_unreal.py"))
+    assert os.path.isfile(os.path.join(ue, "gms_bridge", "gms_core", "publish.py"))
+    assert os.path.isfile(os.path.join(out, "blender", "game_art_setup", "painter_plugin", "pipeline_bridge.py"))
+    monkeypatch.setitem(sys.modules, "unreal", mock.MagicMock())
+    monkeypatch.syspath_prepend(ue)
+    for name in [m for m in sys.modules if m == "gms_bridge" or m.startswith("gms_bridge.")]:
+        monkeypatch.delitem(sys.modules, name)
+    ops = importlib.import_module("gms_bridge.ops")
+    menus = importlib.import_module("gms_bridge.menus")
+    assert ops.__file__.startswith(ue)
+    assert menus.__name__ == "gms_bridge.menus"
+
+
+def test_painter_plugin_imports(monkeypatch, tmp_path):
+    """Painter's modules are stand-ins; the plugin must import and find gms_core."""
+    for m in ("substance_painter", "substance_painter.event", "substance_painter.project", "substance_painter.ui",
+              "substance_painter.export", "substance_painter.textureset", "substance_painter.resource",
+              "substance_painter.logging", "substance_painter.baking", "PySide6.QtGui"):
+        if m not in ("PySide6.QtGui",):
+            monkeypatch.setitem(sys.modules, m, mock.MagicMock())
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "src", "painter_plugin"))
+    monkeypatch.delitem(sys.modules, "pipeline_bridge", raising=False)
+    mod = importlib.import_module("pipeline_bridge")
+    assert mod.PLUGIN_VERSION == "2.0.0" and mod.live is not None and mod.publish is not None
+
+
+def _fake_unreal(existing, template_ok=False, new_ok=False, copy_ok=False, dirty=False, save_ok=True):
+    """A stand-in unreal module whose level calls succeed or fail as told; records what was called."""
+    ue = mock.MagicMock()
+    calls = []
+    eal = ue.EditorAssetLibrary
+    eal.does_asset_exist.side_effect = lambda p: p in existing
+    les = mock.MagicMock()
+    ue.get_editor_subsystem.return_value = les
+
+    def made(ok, name):
+        def fn(path, *a):
+            calls.append(name)
+            if ok:
+                existing.add(a[0] if name == "copy" else path)
+            return ok
+        return fn
+    les.new_level_from_template.side_effect = made(template_ok, "template")
+    les.new_level.side_effect = made(new_ok, "new")
+    eal.duplicate_asset.side_effect = made(copy_ok, "copy")
+    les.load_level.return_value = True
+    ue.EditorLevelLibrary.get_game_world.return_value = None
+    ue.EditorLoadingAndSavingUtils.get_dirty_map_packages.return_value = ["x"] if dirty else []
+    ue.EditorLoadingAndSavingUtils.get_dirty_content_packages.return_value = []
+    ue.EditorLoadingAndSavingUtils.save_dirty_packages_with_dialog.side_effect = \
+        lambda *a: calls.append("save") or save_ok
+    ue.Paths.project_log_dir.return_value = "/nonexistent"
+    return ue, calls
+
+
+def _ue_level(monkeypatch, ue):
+    monkeypatch.setitem(sys.modules, "unreal", ue)
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "src"))
+    monkeypatch.delitem(sys.modules, "gms_core.ue_level", raising=False)
+    return importlib.import_module("gms_core.ue_level")
+
+
+def test_create_level_falls_back(monkeypatch):
+    T = "/Engine/Maps/Templates/Template_Default"
+    ue, calls = _fake_unreal({T}, template_ok=False, new_ok=True, dirty=True)
+    m = _ue_level(monkeypatch, ue)
+    res = m.create_level("/Game/Elixir/Maps/Forest")
+    assert res["ok"] and res["created"] and res["method"] == "new"
+    assert calls == ["save", "template", "new"]      # unsaved work saved before switching levels
+
+    ue, calls = _fake_unreal({T}, copy_ok=True)
+    m = _ue_level(monkeypatch, ue)
+    assert m.create_level("/Game/Elixir/Maps/Forest")["method"] == "copy"
+
+    ue, calls = _fake_unreal({T})
+    m = _ue_level(monkeypatch, ue)
+    res = m.create_level("/Game/Elixir/Maps/Forest")
+    assert not res["ok"] and "Output Log" in res["error"] and calls == ["template", "new", "copy"]
+
+    ue, calls = _fake_unreal({T}, dirty=True, save_ok=False)
+    m = _ue_level(monkeypatch, ue)
+    assert "Cancelled" in m.create_level("/Game/Elixir/Maps/Forest")["error"] and calls == ["save"]
+
+
+def test_create_level_rejects_bad_paths(monkeypatch):
+    ue, calls = _fake_unreal({"/Engine/Maps/Templates/Template_Default"}, template_ok=True)
+    m = _ue_level(monkeypatch, ue)
+    assert "characters" in m.create_level("/Game/My Game/Maps/Forest")["error"]
+    assert "characters" in m.create_level("/Game/GM's/Maps/Forest")["error"]
+    assert "start with a letter" in m.create_level("/Game/P/Maps/1Forest")["error"]
+    assert calls == []
+    assert m.create_level("/Game/P/Maps/Forest_01")["ok"]
+
+
+def test_level_code_is_valid_python():
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    from gms_core import unreal as gue
+    code = gue.level_code("/Game/P/Maps/Forest", "basic")
+    compile(code, "level_code", "exec")
+    assert "def create_level" in code and "GMS_UE_RESULT" in code
