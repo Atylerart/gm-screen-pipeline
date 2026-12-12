@@ -671,7 +671,7 @@ def library_asset_items(self, context):
         data = model.entity_data(d)
         if not model.category(data.get("category", ""))[4]:
             continue
-        if data.get("env") and (not env_dir or data["env"] != os.path.basename(env_dir)):
+        if data.get("environment") and (not env_dir or data["environment"] != os.path.basename(env_dir)):
             continue
         label = f"{data.get('category', '?')} / {data.get('name', os.path.basename(d))}"
         items.append((d, label, d))
@@ -712,7 +712,7 @@ class GAS_OT_link_asset(bpy.types.Operator):
         inst.instance_type = "COLLECTION"
         inst.instance_collection = data_to.collections[0]
         inst.location = context.scene.cursor.location
-        target = bpy.data.collections.get("Unique_Instances" if data.get("env") else "Library_Instances")
+        target = bpy.data.collections.get("Unique_Instances" if data.get("environment") else "Library_Instances")
         (target or context.scene.collection).objects.link(inst)
         if published or live.enabled():
             self.report({"INFO"}, f"Linked {name} from {os.path.basename(src)}")
