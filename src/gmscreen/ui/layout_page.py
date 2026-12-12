@@ -1,15 +1,16 @@
 """Settings > Folder Layout: every folder and file name of a Game project, in one place.
 
-The names live in <project>/.gmscreen/layout.json (pipeline_core.LAYOUT_ROLES lists them). GM's Screen, the
-Blender add-ons, the Unreal bridge and the Painter plugin all build their paths from it. Changing a name moves
-the existing files (Plastic moves, reviewed first) and checks the result in, so the whole team switches at once.
+The names live in <project>/.gmscreen/layout.json (gms_core.layout.ROLES lists them). GM's Screen, the Blender
+add-on, the Unreal bridge and the Painter plugin all build their paths from it. Changing a name moves the existing
+folders (reviewed first) and fixes the links inside .blend files; check the result in to your version control
+yourself so the team gets it.
 """
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
-from ..core import pipeline_core as pc
+from gms_core import layout
 
 GROUPS = [("Top folders", "top"), ("Inside every asset and environment", "entity"), ("Task folders", "task"),
           ("File names", "file"), ("Generated files", "path")]
@@ -50,10 +51,10 @@ def preview(names):
 class FolderLayoutPage(QWidget):
     apply_requested = Signal(dict, dict)        # old names, new names
 
-    def __init__(self, project, parent=None):
+    def __init__(self, project, parent=None):   # project: core.store.Store
         super().__init__(parent)
         self.project = project
-        self.saved = pc.read_layout(project.root)
+        self.saved = layout.read_names(project.root)
         lay = QVBoxLayout(self)
         intro = QLabel(
             "Every folder and file name in this project. All the tools (GM's Screen, Blender, Unreal, Painter) "
@@ -69,7 +70,7 @@ class FolderLayoutPage(QWidget):
         for title, kind in GROUPS:
             h = QLabel(f"<b>{title}</b>")
             form.addRow(h)
-            for role, default, what, k in pc.LAYOUT_ROLES:
+            for role, default, what, k in layout.ROLES:
                 if k != kind:
                     continue
                 e = QLineEdit(self.saved.get(role, default))
@@ -101,7 +102,7 @@ class FolderLayoutPage(QWidget):
         row = QHBoxLayout()
         self.b_reset = QPushButton("Back to defaults")
         self.b_reset.setToolTip("Fill in the standard names (nothing changes until you click Apply)")
-        self.b_reset.clicked.connect(lambda: self._fill(pc.DEFAULT_LAYOUT))
+        self.b_reset.clicked.connect(lambda: self._fill(layout.DEFAULTS))
         self.b_undo = QPushButton("Undo my edits")
         self.b_undo.setToolTip("Go back to the names the project uses now")
         self.b_undo.clicked.connect(lambda: self._fill(self.saved))
@@ -121,11 +122,11 @@ class FolderLayoutPage(QWidget):
 
     def _fill(self, names):
         for r, e in self.edits.items():
-            e.setText(names.get(r, pc.DEFAULT_LAYOUT[r]))
+            e.setText(names.get(r, layout.DEFAULTS[r]))
 
     def _changed(self, *_):
         n = self.names()
-        errs = pc.validate_layout(n)
+        errs = layout.validate(n)
         self.errors.setText("\n".join(errs))
         self.preview.setPlainText(preview(n))
         changed = n != self.saved

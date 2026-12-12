@@ -283,6 +283,7 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
     warn = "; ".join(val["warnings"][:3])
     set_state(entity_dir, task, "warning" if warn else "ok", warn, rec)
     log(f"{label}: published #{rec['version']}" + (f" (warnings: {warn})" if warn else ""))
+    project.log_activity(root, "publish", entity_dir, task, to=str(rec["version"]), text=comment)
     result = {"ok": True, "record": rec, "warnings": val["warnings"],
               "message": f"Published #{rec['version']}" + (f" with warnings: {warn}" if warn else "")}
     if update_ue and task in model.UE_TASKS and model.entity_kind(entity_dir) == "asset":

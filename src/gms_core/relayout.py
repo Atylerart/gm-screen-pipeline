@@ -73,7 +73,7 @@ def plan(root, old, new):
             label = model.env_task(t)[1].replace(" ", "")
             rename(os.path.join(d, old[t]), old["env_file"].format(env=name, task=label) + ".blend",
                    new["env_file"].format(env=name, task=label) + ".blend", "work file name")
-            rename(d, old[t], new[t], f"{model.TASK_LABELS[t]} folder")
+            rename(d, old[t], new[t], f"{label} folder")
         rename(d, old["ref"], new["ref"], "reference folder")
         rename(d, old["publish"], new["publish"], "publish folder")
         rename(d, old["env_assets"], new["env_assets"], "the environment's own assets")

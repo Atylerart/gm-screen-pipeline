@@ -6,7 +6,7 @@ import sys
 from PySide6.QtWidgets import QMessageBox
 
 from ..core import integrations
-from ..core.constants import APP_VERSION
+from .. import APP_VERSION
 from .widgets import JobDialog
 
 
@@ -33,7 +33,7 @@ def maybe_offer(settings, parent):
     box.setWindowTitle("GM's Screen")
     box.setText(("Update" if installed else "Install") + " the GM's Screen tools in your other apps?")
     box.setInformativeText(
-        "• Blender: Game Art Setup and Shot Setup add-ons (every Blender 5.3 or newer)\n"
+        "• Blender: the Game Art Setup add-on (every Blender 5.3 or newer)\n"
         "• Substance 3D Painter: pipeline plugin\n"
         "• Unreal Editor: the Edit in Blender / Edit in Substance menus\n\n"
         "Close Blender first so the add-ons can be switched on for you. You can do this later in "

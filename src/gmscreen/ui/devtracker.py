@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDial
                                QListWidgetItem, QMessageBox, QPlainTextEdit, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
-from ..core.constants import (ISSUE_COLORS, ISSUE_PRIORITIES, ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL,
+from ..core.store import (ISSUE_COLORS, ISSUE_PRIORITIES, ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL,
                               ISSUE_STATUSES, ISSUE_TYPE_LABEL, ISSUE_TYPES)
 from .detail import NotesWidget
 from .widgets import ChoiceCombo, label, user_choices

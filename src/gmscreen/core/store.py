@@ -28,7 +28,7 @@ from gms_core.util import now_iso, os_user, read_json, rel, write_json
 
 from .listing import Listing, file_stamp, list_dir, read_json_entry
 
-ISSUES_DIR, NOTES_DIR, ACTIVITY_DIR = "issues", "notes", "activity"
+ISSUES_DIR, NOTES_DIR, ACTIVITY_DIR = "issues", "notes", project.ACTIVITY_DIR
 USER_COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#14b8a6", "#ec4899", "#84cc16"]
 SCAN_THREADS = 8
 
@@ -166,9 +166,13 @@ class Entity:
         return "Environment" if self.type != "asset" else model.category(self.category)[1]
 
     def task_label(self, task_id):
+        if self.type == "environment":
+            return model.env_task(task_id)[1]
         return model.TASK_LABELS.get(task_id, task_id)
 
     def task_code(self, task_id):
+        if self.type == "environment":
+            return model.env_task(task_id)[2]
         return model.TASK_CODES.get(task_id, task_id)
 
     def task_app(self, task_id):
@@ -754,16 +758,8 @@ class Store:
 
     # --- activity
     def log(self, action, key, task="", frm="", to="", text=""):
-        uid = self.user_id or os_user()
-        path = os.path.join(self.gms, ACTIVITY_DIR, f"{uid}.jsonl")
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        entry = {"time": now_iso(), "user": uid, "action": action, "entity": key}
-        for k, v in (("task", task), ("from", frm), ("to", to), ("text", text)):
-            if v:
-                entry[k] = v
         self._touched()
-        with open(path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        entry = project.log_activity(self.root, action, key, task, frm, to, text, uid=self.user_id or os_user())
         if self._activity is not None:
             self._activity.insert(0, entry)
 

@@ -14,6 +14,7 @@ DEFAULTS = {
     "painter_exe": "",
     "designer_exe": "",
     "ue_editor_exe": "",
+    "auto_wip_on_open": True,     # opening a Not Started / Ready task sets it to In Progress
     "integrations_offered": "",   # macOS / Linux: version whose first start offered the add-on install
     "projects": {},          # root -> {"user_id": ..., "uproject": ...}
 }
@@ -113,6 +114,9 @@ class Settings:
         self.data.update(current)
 
     def project(self, root):
+        """This computer's settings for one project (a dict). After changing it, call save() (it is marked as
+        changed here, so save() writes it)."""
+        self._changed.add("projects")
         return self.data.setdefault("projects", {}).setdefault(os.path.normpath(root), {})
 
     def set_project(self, root, key, value):

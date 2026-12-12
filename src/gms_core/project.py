@@ -8,11 +8,14 @@ Per-user data (this computer only), in util.app_data_dir():
     settings.json            app paths, recent projects, {"projects": {root: {"user_id", "uproject"}}},
                              "live_update_ue"
 """
+import json
 import os
 import re
 
 from . import layout
-from .util import app_data_dir, norm, os_user, read_json, write_json
+from .util import app_data_dir, norm, now_iso, os_user, read_json, rel, write_json
+
+ACTIVITY_DIR = "activity"
 
 PROJECT_JSON = "project.json"
 USERS_JSON = "users.json"
@@ -138,6 +141,33 @@ def user_name(root, uid, user_list=None):
 def current_user(root):
     """This computer's user id for the project (settings), else the OS login."""
     return (user_settings().get("projects", {}).get(_key(root), {}) or {}).get("user_id") or os_user()
+
+
+# ---------------------------------------------------------------------------
+# Activity (.gmscreen/activity/<user>.jsonl, one json object per line; every app appends to it)
+# ---------------------------------------------------------------------------
+def activity_path(root, uid):
+    return os.path.join(root, layout.GMS_DIR, ACTIVITY_DIR, f"{uid}.jsonl")
+
+
+def log_activity(root, action, entity, task="", frm="", to="", text="", uid=""):
+    """Append one activity entry. entity: an entity folder or its key (path relative to the root).
+    Returns the entry. Never raises on a write error (activity is informative only)."""
+    uid = uid or current_user(root)
+    if os.path.isabs(entity):
+        entity = rel(entity, root)
+    entry = {"time": now_iso(), "user": uid, "action": action, "entity": entity}
+    for k, v in (("task", task), ("from", frm), ("to", to), ("text", text)):
+        if v:
+            entry[k] = v
+    path = activity_path(root, uid)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return entry
 
 
 # ---------------------------------------------------------------------------

@@ -6,8 +6,9 @@ Defaults follow the UE style guide (one folder per asset, grouped by category, m
     environment mesh    <content root>/Environments/<Env>/Layout/SM_<Env>_<Mesh>   (meshes made in a layout file)
     level               <content root>/Maps/<Env>
     content root        /Game/<ProjectName> (no spaces)
-The project can change these in project.json "ue": {"content_root", "asset_dir", "env_asset_dir", "maps_dir"}
-(patterns with {root}, {category}, {env}, {asset}).
+The project can change these in project.json "ue": {"content_root", "asset_dir", "env_asset_dir", "maps_dir",
+"starter_folders"} (patterns with {root}, {category}, {env}, {asset}). A change applies to new imports only:
+assets already in Unreal are never moved.
 
 The Unreal project points at the pipeline project with <UE project>/GMScreen.json, and the pipeline project records
 the .uproject in project.json "ue.uproject_rel" (both shared with the team). Each user can also set the .uproject in
@@ -30,6 +31,9 @@ DEFAULT_PATTERNS = {
     "env_mesh_dir": "{root}/Environments/{env}/Layout",
     "maps_dir": "{root}/Maps",
 }
+# Made under the content root by Settings > Project > Set up Unreal project (UE style guide top level; asset
+# category folders appear as assets are imported). project.json "ue.starter_folders" replaces the list.
+STARTER_FOLDERS = ["Core", "Maps", "Materials", "Environments", "Blueprints", "UI", "Audio", "Effects"]
 
 
 def ue_config(root):
@@ -255,7 +259,22 @@ def setup_ue_project(uproject, root, log=print):
         changed.append(ini)
     write_ue_link(uproject, root)
     changed.append(os.path.join(os.path.dirname(uproject), UE_LINK_FILE))
+    made = make_starter_folders(uproject, root)
+    if made:
+        log(f"Made {len(made)} folder(s) under {content_root(root)}: " + ", ".join(made))
     return changed
+
+
+def make_starter_folders(uproject, root):
+    """Create the content root and its starter folders on disk (Unreal shows them). Returns the new names."""
+    made = []
+    base = ue_content_dir(uproject, content_root(root))
+    for name in ue_config(root).get("starter_folders") or STARTER_FOLDERS:
+        d = os.path.join(base, name.replace("/", os.sep))
+        if not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+            made.append(name)
+    return made
 
 
 def remote_execution_on(uproject):

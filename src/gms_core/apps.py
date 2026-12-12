@@ -166,8 +166,9 @@ def launch_blender(cmd=None, blend_file="", background=False, capture=False, fac
                             stdin=subprocess.DEVNULL)
 
 
-def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False):
+def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False, log=None, cancelled=None):
     """Run cmd in background Blender and wait. The job answers with a line "GMS_RESULT {json}".
+    log(line): optional, gets every output line. cancelled(): optional, True stops Blender.
     Returns (result dict or None, last output lines)."""
     p = launch_blender(cmd, blend_file, background=True, capture=True, factory_startup=factory_startup)
     res, tail = None, []
@@ -182,7 +183,9 @@ def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False):
                     pass
             elif line.strip():
                 tail = (tail + [line])[-25:]
-            if time.time() - t0 > timeout:
+                if log:
+                    log(line)
+            if time.time() - t0 > timeout or (cancelled and cancelled()):
                 p.kill()
                 break
         p.wait(timeout=60)
@@ -374,7 +377,7 @@ def designer_open(path):
     exe = app_binary(project.tool("designer_exe"))
     if not exe or not os.path.isfile(exe):
         raise RuntimeError("Substance Designer not found. Set its path in GM's Screen > Settings > Applications.")
-    subprocess.Popen([exe, path], **detached_kwargs())
+    subprocess.Popen([exe] + ([path] if path else []), **detached_kwargs())
     return "starting Designer"
 
 

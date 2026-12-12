@@ -6,17 +6,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHe
                                QListView, QMenu, QStackedWidget, QStyle, QStyledItemDelegate,
                                QTableView, QToolButton, QVBoxLayout, QWidget)
 
-from ..core import pipeline_core as pc
+from gms_core import model as pc
 from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
 ASSET_COLS = ["Name", "Status", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees", "Updated"]
-ENV_TASK_COLS = {t[3]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
-ENV_COLS = ["Name", "Status"] + [t[3] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
-VFX_TASK_COLS = {t[2]: t[0] for t in pc.VFX_ASSET_TASKS}          # column (short code) -> task id
-VFX_COLS = ["Name", "Status", "Type"] + [t[2] for t in pc.VFX_ASSET_TASKS] + ["Used in", "Assignees", "Updated"]
-GAME_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
-TASK_COLS = set(GAME_TASK_COLS) | set(VFX_TASK_COLS) | set(ENV_TASK_COLS)
-COLS = {"asset": ASSET_COLS, "env": ENV_COLS, "vfx": VFX_COLS}
+ENV_TASK_COLS = {t[2]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
+ENV_COLS = ["Name", "Status"] + [t[2] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
+ASSET_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
+TASK_COLS = set(ASSET_TASK_COLS) | set(ENV_TASK_COLS)
+COLS = {"asset": ASSET_COLS, "env": ENV_COLS}
 LABEL_TO_STATUS = {v: k for k, v in pc.STATUS_LABEL.items()}
 EntityRole = Qt.UserRole + 1
 SortRole = Qt.UserRole + 2
@@ -27,7 +25,7 @@ class EntityModel(QAbstractTableModel):
         super().__init__(parent)
         self.mode = mode
         self.cols = COLS[mode]
-        self.task_cols = {"vfx": VFX_TASK_COLS, "env": ENV_TASK_COLS}.get(mode, GAME_TASK_COLS)
+        self.task_cols = ENV_TASK_COLS if mode == "env" else ASSET_TASK_COLS
         self.thumbs = thumbs
         self.items = []
         self.project = None
@@ -49,8 +47,8 @@ class EntityModel(QAbstractTableModel):
             return self.cols[section]
         if orientation == Qt.Horizontal and role == Qt.ToolTipRole and self.cols[section] in self.task_cols:
             tid = self.task_cols[self.cols[section]]
-            if self.mode == "vfx":
-                return pc.vfx_asset_task(tid)[1]
+            if self.mode == "env":
+                return pc.env_task(tid)[1]
             return pc.TASK_LABELS.get(tid, tid)
         return None
 
@@ -90,7 +88,7 @@ class EntityModel(QAbstractTableModel):
                 if role == Qt.ToolTipRole:
                     return status_tip(s) + "<br><i>Overall status, worked out from the tasks.</i>"
                 return pc.STATUS_IDS.index(s) if role == SortRole else pc.STATUS_LABEL.get(s, s)
-            if col in ("Category", "Type"):
+            if col == "Category":
                 return e.type_label()
             if col == "Environment":
                 return e.data.get("environment") or "Shared"
@@ -108,9 +106,6 @@ class EntityModel(QAbstractTableModel):
                 return pc.STATUS_LABEL.get(s, s)
             if col == "Assignees":
                 return self._users(e)
-            if col == "Used in":
-                n = len(self.project.used_in(e.key))
-                return n if role == SortRole else (f"{n} effect{'s' if n != 1 else ''}" if n else "")
             if col == "Own assets":
                 return sum(1 for a in self.project.assets.values() if a.data.get("environment") == e.name)
             if col == "Updated":
@@ -251,29 +246,26 @@ class Browser(QWidget):
         self.search.setMinimumWidth(200)
         self.search.textChanged.connect(lambda t: self.proxy.set(text=t))
         bar.addWidget(self.search, 2)
-        cats = [(t[0], t[1]) for t in pc.VFX_ASSET_TYPES] if mode == "vfx" else [(c[0], c[1]) for c in pc.CATEGORIES]
-        self.f_cat = ChoiceCombo(cats, allow_any="All types" if mode == "vfx" else "All categories")
+        self.f_cat = ChoiceCombo([(c[0], c[1]) for c in pc.CATEGORIES], allow_any="All categories")
         self.f_cat.picked.connect(lambda v: self.proxy.set(category=v))
         self.f_env = ChoiceCombo([], allow_any="Shared + environment assets")
         self.f_env.picked.connect(lambda v: self.proxy.set(env=v))
-        self.f_status = ChoiceCombo(status_choices(pc.MODE_VFX if mode == "vfx" else None), allow_any="Any status")
+        self.f_status = ChoiceCombo(status_choices(), allow_any="Any status")
         self.f_status.picked.connect(lambda v: self.proxy.set(status=v))
-        if mode == "vfx":
-            task_choices = [(t[0], f"{t[1]} task") for t in pc.VFX_ASSET_TASKS]
-        elif mode == "env":
+        if mode == "env":
             task_choices = [(t[0], f"{t[1]} task") for t in pc.ENV_TASKS]
         else:
-            task_choices = [(t, f"{t} task") for t in pc.ASSET_TASKS]
+            task_choices = [(t, f"{pc.TASK_LABELS[t]} ({t}) task") for t in pc.ASSET_TASKS]
         self.f_task = ChoiceCombo(task_choices, allow_any="Any task")
         self.f_task.picked.connect(lambda v: self.proxy.set(task=v))
-        self.f_tstatus = ChoiceCombo(status_choices(pc.MODE_VFX if mode == "vfx" else None), allow_any="Any task status")
+        self.f_tstatus = ChoiceCombo(status_choices(), allow_any="Any task status")
         self.f_tstatus.picked.connect(lambda v: self.proxy.set(task_status=v))
         self.f_user = ChoiceCombo([], allow_any="Anyone")
         self.f_user.picked.connect(lambda v: self.proxy.set(assignee=v))
-        filters = [self.f_cat, self.f_env] if mode == "asset" else ([self.f_cat] if mode == "vfx" else [])
+        filters = [self.f_cat, self.f_env] if mode == "asset" else []
         for w in filters + [self.f_status, self.f_task, self.f_tstatus, self.f_user]:
             bar.addWidget(w)
-        what = {"vfx": "assets", "env": "environments"}.get(mode, "assets")
+        what = "environments" if mode == "env" else "assets"
         self.search.setToolTip(f"Type to show only {what} whose name, tag or description contains this text.")
         self.f_cat.setToolTip("Show one category only.")
         self.f_env.setToolTip("Shared assets can be used anywhere. Environment assets belong to one environment "
@@ -283,7 +275,7 @@ class Browser(QWidget):
                                "texturing is in Review.")
         self.f_tstatus.setToolTip("Show items where the chosen task (or any task) has this status.")
         self.f_user.setToolTip("Show only work assigned to this person.")
-        bar.addWidget(status_key_button(lambda: pc.MODE_VFX if mode == "vfx" else None, self))
+        bar.addWidget(status_key_button(self))
         self.btn_grid = QToolButton(text="Grid", checkable=True, checked=True)
         self.btn_grid.setToolTip("Show thumbnails.")
         self.btn_list = QToolButton(text="List", checkable=True)
@@ -406,9 +398,9 @@ class Browser(QWidget):
         if not ents or not self.project:
             return
         m = QMenu(self)
-        order = pc.VFX_ASSET_TASK_IDS if self.mode == "vfx" else pc.TASK_ORDER
+        order = pc.TASK_ORDER
         tasks = sorted({k for e in ents for k, _ in e.tasks()}, key=lambda k: order.index(k) if k in order else 99)
-        named = self.mode in ("vfx", "env")
+        named = self.mode == "env"
         sm = m.addMenu(f"Set status ({len(ents)})")
         for t in tasks:
             tm = sm.addMenu(ents[0].task_label(t) if named else t)
@@ -425,7 +417,7 @@ class Browser(QWidget):
         what = "environment" if self.mode == "env" else "asset"
         d = m.addAction(f"Delete from project… ({len(ents)})" if len(ents) > 1 else f"Delete {what} from project…",
                         lambda: self.delete_requested.emit(ents))
-        d.setToolTip("Removes it from the project (Plastic remove: you can undo it in Plastic until you check in). "
-                     "You are asked to confirm first.")
+        d.setToolTip("Moves its folder to .local/Deleted in the project (nothing is erased; move it back to "
+                     "restore it). You are asked to confirm first.")
         m.setToolTipsVisible(True)
         m.exec(self.view().viewport().mapToGlobal(pos))
