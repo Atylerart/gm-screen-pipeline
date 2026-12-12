@@ -712,8 +712,9 @@ def prepare_sync(context, prefer, create=False):
     _cursor(context, "WAIT")
     try:
         bstate, env_meshes = blender_state(scene, root, env_name)
+        # attended: switching or creating the level may need Unreal's Save dialog for unsaved work
         ue = unreal.bridge_call("level_state", {"root": root, "env_dir": env_dir, "create": create}, root, log=log,
-                        wait=3.0)
+                                wait=3.0, unattended=False)
         if not ue.get("ok") and ue.get("code") == "no_level":
             _level_pick.clear()
             _level_pick.update(env_dir=env_dir, level=ue.get("level", ""), current=ue.get("current", ""))

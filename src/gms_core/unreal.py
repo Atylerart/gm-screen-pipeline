@@ -206,9 +206,11 @@ def run(code, uproject, ue_exe=None, log=print, offline=True, wait=2.0):
     return run_offline(code, uproject, ue_exe, log) or {"ok": False, "error": "No result from Unreal"}
 
 
-def bridge_call(func, params, root="", wait=3.0, log=print):
+def bridge_call(func, params, root="", wait=3.0, log=print, unattended=True):
     """Call gms_bridge.ops.<func>(params) inside the open editor (needs the GM's Screen Unreal bridge, installed
-    per user in Documents/UnrealEngine/Python). Returns the function's result dict."""
+    per user in Documents/UnrealEngine/Python). Returns the function's result dict. unattended=False when the call
+    may need Unreal's own dialogs (Save changes / Save As): in unattended mode Unreal answers them "no" itself,
+    which makes switching away from an unsaved level fail."""
     code = ("import json\n"
             "try:\n    import gms_bridge.ops as _gms_ops\nexcept ImportError as _e:\n"
             f"    print({RESULT_TAG!r} + json.dumps({{'ok': False, 'error': 'The GM\\'s Screen Unreal bridge is not "
@@ -216,7 +218,7 @@ def bridge_call(func, params, root="", wait=3.0, log=print):
             "else:\n"
             f"    _gms_ops.remote({func!r}, {json.dumps(json.dumps(params))})\n")
     uproject = ue_paths.uproject_for_root(root) if root else ""
-    _ok, lines = run_in_editor(code, uproject, wait=wait)
+    _ok, lines = run_in_editor(code, uproject, wait=wait, unattended=unattended)
     res = parse_result(lines)
     if res is None:
         res = {"ok": False, "error": "No answer from Unreal: " + " | ".join(str(x) for x in lines[-5:])}
