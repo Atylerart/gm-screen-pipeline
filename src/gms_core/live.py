@@ -73,3 +73,46 @@ def restore_publishes(log=print):
             keep[asset_dir] = info
     write_json(pushes_path(), keep)
     return n, failed
+
+
+def link_source(asset_dir, live_on=None):
+    """(path, is_publish) of the .blend a layout or the asset library links this asset from.
+    Live off: the publish of RIG (skeletal) or MDL, else the work file. Live on: the work file first."""
+    data = model.entity_data(asset_dir)
+    skeletal = data.get("mesh_type", "static").lower() == "skeletal"
+    tasks = ("RIG", "MDL") if skeletal else ("MDL",)
+    live_on = enabled() if live_on is None else live_on
+    work = next((p for p in (model.existing_work_file(asset_dir, t) for t in tasks) if p), "")
+    pub = next((p for p in (publish.published_file(asset_dir, t, "blend") for t in tasks) if p), "")
+    if live_on and work:
+        return work, False
+    if pub:
+        return pub, True
+    return work, False
+
+
+def push_work(root, asset_dir, what=("mesh", "textures"), mesh="", anims=None, log=print, quiet=False):
+    """Send this person's latest work output to their open Unreal Editor (never offline).
+    mesh / anims: files just exported (default: the last exports recorded in asset.json); textures: this person's
+    Painter exports. quiet: no editor open is not an error (returns {"ok": False, "silent": True}).
+    Records the push so turning Live off restores the publish."""
+    from . import unreal
+    data = model.entity_data(asset_dir)
+    ex = data.get("exports") or {}
+    if "mesh" in what and not mesh and (ex.get("mesh") or {}).get("file"):
+        p = os.path.join(asset_dir, ex["mesh"]["file"])
+        mesh = p if os.path.isfile(p) else ""
+    if "anims" in what and anims is None:
+        anims = [os.path.join(asset_dir, f) for f in (ex.get("anims") or {}).get("files", [])]
+    anims = [a for a in (anims or []) if os.path.isfile(a)] if "anims" in what else []
+    textures = model.texture_sets(asset_dir) if "textures" in what else {}
+    params = unreal.import_params(root, asset_dir, mesh if "mesh" in what else "", textures, anims)
+    try:
+        res = unreal.import_asset(root, asset_dir, params, offline=False, log=log)
+    except unreal.NoEditor:
+        if quiet:
+            return {"ok": False, "silent": True}
+        raise
+    if res.get("ok"):
+        record_push(root, asset_dir, "ANIM" if "anims" in what and anims else ("TEX" if what == ("textures",) else "MDL"))
+    return res

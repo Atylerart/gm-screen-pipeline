@@ -18,7 +18,7 @@ import time
 import urllib.request
 
 from . import model, project
-from .util import (IS_MAC, IS_WIN, app_binary, app_data_dir, detached_kwargs, log_dir, no_window_flags, now_iso,
+from .util import (IS_MAC, IS_WIN, app_binary, app_data_dir, detached_kwargs, documents_dir, log_dir, no_window_flags, now_iso,
                    read_json, write_json)
 
 BLENDER_PORT = 60055
@@ -287,6 +287,43 @@ class CommandServer:
 # ---------------------------------------------------------------------------
 # Painter and Designer
 # ---------------------------------------------------------------------------
+PAINTER_PYTHON_REL = ("Adobe", "Adobe Substance 3D Painter", "python")
+PAINTER_PLUGIN_FILE = "pipeline_bridge.py"
+
+
+def painter_python_dir():
+    """Painter's user python folder: Documents/Adobe/Adobe Substance 3D Painter/python."""
+    return os.path.join(documents_dir(), *PAINTER_PYTHON_REL)
+
+
+def install_painter_plugin(plugin_file, core_dir):
+    """Copy the Painter plugin to python/startup and this gms_core package to python/modules (only files that
+    differ). Returns True when something changed (Painter needs a restart if it was open)."""
+    base = painter_python_dir()
+    pairs = [(plugin_file, os.path.join(base, "startup", PAINTER_PLUGIN_FILE))]
+    for dirpath, dirnames, filenames in os.walk(core_dir):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for f in filenames:
+            if f.endswith(".py"):
+                src = os.path.join(dirpath, f)
+                pairs.append((src, os.path.join(base, "modules", "gms_core", os.path.relpath(src, core_dir))))
+    changed = False
+    for src, dst in pairs:
+        with open(src, "rb") as fh:
+            data = fh.read()
+        try:
+            with open(dst, "rb") as fh:
+                if fh.read() == data:
+                    continue
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as fh:
+            fh.write(data)
+        changed = True
+    return changed
+
+
 def painter_remote(script, timeout=2.0):
     body = json.dumps({"python": base64.b64encode(script.encode("utf-8")).decode("ascii")}).encode("utf-8")
     req = urllib.request.Request(PAINTER_REMOTE_URL, data=body, headers={"Content-Type": "application/json"})

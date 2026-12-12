@@ -1,0 +1,192 @@
+"""Substance Painter from Blender: Send to Painter (bake meshes + job), materials from Painter's textures, and the
+live texture reload (Blender picks up each Painter export)."""
+import os
+
+import bpy
+from bpy.props import EnumProperty
+
+from .common import (ADDON_DIR, COLL_HIGH, COLL_LOW, HIGH_SUFFIX, LOW_SUFFIX, VIEW_TRANSFORMS, current_asset,
+                     project_root, redraw, set_task)
+from .gms_core import apps, layout, model
+from .scene import build_materials_for_asset, ensure_material, set_view_transform
+
+PLUGIN_FILE = os.path.join(ADDON_DIR, "painter_plugin", apps.PAINTER_PLUGIN_FILE)
+CORE_DIR = os.path.join(ADDON_DIR, "gms_core")
+
+
+def install_plugin():
+    """Make sure Painter has the plugin and gms_core. Returns a note when it changed, else ""."""
+    if not os.path.isfile(PLUGIN_FILE):
+        return ""     # add-on installed without the plugin (GM's Screen's installer puts it in place)
+    if apps.install_painter_plugin(PLUGIN_FILE, CORE_DIR):
+        return "Painter plugin installed (restart Painter if it was open)"
+    return ""
+
+
+def meshes_in(coll):
+    return [ob for ob in coll.all_objects if ob.type == "MESH"] if coll else []
+
+
+def export_bake_fbx(coll, path, triangulate):
+    bpy.ops.export_scene.fbx(
+        filepath=path, collection=coll.name, use_selection=False, apply_unit_scale=True,
+        apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y", object_types={"MESH"},
+        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_triangles=triangulate, use_tspace=False,
+        add_leaf_bones=False, bake_anim=False, path_mode="STRIP", embed_textures=False)
+
+
+class GAS_OT_send_to_painter(bpy.types.Operator):
+    """Export Low and High for baking, then open the Painter project (made on first send, meshes updated after)"""
+    bl_idname = "gameart.send_to_painter"
+    bl_label = "Send to Painter"
+
+    def execute(self, context):
+        asset_dir, data = current_asset()
+        if not asset_dir:
+            self.report({"ERROR"}, "Open an asset file first")
+            return {"CANCELLED"}
+        if bpy.data.is_dirty:
+            bpy.ops.wm.save_mainfile()
+        name = model.entity_name(asset_dir, data)
+        low, high = bpy.data.collections.get(COLL_LOW), bpy.data.collections.get(COLL_HIGH)
+        low_meshes, high_meshes = meshes_in(low), meshes_in(high)
+        if not low_meshes:
+            self.report({"ERROR"}, f"No meshes in the '{COLL_LOW}' collection")
+            return {"CANCELLED"}
+        notes = []
+        bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots)]
+        if bare:
+            mat = ensure_material(name)
+            for ob in bare:
+                ob.data.materials.append(mat)
+            notes.append(f"material '{name}' given to {len(bare)} mesh(es) that had none")
+        bad = [ob.name for ob in low_meshes if not ob.name.endswith(LOW_SUFFIX)]
+        bad += [ob.name for ob in high_meshes if not ob.name.endswith(HIGH_SUFFIX) and HIGH_SUFFIX + "_" not in ob.name]
+        if bad:
+            notes.append("baking matches meshes by _low / _high names: rename " + ", ".join(bad[:4]))
+        bake_dir = os.path.join(model.task_dir(asset_dir, "TEX"), layout.TEX_BAKE_DIR)
+        os.makedirs(bake_dir, exist_ok=True)
+        os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
+        low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
+        export_bake_fbx(low, low_fbx, triangulate=True)
+        high_fbx = ""
+        if high_meshes:
+            high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
+            export_bake_fbx(high, high_fbx, triangulate=False)
+        job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
+        set_task(asset_dir, "TEX", "wip")
+        context.scene["gas_live_textures"] = True
+        try:
+            note = install_plugin()
+            if note:
+                notes.append(note)
+            how = apps.painter_run_job(job)
+        except (OSError, RuntimeError) as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        msg = f"{name}: low{' and high' if high_fbx else ''} exported, {how}"
+        self.report({"WARNING"} if notes else {"INFO"}, msg + (". " + "; ".join(notes) if notes else ""))
+        return {"FINISHED"}
+
+
+class GAS_OT_build_material(bpy.types.Operator):
+    """Build Unreal-matching materials from Painter's exported textures (T_<Set>_BC / _N / _ORM / _E)"""
+    bl_idname = "gameart.build_material"
+    bl_label = "Build Materials"
+
+    def execute(self, context):
+        asset_dir, _ = current_asset()
+        if not asset_dir:
+            self.report({"ERROR"}, "Open an asset file first")
+            return {"CANCELLED"}
+        sets = build_materials_for_asset(asset_dir, context.scene.get("gas_use_ao", False))
+        if not sets:
+            self.report({"WARNING"}, "No textures from Painter yet: save in Painter to export them")
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Materials built: " + ", ".join(sets))
+        return {"FINISHED"}
+
+
+class GAS_OT_preview_look(bpy.types.Operator):
+    """How colours look in the viewport. ACES 1.3 is closest to Unreal's default"""
+    bl_idname = "gameart.preview_look"
+    bl_label = "Preview Look"
+
+    view: EnumProperty(name="View Transform", items=[(v, v, "") for v in VIEW_TRANSFORMS])
+
+    def execute(self, context):
+        self.report({"INFO"}, f"View transform: {set_view_transform(context.scene, self.view)}")
+        return {"FINISHED"}
+
+
+# ---------------------------------------------------------------------------
+# Live textures: reload images Painter re-exported, rebuild materials when texture sets change
+# ---------------------------------------------------------------------------
+_live = {"stamp": None}
+
+
+def live_textures_tick():
+    scene = bpy.context.scene if bpy.context else None
+    if scene is None or not scene.get("gas_live_textures", False):
+        return 2.0
+    asset_dir, _ = current_asset(max_age=5.0)
+    if not asset_dir:
+        return 2.0
+    changed = False
+    stamp_path = os.path.join(model.task_dir(asset_dir, "TEX"), layout.PIPELINE_DIR, "last_export.json")
+    try:
+        stamp = os.path.getmtime(stamp_path)
+    except OSError:
+        stamp = None
+    if stamp and stamp != _live["stamp"]:
+        first = _live["stamp"] is None
+        _live["stamp"] = stamp
+        if not first:
+            build_materials_for_asset(asset_dir, scene.get("gas_use_ao", False))
+            changed = True
+    for img in bpy.data.images:
+        if img.source != "FILE" or not img.filepath:
+            continue
+        try:
+            mt = os.path.getmtime(bpy.path.abspath(img.filepath))
+        except OSError:
+            continue
+        if img.get("gas_mtime") is None:
+            img["gas_mtime"] = mt
+        elif mt > img["gas_mtime"] + 0.01:
+            try:
+                img.reload()
+                img["gas_mtime"] = mt
+                changed = True
+            except RuntimeError:
+                pass      # still being written: next tick
+    if changed:
+        redraw()
+    return 2.0
+
+
+def register_props():
+    bpy.types.Scene.gas_live_textures_ui = bpy.props.BoolProperty(
+        name="Live Textures", description="Reload textures in Blender each time Painter exports them",
+        get=lambda s: bool(s.get("gas_live_textures", False)),
+        set=lambda s, v: s.__setitem__("gas_live_textures", v))
+    bpy.types.Scene.gas_use_ao_ui = bpy.props.BoolProperty(
+        name="Multiply AO into Base Color", description="Off matches Unreal (AO only affects indirect light there)",
+        get=lambda s: bool(s.get("gas_use_ao", False)), set=lambda s, v: s.__setitem__("gas_use_ao", v))
+
+
+classes = (GAS_OT_send_to_painter, GAS_OT_build_material, GAS_OT_preview_look)
+
+
+def register():
+    register_props()
+    if not bpy.app.timers.is_registered(live_textures_tick):
+        bpy.app.timers.register(live_textures_tick, first_interval=2.0, persistent=True)
+
+
+def unregister():
+    if bpy.app.timers.is_registered(live_textures_tick):
+        bpy.app.timers.unregister(live_textures_tick)
+    for name in ("gas_live_textures_ui", "gas_use_ao_ui"):
+        if hasattr(bpy.types.Scene, name):
+            delattr(bpy.types.Scene, name)
