@@ -14,7 +14,8 @@ from mathutils import Matrix, Quaternion, Vector
 from . import assets, server
 from .common import (current_env, log, notify, project_root, props_dialog, root_layer_active, run_op,
                      update_entity, win_ctx)
-from .gms_core import apps, layout, live, model, project, publish, ue_paths, unreal
+from .gms_core import apps, live, model, project, publish, ue_paths, unreal
+from .gms_core import layout as glayout
 from .gms_core import levelsync as ls
 from .gms_core.util import rel
 from .scene import export_collection_name
@@ -260,7 +261,7 @@ def expected_bounds(scene, items):
 
 def write_sync_report(env_dir, mismatch, blender_items):
     """Saves <Env>/.pipeline/level_sync_report.json with what Blender sent and what Unreal shows."""
-    path = os.path.join(env_dir, layout.PIPELINE_DIR, "level_sync_report.json")
+    path = os.path.join(env_dir, glayout.PIPELINE_DIR, "level_sync_report.json")
     rows = []
     for m in mismatch:
         it = blender_items.get(m["id"], {})
@@ -388,7 +389,7 @@ def move_to_folder(scene, ob, folder):
 
 
 def cache_dir(root):
-    return os.path.join(os.path.dirname(layout.load(root).library_file(root)), ".cache")
+    return os.path.join(os.path.dirname(glayout.load(root).library_file(root)), ".cache")
 
 
 def ue_mesh_data(root, ue_path):

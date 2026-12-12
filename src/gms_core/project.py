@@ -175,7 +175,7 @@ def log_activity(root, action, entity, task="", frm="", to="", text="", uid=""):
 # change only their own keys.
 # ---------------------------------------------------------------------------
 def settings_path():
-    return os.path.join(app_data_dir(), "settings.json")
+    return os.environ.get("GMS_SETTINGS") or os.path.join(app_data_dir(), "settings.json")
 
 
 def user_settings():

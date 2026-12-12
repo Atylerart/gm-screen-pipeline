@@ -1,16 +1,32 @@
 # Changelog
 
-Releases follow the GM's Screen version (`APP_VERSION` in `gm_screen/gmscreen/core/constants.py`). Each entry lists the
-component versions it ships. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions:
-[Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PATCH).
+Releases follow the GM's Screen version (`APP_VERSION` in `src/gmscreen/__init__.py`). The Blender add-on, Painter
+plugin and Unreal bridge carry the same version. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions: [Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PATCH).
 
-Details for each release are in `gm_screen/README.md` (Changelog section) and the add-on READMEs.
-
-## [Unreleased]
+## [2.0.0] - 2026-12-12
+A clean rebuild for game projects only: folder structure, round trip (Blender, Substance 3D Painter, Unreal Engine 5)
+and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
+Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
-- GitHub repository, CI (tests, Windows installer, macOS app) and release workflow.
-- `docs/WALKTHROUGH.md`: what each file does, how the apps talk to each other, a Push to UE5 trace.
-- `tests/`: shared-module sync, compile check, version check, naming rules, transform round trip.
+- **Publish button** in GM's Screen (each task), Blender (GM's Screen panel) and Painter (File > GM's Screen: Publish
+  Textures). A publish is checked first; a failed check changes nothing and says why. Publishes show in Activity.
+- **Live update UE** switch (GM's Screen status bar and Tools menu, Blender's Unreal panel, Painter's File menu; one
+  setting for all three). On: saves go straight to your open Unreal and your environment layouts show the latest
+  work files. Off: Unreal and your layouts switch back to the publishes.
+- Set up Unreal project also makes the project's starter folders under the content root (Core, Maps, Materials,
+  Environments, Blueprints, UI, Audio, Effects; `project.json` "ue.starter_folders" changes the list).
+### Changed
+- One shared package, `src/gms_core`, used by GM's Screen, the add-on, the Unreal bridge and the Painter plugin
+  (copied in at build time by `tools/vendor.py`; there are no hand-kept copies any more).
+- Code layout: `src/gmscreen` (app), `src/blender_addon`, `src/unreal_bridge`, `src/painter_plugin`, `installer/`.
+- Deleting an asset or environment moves its folder to `.local/Deleted` in the project.
+### Removed
+- VFX projects, Shot Setup, Nuke.
+- All version-control features (Plastic connect, check-in, team sync, history and rollback, locks, publish on
+  check-in). Use your version control's own app.
+- Upgrade project, the `_v###` files and every other compatibility path for 1.x projects.
+- Unity and Godot export presets (Unreal Engine 5 only).
 
 ## [1.6.0] - 2026-12-11
 Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.0, pipeline_core CORE_VERSION 4.

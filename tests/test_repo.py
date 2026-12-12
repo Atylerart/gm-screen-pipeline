@@ -1,27 +1,20 @@
-"""Repository-level checks: shared copies in sync, every .py compiles, versions agree."""
+"""Repository checks: everything compiles and passes pyflakes-level sanity, versions agree, no leftovers of 1.x."""
 import ast
 import os
 import py_compile
 import re
-import subprocess
-import sys
 
-from conftest import APP, ROOT
+from conftest import ROOT, SRC
+
+VERSION = re.search(r'APP_VERSION = "([^"]+)"', open(os.path.join(SRC, "gmscreen", "__init__.py")).read()).group(1)
 
 
-def py_files():
-    for base, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__", "build", "dist", ".venv")]
+def py_files(base=ROOT):
+    for d, dirs, files in os.walk(base):
+        dirs[:] = [x for x in dirs if x not in (".git", "__pycache__", "build", "dist", ".venv", "integrations")]
         for f in files:
             if f.endswith(".py"):
-                yield os.path.join(base, f)
-
-
-def test_shared_modules_in_sync():
-    """pipeline_core / roundtrip / levelsync / ue_import must be identical in every copy (tools/sync_shared.py)."""
-    r = subprocess.run([sys.executable, os.path.join(APP, "tools", "sync_shared.py"), "--check"],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, "Run gm_screen/tools/sync_shared.py:\n" + r.stdout
+                yield os.path.join(d, f)
 
 
 def test_all_python_compiles(tmp_path):
@@ -34,22 +27,31 @@ def test_all_python_compiles(tmp_path):
     assert not bad, "\n".join(bad)
 
 
-def _addon_version(path):
-    tree = ast.parse(open(path, encoding="utf-8").read())
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "bl_info":
-            info = ast.literal_eval(node.value)
-            return ".".join(str(x) for x in info["version"])
-    raise AssertionError(f"no bl_info in {path}")
+def test_versions_agree():
+    tree = ast.parse(open(os.path.join(SRC, "blender_addon", "game_art_setup", "__init__.py")).read())
+    bl = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "bl_info")
+    addon = ".".join(str(x) for x in ast.literal_eval(bl.value)["version"])
+    bridge = re.search(r'BRIDGE_VERSION = "([^"]+)"',
+                       open(os.path.join(SRC, "unreal_bridge", "gms_bridge", "__init__.py")).read()).group(1)
+    plugin = re.search(r'PLUGIN_VERSION = "([^"]+)"',
+                       open(os.path.join(SRC, "painter_plugin", "pipeline_bridge.py")).read()).group(1)
+    assert addon == bridge == plugin == VERSION
+    assert f"## [{VERSION}]" in open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
 
 
-def test_versions_match_readmes_and_changelog():
-    const = open(os.path.join(APP, "gmscreen", "core", "constants.py"), encoding="utf-8").read()
-    app = re.search(r'APP_VERSION = "([\d.]+)"', const).group(1)
-    changelog = open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
-    assert f"## [{app}]" in changelog, f"CHANGELOG.md has no section for GM's Screen {app}"
-    for addon in ("game_art_setup", "shot_setup"):
-        folder = os.path.join(ROOT, "blender", addon)
-        v = _addon_version(os.path.join(folder, "__init__.py"))
-        readme = open(os.path.join(folder, "README.md"), encoding="utf-8").readline()
-        assert f"v{v}" in readme, f"{addon} README title says {readme.strip()!r}, bl_info says {v}"
+def test_one_copy_of_gms_core():
+    """gms_core lives in src/gms_core only; the apps get copies at build time (tools/vendor.py)."""
+    copies = [d for d, dirs, _f in os.walk(SRC) if os.path.basename(d) == "gms_core"
+              and "integrations" not in d.split(os.sep)]
+    assert copies == [os.path.join(SRC, "gms_core")]
+
+
+def test_no_1x_leftovers():
+    """Game only, no version-control features, no compatibility code for older versions."""
+    pat = re.compile(r"(?i:pipeline_core|plastic|\.vfx\b|MODE_VFX|shot_setup|upgrade\.|unity|godot)|\bOLD_")
+    hits = []
+    for f in py_files(SRC):
+        for n, line in enumerate(open(f, encoding="utf-8"), 1):
+            if pat.search(line):
+                hits.append(f"{os.path.relpath(f, ROOT)}:{n}: {line.strip()}")
+    assert not hits, "\n".join(hits)

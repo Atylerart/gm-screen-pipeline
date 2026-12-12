@@ -15,12 +15,10 @@ Modules
     model       categories, tasks, statuses, asset / environment folders and json
     ue_paths    where assets and levels live in Unreal
     unreal      talking to Unreal (remote execution, command-line editor)
-    blender     talking to Blender (local command port, background jobs)
-    painter     talking to Substance 3D Painter / Designer
+    apps        talking to Blender (command port, background jobs), Painter / Designer, GM's Screen
     publish     the Publish button: export, validate, write Publish/<TASK>, update Unreal
     live        Live update UE (work files in your Unreal) and switching back to the publish
     levelsync   Blender layout <-> Unreal level diff and merge
+    relayout    Settings > Folder Layout: plan and apply folder renames
     ue_import   the script that imports meshes / textures / animations inside Unreal
 """
-
-CORE_VERSION = 5

@@ -24,7 +24,7 @@ _log_path = ""
 
 
 def _fix_std_handles():
-    """Windows GUI process (GMScreen.exe, pythonw, a Plastic trigger): the standard handles are missing or invalid.
+    """Windows GUI process (GMScreen.exe, pythonw): the standard handles are missing or invalid.
     Python's subprocess then fails with "[WinError 6] The handle is invalid" whenever it redirects only some of a
     child's streams (e.g. capture_output without stdin), and console tools like cm can fail the same way. Point
     every missing standard handle at NUL once, for this process and everything it starts."""

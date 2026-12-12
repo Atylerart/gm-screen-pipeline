@@ -9,7 +9,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from gms_core import apps, layout, live, publish, relayout, ue_paths, unreal
+from gms_core import apps, layout, live, project, publish, relayout, ue_paths, unreal
 from gms_core import model as pc
 from gms_core.util import open_path
 from .. import APP_NAME
@@ -396,16 +396,19 @@ class Actions:
     # ------------------------------------------------------------------ Live update UE
     def set_live_update(self, on):
         """On: Unreal (and your layouts in Blender) use the latest work exports. Off: back to the publishes."""
-        if bool(on) == live.enabled():
-            return
+        on = bool(on)
+        if on != live.enabled():
+            if on:
+                live.set_enabled(True)
+                self.notices.show_notice("Live update UE is on: saving in Blender or Painter updates your Unreal. "
+                                         "Nothing is published.", "ok", key="live")
+            else:
+                project.set_user_setting(live.SETTING, False)    # the switch flips now; Unreal follows in a job
 
-        def work(log, _cancelled):
-            live.set_enabled(on, log=log)
-            return {"ok": True}
-        self.jobs.run("Live update UE: on" if on else "Live update UE: off, switching Unreal back to the publishes",
-                      work, success_text=(
-                          "Live update UE is on: saving in Blender or Painter updates your Unreal." if on else
-                          "Live update UE is off: your Unreal uses the publishes again."))
+                def work(log, _cancelled):
+                    return {"ok": True, "message": live.set_enabled(False, log=log)}
+                self.jobs.run("Live update UE off: switching Unreal back to the publishes", work,
+                              success_text="Live update UE is off: your Unreal uses the publishes again.")
         self._sync_live_ui()
 
     def _sync_live_ui(self):
@@ -480,12 +483,12 @@ class Actions:
         box.exec()
         if box.clickedButton() is not go:
             return
-        project, keys = self.project, [e.key for e in ents]
+        store, keys = self.project, [e.key for e in ents]
         for d in (self.asset_detail, self.env_detail):
             if d.entity is not None and d.entity.key in keys:
-                d.show_entity(project, None)
+                d.show_entity(store, None)
         self.jobs.run(f"Deleting {len(keys)} item{'s' if len(keys) != 1 else ''}",
-                      lambda log, _c: project.delete_entities(keys, log),
+                      lambda log, _c: store.delete_entities(keys, log),
                       success_text="Deleted (moved to .local/Deleted).", on_done=lambda _r: self.refresh())
 
     # ------------------------------------------------------------------ setup check

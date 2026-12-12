@@ -1,0 +1,26 @@
+GM's Screen - third-party software in this installation
+=======================================================
+
+GM's Screen runs on its own copy of the components below. They are unmodified and installed as
+separate files (Python modules and shared libraries), so they can be replaced by other builds of the
+same version.
+
+Python 3.13.17
+  Python Software Foundation License Version 2 - see Python-LICENSE.txt
+  https://www.python.org/  (package: nuget.org "python")
+
+Qt 6.12 (QtCore, QtGui, QtWidgets, QtSvg and plugins) and PySide6 / Shiboken6 6.12.1
+  The Qt Company Ltd. Used under the GNU Lesser General Public License v3 - see LGPL-3.0.txt and
+  GPL-3.0.txt. Source code: https://download.qt.io/official_releases/ and
+  https://code.qt.io/cgit/pyside/pyside-setup.git/  (packages: pypi.org "pyside6-essentials", "shiboken6")
+  Lib\site-packages\PySide6 and Lib\site-packages\shiboken6 hold the libraries.
+
+python-zstandard 0.26.0
+  BSD 3-Clause License - see Lib\site-packages\zstandard-0.26.0.dist-info\licenses\LICENSE
+  https://github.com/indygreg/python-zstandard
+
+If you pass GM's Screen on to other people, the LGPL also requires that they can get the
+corresponding source of Qt: the links above point to it.
+
+Microsoft Visual C++ runtime (vcruntime140*.dll, msvcp140*.dll, concrt140.dll)
+  Redistributed with Python and Qt under the Microsoft Visual Studio redistribution terms.

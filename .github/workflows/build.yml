@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install pytest -r gm_screen/requirements.txt
+      - run: pip install pytest -r requirements.txt
       - name: Tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -35,14 +35,14 @@ jobs:
               -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
       - uses: actions/cache@v4
         with:
-          path: gm_screen/installer/build/cache
-          key: win-downloads-${{ hashFiles('gm_screen/installer/build_installer.py') }}
+          path: installer/build/cache
+          key: win-downloads-${{ hashFiles('installer/build_installer.py') }}
       - name: Build installer
-        run: python gm_screen/installer/build_installer.py --addon blender/game_art_setup --shot-addon blender/shot_setup
+        run: python installer/build_installer.py
       - name: Install silently and start the app once
         shell: pwsh
         run: |
-          $exe = Get-ChildItem gm_screen/installer/dist/GMScreen-Setup-*.exe | Select-Object -First 1
+          $exe = Get-ChildItem installer/dist/GMScreen-Setup-*.exe | Select-Object -First 1
           Start-Process $exe.FullName -ArgumentList "/S" -Wait
           $app = "$env:LOCALAPPDATA\Programs\GMScreen\GMScreen.exe"
           if (-not (Test-Path $app)) { throw "not installed: $app" }
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: gm_screen/installer/dist/GMScreen-Setup-*.exe
+          path: installer/dist/GMScreen-Setup-*.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
@@ -81,20 +81,20 @@ jobs:
       - run: pip install ziglang zstandard
       - uses: actions/cache@v4
         with:
-          path: gm_screen/installer/mac/build/cache
-          key: mac-downloads-${{ hashFiles('gm_screen/installer/mac/build_mac.py') }}
+          path: installer/mac/build/cache
+          key: mac-downloads-${{ hashFiles('installer/mac/build_mac.py') }}
       - name: Build app zip
-        run: python gm_screen/installer/mac/build_mac.py --addon blender/game_art_setup --shot-addon blender/shot_setup
+        run: python installer/mac/build_mac.py
       - name: Start the app once
         run: |
-          mkdir -p /tmp/app && ditto -x -k gm_screen/installer/mac/dist/GMScreen-*-mac-arm64.zip /tmp/app
+          mkdir -p /tmp/app && ditto -x -k installer/mac/dist/GMScreen-*-mac-arm64.zip /tmp/app
           export GMS_SELFTEST="$PWD/selftest-macos.png"
           perl -e 'alarm 120; exec @ARGV' /tmp/app/GMScreen.app/Contents/MacOS/GMScreen || true
           test -f "$GMS_SELFTEST" || { cat ~/Library/Logs/GMScreen/gmscreen.log 2>/dev/null; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: macos-app
-          path: gm_screen/installer/mac/dist/GMScreen-*-mac-arm64.zip
+          path: installer/mac/dist/GMScreen-*-mac-arm64.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
