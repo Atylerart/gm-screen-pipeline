@@ -109,7 +109,7 @@ class NewAssetDialog(QDialog):
         if pc.category(v["cat"])[4]:
             lines.append(f"Engine name: {pc.engine_asset_name(v['name'] or '<Name>', v['mesh_type'])}")
             if v["build"]:
-                mdl = os.path.relpath(pc.task_file(d, "MDL"), d).replace(os.sep, "/")
+                mdl = os.path.relpath(pc.asset_file(d, v["name"] or "<Name>"), d).replace(os.sep, "/")
                 lines.append(f"Blender (background): {mdl} with collections, the Unreal exporter, a scale "
                              "reference and the reference images")
         if refs:
@@ -166,11 +166,11 @@ class NewEnvDialog(QDialog):
         tasks = ", ".join(t[1] for t in pc.ENV_TASKS)
         lay = layout.load(self.project.root)
         lines = [f"<b>Will create:</b> {d}",
-                 f"Folders: {lay.task_folder('BLOCKOUT')}, {lay.task_folder('LAYOUT')}, {lay.env_assets}, {lay.ref}",
+                 f"Folders: {lay.ref}, {lay.export} (the environment's own assets go in its folder too)",
                  f"environment.json with the tasks {tasks}"]
         if self.build.isChecked():
-            blk = os.path.relpath(pc.env_task_file(d, "BLOCKOUT"), d).replace(os.sep, "/")
-            lines.append(f"Blender (background): {blk}")
+            blk = os.path.relpath(pc.env_file(d, n or "<Name>"), d).replace(os.sep, "/")
+            lines.append(f"Blender (background): {blk} (Blockout and Layout both happen in it)")
         lines.append("Set Dressing, Lighting and Polish open the environment's level in Unreal.")
         if err:
             lines.insert(0, f"<span style='color:#ef4444'><b>{err}</b></span>")

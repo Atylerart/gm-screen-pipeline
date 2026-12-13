@@ -1,5 +1,6 @@
-"""Adopting an existing project: the Convert window (move existing art and Unreal content into the pipeline layout)
-and the Check structure window (every mismatch between Explorer and Unreal, with Fix). The work itself is in
+"""Adopting an existing project: the Convert window (move existing art and Unreal content into the pipeline layout).
+When there is nothing left to convert it goes on to the structure check (every remaining mismatch between Explorer
+and Unreal, with Fix), so running Convert again is how a project is checked. The work itself is in
 gms_core.convert / gms_core.structure (disk) and gms_bridge.content (Unreal)."""
 import os
 
@@ -66,7 +67,7 @@ class ConvertDialog(QDialog):
         super().__init__(win)
         self.win, self.root = win, win.project.root
         self.rows, self.ue_items = [], None
-        self.setWindowTitle("Convert existing files")
+        self.setWindowTitle("Convert / check structure")
         self.resize(1180, 680)
         lay = QVBoxLayout(self)
         intro = QLabel(
@@ -96,6 +97,9 @@ class ConvertDialog(QDialog):
         bb.addWidget(button("Scan again", self.scan, tip="Read the project folder and Unreal again (open Unreal "
                                                           "first to include its content)."))
         bb.addWidget(button("Preview…", self.preview, tip="Every file and Unreal item that will move, and where."))
+        bb.addWidget(button("Check structure…", self.check_structure,
+                            tip="List anything else where Unreal doesn't match Explorer (misplaced assets and levels, "
+                                "leftover redirectors) and fix it."))
         bb.addStretch(1)
         self.go = button("Convert", self.apply, primary=True,
                          tip="Move the ticked rows. Nothing is deleted; a report lists everything.")
@@ -125,6 +129,9 @@ class ConvertDialog(QDialog):
             self.status.setText(f"{len(files)} file(s) on disk outside any asset or environment. {ue}")
             self._fill()
             self.go.setEnabled(bool(self.rows))
+            if not any(r["include"] for r in self.rows) and self.isVisible():
+                self.status.setText(self.status.text() + " Nothing to convert: checking the structure next.")
+                self.check_structure()
         self.win.jobs.run("Convert: scanning", work, on_done=done, quiet=True)
 
     def _fill(self):
@@ -160,7 +167,8 @@ class ConvertDialog(QDialog):
             for cid, label, *_ in model.CATEGORIES:
                 cb.addItem(label, cid)
             cb.setCurrentIndex(max(0, cb.findData(r["category"])))
-            cb.setToolTip("Category: the asset goes to Assets/<Category>/<Name> on disk and in Unreal.")
+            cb.setToolTip("Category: the asset goes to Characters/<Name>, Props/<Category>/<Name> or "
+                          "Materials/<Name>, on disk and in Unreal.")
             cb.currentIndexChanged.connect(lambda _i, r=r, cb=cb: r.update(category=cb.currentData()))
         elif r["kind"] == "blueprint":
             for f in ("Core", "Blueprints", "UI"):
@@ -177,13 +185,16 @@ class ConvertDialog(QDialog):
         elif r["kind"] == "unreal":
             cb.addItem("Sort by type", "sort")
             cb.setToolTip("Each item goes to the starter folder for its type (Materials, Materials/Textures, Audio, "
-                          "Effects, UI, Blueprints, Core…), keeping its sub-folders. Untick the row to leave the "
-                          "folder where it is (for store or sample packs).")
+                          "VFX, UI, Blueprints, Maps, Animations, Data, Core…), keeping its sub-folders. Untick the "
+                          "row to leave the folder where it is (for store or sample packs).")
             cb.setEnabled(False)
         else:
             cb.addItem("Environments/" + r["name"])
             cb.setEnabled(False)
         return cb
+
+    def check_structure(self):
+        StructureDialog(self.win, "<b>Nothing left to convert.</b>" if not self.rows else "").exec()
 
     def _lay(self, role):
         from gms_core import layout
@@ -364,15 +375,14 @@ class StructureDialog(QDialog):
             return
         root = self.root
         payload = structure.fix_payload(chosen)
-        sends = [(i["entity"], t) for i in chosen if i["action"] == "update_unreal"
-                 for t in ("MDL", "RIG", "ANIM", "TEX")]
+        sends = [(i["entity"], p) for i in chosen if i["action"] == "update_unreal" for p in ("mesh", "anims")]
 
         def work(log, cancelled):
             from gms_core import publish
             out = unreal_move(root, payload, log) if (payload["moves"] or payload["fix_folders"]) else {"errors": []}
-            for d, t in sends:
-                if publish.state(d, t).get("version"):
-                    r = publish.update_unreal(root, d, t, log=log, offline=False)
+            for d, p in sends:
+                if publish.record(d, p):
+                    r = publish.update_unreal(root, d, p, log=log, offline=False)
                     if not r.get("ok"):
                         out.setdefault("errors", []).append(r.get("message", ""))
             return out

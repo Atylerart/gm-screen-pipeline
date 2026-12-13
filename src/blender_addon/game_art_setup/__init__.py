@@ -1,7 +1,7 @@
 """Game Art Setup: the Blender side of GM's Screen (game projects, Unreal Engine 5).
 
-New assets and environments, one work file per task, Substance Painter round trip, Publish, Live update UE,
-Sync Level with Unreal, and the project's Blender asset library. Folder and naming rules come from gms_core (shared
+New assets and environments (one <Asset>.blend with Blockout / High / Low / Collision), Substance Painter round
+trip, Publish (into the asset's Export folder and Unreal, with blockout placeholders), Sync Level with Unreal, and the project's Blender asset library. Folder and naming rules come from gms_core (shared
 with GM's Screen, the Unreal bridge and the Painter plugin; copied into this add-on when it is built).
 
 Modules:
@@ -10,8 +10,7 @@ Modules:
     export     Unreal FBX exports (mesh, one file per action)
     assets     New Asset / New Environment, task files, Link Asset, status
     painter    Send to Painter, materials from Painter's textures, live textures
-    publish    the Publish button; publish <-> work file links for Live update UE
-    roundtrip  Live update UE switch, Send to Unreal Now, send on save
+    publish    the Publish button (Export folder + Unreal, placeholders) and its status
     server     command port for Unreal and GM's Screen; Bring into Library
     levelsync_ops, library   Sync Level, the asset library
     jobs       background Blender jobs (GM's Screen)
@@ -24,11 +23,11 @@ bl_info = {
     "blender": (5, 3, 0),
     "location": "View3D > Sidebar > Pipeline",
     "description": "Game assets and environments for Unreal Engine 5: task files, Substance Painter, Publish, "
-                   "Live update UE, level and asset library sync",
+                   "level and asset library sync",
     "category": "Pipeline",
 }
 
-_MODULES = ("assets", "export", "painter", "publish", "roundtrip", "server", "levelsync_ops", "library", "panels")
+_MODULES = ("assets", "export", "painter", "publish", "server", "levelsync_ops", "library", "panels")
 
 
 def _modules():

@@ -239,12 +239,12 @@ class DetailPanel(QWidget):
                     f"{e.data.get('texture_size', '')} px",
                     f"Only in {e.environment}" if e.environment else "Shared asset"]
             missing = e.has_model() and not e.work_file("MDL")
-            self.b_scene.setText("Create MDL File")
+            self.b_scene.setText("Create Blender File")
         else:
             n = sum(1 for a in project.assets.values() if a.data.get("environment") == e.name)
             bits = ["Environment", f"{n} environment asset{'s' if n != 1 else ''}"]
             missing = not any(e.work_file(t) for t in pc.ENV_BLENDER_TASKS)
-            self.b_scene.setText("Create Blockout File")
+            self.b_scene.setText("Create Blender File")
         self.b_scene.setVisible(bool(missing))
         self.meta.setText("  ·  ".join(b for b in bits if b) + f"\n{e.key}\nCreated {fmt_time(e.data.get('created'))}"
                           f" by {project.user_name(e.data.get('created_by', ''))}")
@@ -300,14 +300,15 @@ class DetailPanel(QWidget):
         btns = QHBoxLayout()            # own row, so nothing is cut off in a narrow panel
         btns.setSpacing(6)
         btns.addWidget(open_btn)
-        if k in pc.PUBLISHED_TASKS:
+        publishes = e.type == "asset" and k in pc.UE_TASKS
+        if publishes:
             pub = QPushButton("Publish")
             pub.setToolTip(publish_tip(k, e.type))
             pub.setEnabled(bool(target) or k == "TEX")
             pub.clicked.connect(lambda _=False, k=k: self.actions.publish_task(self.entity, k))
             btns.addWidget(pub)
         more = QPushButton("More")
-        more.setToolTip("Other ways to open this task, its folders and its publish.")
+        more.setToolTip("Other ways to open this task, its folder and its Export folder.")
         more.setMenu(self._task_menu(more, k, in_ue, target))
         btns.addWidget(more)
         btns.addStretch(1)
@@ -320,12 +321,14 @@ class DetailPanel(QWidget):
         bl.addWidget(name)
         bl.addLayout(ctl)
         bl.addLayout(btns)
-        if k in pc.PUBLISHED_TASKS:
-            pl = label(publish_line(e.data, k) or "<span style='color:#71717a'>Not published yet</span>", wrap=True)
+        if publishes:
+            stt = e.publish_status(k)
+            pl = label(publish_line(stt, e.publish_tip(k)), wrap=True)
             pl.setStyleSheet("font-size:11px;")
-            pl.setToolTip("The publish is the approved copy that Unreal, environment layouts and the asset library "
-                          "use. Your work file only reaches them when you click Publish (or while Live update UE "
-                          "is on, for your own Unreal).")
+            pl.setToolTip("Publish exports this task's work into the asset's Export folder and imports it into your "
+                          "Unreal. Check the Export folder in to share it.<br>" + "<br>".join(
+                              f"<span style='color:{publish.STATE_COLOR[x]}'>●</span> {publish.STATE_LABEL[x]}"
+                              for x in publish.STATES))
             bl.addWidget(pl)
         return box
 
@@ -344,18 +347,17 @@ class DetailPanel(QWidget):
             menu.addAction("Open my exported textures", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))
         else:
             menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
-        menu.addAction("Open task folder", lambda: self._open_dir(pc.task_dir(self.entity.dir, k)))
-        if k in pc.PUBLISHED_TASKS:
+        menu.addAction("Open folder", lambda: self._open_dir(os.path.dirname(target) if target else self.entity.dir))
+        if e.type == "asset" and k in pc.UE_TASKS:
             menu.addSeparator()
-            pub_dir = publish.task_dir(e.dir, k)
-            a = menu.addAction("Open published files", lambda: open_path(pub_dir))
-            a.setEnabled(os.path.isdir(pub_dir))
-            if e.type == "asset" and k in pc.UE_TASKS:
-                a = menu.addAction("Update Unreal from the publish",
-                                   lambda: self.actions.update_unreal_from_publish(self.entity, k))
-                a.setToolTip("Reimport this task's published files into Unreal (the open editor, else in the "
-                             "background).")
-                a.setEnabled(os.path.isdir(pub_dir))
+            exp_dir = pc.export_dir(e.dir)
+            a = menu.addAction("Open Export folder", lambda: open_path(exp_dir))
+            a.setEnabled(os.path.isdir(exp_dir))
+            a = menu.addAction("Import into Unreal again",
+                               lambda: self.actions.update_unreal_from_publish(self.entity, k))
+            a.setToolTip("Import the files already in the Export folder into Unreal again, without exporting (the "
+                         "open editor, else in the background).")
+            a.setEnabled(e.publish_status(k) not in ("", "none"))
         return menu
 
     @staticmethod
@@ -419,12 +421,10 @@ class DetailPanel(QWidget):
 
 
 def publish_tip(task, kind):
-    what = {"MDL": "the model (FBX + .blend)", "RIG": "the rig (skeletal FBX + .blend)",
-            "ANIM": "the animations (FBX)", "TEX": "your exported textures",
-            "BLOCKOUT": "the blockout", "LAYOUT": "the layout"}.get(task, "this task")
-    ue = " Then Unreal is updated from it." if kind == "asset" and task in pc.UE_TASKS else ""
-    return (f"Publish {what}: checks it, then copies it to the Publish folder as the approved version everyone "
-            f"else uses.{ue} If a check fails nothing changes and the reason is shown.")
+    what = {"MDL": "the mesh (the Low collection, or the Blockout as a placeholder while Low is empty)",
+            "RIG": "the skeletal mesh", "ANIM": "the animations", "TEX": "your exported textures"}.get(task, "it")
+    return (f"Publish {what}: checks it, exports it into the asset's Export folder and imports it into your Unreal. "
+            "Check the Export folder in to share it. If a check fails nothing changes and the reason is shown.")
 
 
 ACTION_TEXT = {"status": "changed status", "assign": "assigned", "note": "wrote a note on", "create": "created",
@@ -451,25 +451,13 @@ def ago(iso):
     return fmt_time(iso)[:10]
 
 
-PUBLISH_COLORS = {"ok": "#22c55e", "warning": "#f59e0b", "failed": "#ef4444"}
-
-
-def publish_line(data, task):
-    """One line of HTML for a task's publish state (from the entity json's "publish" block), or ""."""
-    st = ((data or {}).get("publish") or {}).get(task) or {}
-    if not st:
+def publish_line(state, tip=""):
+    """One line of HTML: a coloured dot and what the publish state means, plus when / who (from tip)."""
+    if not state:
         return ""
-    state = st.get("state", "")
-    col = PUBLISH_COLORS.get(state, "#a1a1aa")
-    when = fmt_time(st.get("time", "")) if st.get("time") else ""
-    msg = (st.get("message") or "").replace("<", "&lt;")
-    if state == "failed":
-        text = f"Publish failed: {msg}" + (f" (#{st['version']} still live)" if st.get("version") else "")
-    else:
-        text = f"Published #{st.get('version', '?')} · {st.get('user', '')} · {when}"
-        if state == "warning" and msg:
-            text += f" · ⚠ {msg}"
-    return f"<span style='color:{col}'>{text}</span>"
+    col = publish.STATE_COLOR.get(state, "#a1a1aa")
+    text = (tip or publish.STATE_LABEL.get(state, state)).replace("<", "&lt;")
+    return f"<span style='color:{col}'>●</span> <span style='color:#a1a1aa'>{text}</span>"
 
 
 def describe_activity(a, short=False, project=None):
@@ -493,7 +481,8 @@ def describe_activity(a, short=False, project=None):
     if act == "assign":
         return f"{ent}{task}assigned to {who(a.get('to')) or 'nobody'}"
     if act == "publish":
-        return f"published {ent}{task}#{a.get('to', '?')}".replace("  ", " ") + (f": {a['text']}" if a.get("text") else "")
+        part = (a.get("to") or "").lower()
+        return f"published {ent}{part or task}".strip() + (f": {a['text']}" if a.get("text") else "")
     if act == "note":
         return f"note on {ent}{task}".strip() + f": \u201c{a.get('text', '')}\u201d"
     txt = f": {a['text']}" if a.get("text") else ""

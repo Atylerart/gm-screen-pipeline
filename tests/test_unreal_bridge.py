@@ -35,7 +35,7 @@ def test_painter_plugin_imports(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(os.path.join(ROOT, "src", "painter_plugin"))
     monkeypatch.delitem(sys.modules, "pipeline_bridge", raising=False)
     mod = importlib.import_module("pipeline_bridge")
-    assert mod.PLUGIN_VERSION == "2.0.0" and mod.live is not None and mod.publish is not None
+    assert mod.PLUGIN_VERSION == "2.0.0" and mod.publish is not None
 
 
 def _fake_unreal(existing, template_ok=False, new_ok=False, copy_ok=False, dirty=False, save_ok=True):

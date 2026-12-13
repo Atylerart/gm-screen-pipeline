@@ -151,20 +151,15 @@ def open_asset(cmd):
     target = model.existing_work_file(asset_dir, task)
     if target:
         return open_file(target, lambda: post_open(cmd))
-    src = model.existing_work_file(asset_dir, "RIG" if task == "ANIM" else "MDL") or \
-        model.existing_work_file(asset_dir, "MDL")
+    src = model.existing_work_file(asset_dir, "MDL")         # <Asset>.blend (Modeling and Rigging)
     if not src:
-        raise RuntimeError(f"{os.path.basename(asset_dir)} has no {task} or Modeling file")
+        raise RuntimeError(f"{os.path.basename(asset_dir)} has no Blender file yet")
+    if task != "ANIM":
+        return open_file(src, lambda: post_open(cmd))
 
     def make():
-        if task == "ANIM" and not model.existing_work_file(asset_dir, "RIG"):
-            def then_anim():
-                after_load(lambda: post_open(cmd))
-                run_op("gameart.task_file", task="ANIM")
-            after_load(then_anim)
-            return run_op("gameart.task_file", task="RIG")
         after_load(lambda: post_open(cmd))
-        run_op("gameart.task_file", task=task)
+        run_op("gameart.task_file", task="ANIM")
     open_file(src, make)
 
 
@@ -357,7 +352,7 @@ def adopt(c, name, cat_id, env, save_current=True):
     if save_current and bpy.data.is_dirty and bpy.data.filepath:
         bpy.ops.wm.save_mainfile()
     job = {"asset_dir": asset_dir, "name": name, "mesh_type": mesh_type, "fbx": c["fbx"],
-           "mdl": model.task_file(asset_dir, "MDL", name), "then": c.get("then", "MDL"),
+           "mdl": model.asset_file(asset_dir, name), "then": c.get("then", "MDL"),
            "anims": c.get("anims", []), "root": root}
     os.makedirs(os.path.dirname(job["mdl"]), exist_ok=True)
     after_load(lambda: _finish_adopt(job))
@@ -413,16 +408,11 @@ def _finish_adopt(job):
     bpy.ops.wm.save_as_mainfile(filepath=job["mdl"], check_existing=False)
     set_task(job["asset_dir"], "MDL", "wip", job["mdl"])
     if mesh_type == "SKELETAL":
-        rig = model.task_file(job["asset_dir"], "RIG", name)
-        os.makedirs(os.path.dirname(rig), exist_ok=True)
-        shutil.copy2(job["mdl"], rig)
-        set_task(job["asset_dir"], "RIG", "wip", rig)
+        set_task(job["asset_dir"], "RIG", "wip", job["mdl"])
     log(f"Adopted {name}: {job['mdl']}")
     then = job.get("then", "MDL")
     if then == "painter":
         bpy.ops.gameart.send_to_painter()
-    elif then == "RIG" and mesh_type == "SKELETAL":
-        bpy.ops.wm.open_mainfile(filepath=model.task_file(job["asset_dir"], "RIG", name))
     elif then == "ANIM" and job.get("anims"):
         first, rest = job["anims"][0], job["anims"][1:]
 

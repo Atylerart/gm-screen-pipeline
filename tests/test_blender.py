@@ -11,7 +11,7 @@ HAVE_BPY = subprocess.run([sys.executable, "-c", "import bpy"], capture_output=T
 
 
 @pytest.mark.skipif(not HAVE_BPY, reason="bpy (Blender as a Python module) is not installed")
-def test_publish_and_live_links_in_blender(tmp_path):
+def test_placeholder_then_final_publish_in_blender(tmp_path):
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import vendor
     vendor.build_addon(str(tmp_path / "addon"))

@@ -16,8 +16,8 @@ Modules
     ue_paths    where assets and levels live in Unreal
     unreal      talking to Unreal (remote execution, command-line editor)
     apps        talking to Blender (command port, background jobs), Painter / Designer, GM's Screen
-    publish     the Publish button: export, validate, write Publish/<TASK>, update Unreal
-    live        Live update UE (work files in your Unreal) and switching back to the publish
+    publish     the Publish button: export into the asset's Export folder, import into Unreal, status dots
+    convert     adopt an existing project into the layout;  structure: Unreal vs Explorer mismatches
     levelsync   Blender layout <-> Unreal level diff and merge
     relayout    Settings > Folder Layout: plan and apply folder renames
     ue_import   the script that imports meshes / textures / animations inside Unreal

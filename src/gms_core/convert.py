@@ -14,7 +14,8 @@ project in place rather than adding the pipeline next to it):
     blueprint             a Blueprint that belongs to no asset: to Core, Blueprints or UI
     files                 everything else in one top-level folder on disk: sorted into Ref / Documents by type
     unreal                everything else in one top-level Unreal folder: sorted by type into Materials, Audio,
-                          Effects, Core, ... (keeping its sub-folders), or left where it is (store packs)
+                          VFX, Maps, Animations, Data, Core, ... (keeping its sub-folders), or left where it is
+                          (store packs)
 
 A row:
     {"id", "include", "kind", "name", "category", "mesh_type", "files": [{"src", "task", "sub", "dst_name"}],
@@ -45,13 +46,16 @@ TYPE_DEST = {"Material": "Materials", "MaterialInstanceConstant": "Materials", "
              "SoundWave": "Audio", "SoundCue": "Audio", "SoundClass": "Audio", "SoundMix": "Audio",
              "SoundAttenuation": "Audio", "SoundConcurrency": "Audio", "MetaSoundSource": "Audio",
              "MetaSoundPatch": "Audio", "ReverbEffect": "Audio",
-             "NiagaraSystem": "Effects", "NiagaraEmitter": "Effects", "NiagaraScript": "Effects",
-             "NiagaraParameterCollection": "Effects", "ParticleSystem": "Effects",
+             "NiagaraSystem": "VFX", "NiagaraEmitter": "VFX", "NiagaraScript": "VFX",
+             "NiagaraParameterCollection": "VFX", "ParticleSystem": "VFX",
              "WidgetBlueprint": "UI", "Font": "UI", "FontFace": "UI", "SlateBrushAsset": "UI",
              "Blueprint": "Blueprints", "AnimBlueprint": "Blueprints",
-             "StaticMesh": "Assets", "SkeletalMesh": "Assets", "Skeleton": "Core/Animation",
-             "PhysicsAsset": "Core/Animation", "AnimSequence": "Core/Animation", "AnimMontage": "Core/Animation",
-             "BlendSpace": "Core/Animation", "BlendSpace1D": "Core/Animation"}
+             "StaticMesh": "Props", "SkeletalMesh": "Characters", "Skeleton": "Animations",
+             "PhysicsAsset": "Animations", "AnimSequence": "Animations", "AnimMontage": "Animations",
+             "BlendSpace": "Animations", "BlendSpace1D": "Animations", "World": "Maps",
+             "DataTable": "Data", "CompositeDataTable": "Data", "CurveTable": "Data", "CurveFloat": "Data",
+             "CurveLinearColor": "Data", "CurveVector": "Data", "UserDefinedEnum": "Data",
+             "UserDefinedStruct": "Data", "DataAsset": "Data", "PrimaryDataAsset": "Data"}
 TYPE_DEST_DEFAULT = "Core"      # data tables, enums, structs, input actions, curves, everything else
 
 MODEL_EXT = (".fbx", ".obj", ".abc", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz", ".ztl", ".zpr", ".ma",
@@ -429,18 +433,25 @@ def destination(root, r, f, used):
         return out
     d = entity_dir(root, r)
     task, sub = f["task"], f["sub"]
-    folder = os.path.join(d, lay.ref) if task == "REF" else lay.task_dir(d, task)
+    if task == "REF":
+        folder = os.path.join(d, lay.ref)
+    elif task == "ANIM":
+        folder = os.path.join(d, lay.animations)
+    else:
+        folder = d
     if sub:
         folder = os.path.join(folder, sub)
     name = os.path.basename(f["src"])
     ext = os.path.splitext(name)[1].lower()
     work = ""
     if r["kind"] == "environment" and ext == ".blend":
-        work = model.env_task_file(d, task, r["name"])
-    elif r["kind"] == "asset" and ext == ".blend" and task in ("MDL", "RIG", "ANIM"):
-        work = os.path.join(folder, f"{lay.asset_file(r['name'], task)}.blend")
+        work = os.path.join(d, f"{lay.env_file(r['name'])}.blend")
+    elif r["kind"] == "asset" and ext == ".blend" and task in ("MDL", "RIG"):
+        work = os.path.join(d, f"{lay.asset_file(r['name'])}.blend")
+    elif r["kind"] == "asset" and ext == ".blend" and task == "ANIM":
+        work = os.path.join(folder, f"{lay.anim_file(r['name'])}.blend")
     elif r["kind"] == "asset" and ext == ".spp" and not sub:
-        work = os.path.join(folder, f"{lay.painter_file(r['name'])}.spp")
+        work = os.path.join(d, f"{lay.painter_file(r['name'])}.spp")
     if work and os.path.normcase(work) not in used and not os.path.exists(work):
         used.add(os.path.normcase(work))
         return work
@@ -567,9 +578,10 @@ def ue_payload(root, rows):
         folder = ue_paths.ue_dir_for(root, d)
         if r["kind"] == "environment":
             levels = [it for it in r["ue"] if it["cls"] == "World"]
+            maps = ue_paths.default_level(root, d).rsplit("/", 1)[0]          # levels go to Maps/<Env>
             for it in r["ue"]:
                 name = r["name"] if (it["cls"] == "World" and len(levels) == 1) else ""
-                moves.append([it["path"], folder, name])
+                moves.append([it["path"], maps if it["cls"] == "World" else folder, name])
             continue
         engine = model.engine_asset_name(r["name"], r["mesh_type"])
         ms = structure.mesh_rename(r["ue"], folder, engine)

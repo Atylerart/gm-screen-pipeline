@@ -6,13 +6,13 @@ import re
 
 import bpy
 
-from .common import (COLL_BLOCKOUT, COLL_ENV_GUIDE, COLL_HIGH, COLL_LOW, COLL_COLLISION, COLL_REF, ENV_COLLECTIONS,
-                     VIEW_TRANSFORMS, log, prefs)
-from .gms_core import layout, model
+from .common import (COLL_BLOCKOUT, COLL_HIGH, COLL_LOW, COLL_COLLISION, COLL_REF, ENV_COLLECTIONS, VIEW_TRANSFORMS,
+                     log, prefs)
+from .gms_core import model
 
 REF_IMAGE_EXT = model.IMAGE_EXT
 VIEW_TOKEN_RE = re.compile(r"(?:^|[_\-\s.])(front|back|left|right|side|top|bottom)(?=$|[_\-\s.])", re.IGNORECASE)
-EXPORT_DIR_REL = f"//../{layout.LOCAL_DIR}/{layout.EXPORT_SUBDIR}"     # from a task folder to <asset>/.local/Export
+EXPORT_DIR_REL = "//Export"     # from <Asset>.blend to <asset>/Export (File > Export > Export All Collections)
 
 
 def ensure_collection(name, parent=None):
@@ -93,7 +93,7 @@ def configure_exporter(coll, asset_engine_name, out_dir_rel=EXPORT_DIR_REL):
     p.use_tspace = False
     p.add_leaf_bones = False
     p.use_armature_deform_only = True
-    p.bake_anim = False          # animations are exported per action (Export Animations)
+    p.bake_anim = False          # animations are exported per action (Publish)
     p.path_mode = "STRIP"
     p.embed_textures = False
     path = f"{out_dir_rel}/{asset_engine_name}.fbx"
@@ -166,50 +166,19 @@ def add_scale_reference(ref_coll):
     return "1.8 m proxy"
 
 
-def link_blockout_guide(blockout_file):
-    """Instance the Blockout collection of an environment's Blockout file in Blockout_Guide: linked (it follows
-    that file), drawn as wireframe, not selectable, not rendered. Replaces an earlier guide. Returns True if linked."""
-    if not blockout_file or not os.path.isfile(blockout_file):
-        return False
-    with bpy.data.libraries.load(blockout_file, link=True, relative=True) as (data_from, data_to):
-        data_to.collections = [COLL_BLOCKOUT] if COLL_BLOCKOUT in data_from.collections else []
-    if not data_to.collections or data_to.collections[0] is None:
-        return False
-    guide = ensure_collection(COLL_ENV_GUIDE)
-    guide.hide_render = True
-    for ob in list(guide.objects):
-        if ob.get("gas_blockout_guide"):
-            bpy.data.objects.remove(ob)
-    inst = bpy.data.objects.new("Blockout_Guide", None)
-    inst.instance_type = "COLLECTION"
-    inst.instance_collection = data_to.collections[0]
-    inst.display_type = "WIRE"
-    inst.hide_select = True
-    inst.hide_render = True
-    inst["gas_blockout_guide"] = True
-    guide.objects.link(inst)
-    return True
-
-
-def setup_env_scene(context, name, task="BLOCKOUT", blockout_file=""):
-    """Scene for an environment's Blender task (the open scene is kept): metric units, the preview look, Ref with the
-    scale reference, and the task's collections. A Layout scene also gets the Blockout file as a guide.
-    Returns notes for the report."""
+def setup_env_scene(context, name):
+    """Scene for an environment's <Env>.blend (the open scene is kept): metric units, the preview look, Ref with the
+    scale reference, and the Blockout / Library_Instances / Unique_Instances collections. Returns notes for the
+    report."""
     scene = context.scene
     set_units(scene)
     set_view_transform(scene)
     ref = ensure_collection(COLL_REF)
     ref.hide_render = True
     notes = [f"scale reference: {add_scale_reference(ref)}"]
-    for c in ENV_COLLECTIONS.get(task, []):
+    for c in ENV_COLLECTIONS:
         ensure_collection(c)
-    if task == "LAYOUT":
-        if link_blockout_guide(blockout_file):
-            notes.append(f"blockout guide: {os.path.basename(blockout_file)}")
-        elif blockout_file:
-            notes.append(f"no {COLL_BLOCKOUT} collection in {os.path.basename(blockout_file)}")
     scene["gas_env"] = name
-    scene["gas_task"] = task
     return notes
 
 
@@ -235,6 +204,8 @@ def setup_model_scene(name, mesh_type):
         scene.collection.children.link(exp)
     ensure_collection(COLL_LOW, exp)
     ensure_collection(COLL_COLLISION, exp)
+    if str(mesh_type).upper() == "SKELETAL":
+        ensure_collection("Rig", exp)
     ref.hide_render = True
     high.hide_render = True
     for coll in (ref, high):

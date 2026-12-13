@@ -1,13 +1,13 @@
 # Code walkthrough (2.0)
 
 How the pipeline code works: the shared rules, how the programs talk to each other, two traces (the **Publish**
-button and **Live update UE**), and every file in one line.
+button and the **status dots**), and every file in one line.
 
 1. [The big picture](#1-the-big-picture)
 2. [gms_core: the rules every program shares](#2-gms_core-the-rules-every-program-shares)
 3. [How the programs talk to each other](#3-how-the-programs-talk-to-each-other)
 4. [Trace: the Publish button](#4-trace-the-publish-button)
-5. [Trace: Live update UE](#5-trace-live-update-ue)
+5. [Trace: the status dots and placeholders](#5-trace-the-status-dots-and-placeholders)
 6. [File by file](#6-file-by-file)
 7. [Patterns you will see everywhere](#7-patterns-you-will-see-everywhere)
 
@@ -25,14 +25,21 @@ Project root/
   .gmscreen/layout.json         folder and file names (optional; defaults in gms_core/layout.py ROLES)
   .gmscreen/users.json, notes/, issues/, activity/<user>.jsonl     the tracker
   .pipeline/BlenderAssetLibrary.blend                               generated
-  Ref/  Documents/  Story/                                          project-wide folders
-  Assets/<Category>/<Asset>/
-      asset.json                tasks, statuses, assignees, publish state per task
-      Ref/  MDL/<Asset>_MDL.blend  TEX/<Asset>.spp  RIG/  ANIM/
-      Publish/MDL/  Publish/TEX/ ...   the approved copy (one live version each, publish.json inside)
-      .local/Textures/T_<Set>_BC.png  .local/Export/SM_<Asset>.fbx      this person's output, not shared
-  Environments/<Env>/environment.json  Blockout/  Layout/  Assets/<Asset>/  Publish/  .pipeline/level_sync.json
+  Ref/  Documents/  Story/                                          project-wide folders (made when first used)
+  Characters/<Asset>/  Props/<Category>/<Asset>/  Materials/<Asset>/
+      asset.json                tasks, statuses, assignees, and the last publish of each part (mesh, textures, anims)
+      <Asset>.blend             Modeling and Rigging (collections Blockout, High, EXPORT_SM_<Asset>/Low, Collision)
+      <Asset>.spp               Texturing
+      Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
+      Ref/                      reference images
+      Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
+      .local/Textures/  .local/Bake/                                 this person's Painter output, not shared
+  Environments/<Env>/environment.json  <Env>.blend (Blockout + Layout)  <Asset>/  Ref/  .pipeline/level_sync.json
 ```
+
+Unreal mirrors this under the content root `/Game/<uproject name>`: `/Game/Elixir/Props/Prop/Crate/SM_Crate`.
+Levels are the exception: `/Game/Elixir/Maps/<Env>/<Env>`. There are no version numbers in file names; version
+control keeps the history, and checking `Export/` in is what shares a publish.
 
 Four programs work on it, and GM's Screen ships the other three:
 
@@ -68,8 +75,7 @@ the same Python. Each program imports it its own way: the app `from gms_core imp
 | `layout` | Every folder and file name (`ROLES`), read from `.gmscreen/layout.json`; `find_root()` |
 | `project` | `project.json`, users, the per-user `settings.json` shared by all apps, the activity log |
 | `model` | Categories, tasks, statuses, where an asset's folders and work files are, creating assets / environments |
-| `publish` | The Publish button's work: export, validate, write `Publish/<TASK>` atomically, then update Unreal |
-| `live` | Live update UE: the switch, sending work output to your Unreal, switching back to the publishes |
+| `publish` | The Publish button's work: export into `Export/`, validate, record it, import into Unreal; the status dots |
 | `ue_paths` | Where assets and levels live in Unreal (Unreal mirrors Explorer: content root + disk path); linking the `.uproject`; Set up Unreal project |
 | `structure` | Check structure: every mismatch between Explorer and Unreal, and the Unreal moves that fix it |
 | `convert` | Convert existing files: scan loose art + Unreal content, plan rows, move files, Unreal moves, report |
@@ -101,7 +107,7 @@ flowchart LR
 **Anything -> Unreal.** Unreal's Python plugin has *remote execution*: the editor answers a UDP ping and runs Python
 sent over TCP. `unreal.run_in_editor(code)` finds the editor that has this project open, sends the code and reads
 what it printed. Scripts answer with one line, `GMS_UE_RESULT {json}`. When no editor is open, `unreal.run_offline`
-runs the same code in `UnrealEditor-Cmd -run=pythonscript` (no window); publishes use that, Live update UE never does.
+runs the same code in `UnrealEditor-Cmd -run=pythonscript` (no window); publishes use that.
 
 **Unreal / GM's Screen -> Blender.** The add-on listens on 127.0.0.1:60055 (`apps.CommandServer`, started by
 `server.py`). A message is one JSON line `{"token", "cmd"}`; the token is a secret in your app data folder, so only
@@ -114,7 +120,8 @@ closed, `apps.launch_painter(job)` starts it with `PIPELINE_PAINTER_JOB=<painter
 job on start (make the project from the bake meshes, or open the `.spp`).
 
 **GM's Screen -> background Blender.** `apps.run_blender_job(cmd, file)` runs `blender -b` with the command in
-`GMS_BLENDER_JOB`; the add-on's `jobs.run_job()` does it (new MDL file, new Blockout, publish export, path remap) and
+`GMS_BLENDER_JOB`; the add-on's `jobs.run_job()` does it (new asset file, new environment file, publish export,
+path remap) and
 prints `GMS_RESULT {json}`.
 
 **Everyone <-> the project folder.** Nobody tells GM's Screen about changes: it checks the folders every few seconds
@@ -123,41 +130,48 @@ on a background thread (`ui/scanner.py`) and redraws what changed. Every writer 
 
 ## 4. Trace: the Publish button
 
+There is one Publish button per part of an asset: **mesh** (Modeling / Rigging task), **textures** (Texturing),
+**anims** (Animation). Environments have no Publish: their level is synced (Sync Level).
+
 **In Blender** (GM's Screen panel > Publish), `publish.py`:
-1. `GAS_OT_publish` asks for an optional comment, saves the file, then calls `export_open_file()` on the main thread:
-   it checks the scene (export collection, applied scale, materials) and exports into a staging folder
-   `Publish/.gms_<TASK>_...` next to `Publish/<TASK>` (same depth, so relative links in the saved `.blend` stay
-   right).
-2. A worker thread runs `gms_core.publish.publish_task(..., exporter=lambda *a: out)`:
-   - validation errors: nothing is replaced, the task's publish state becomes *failed* with the reason;
-   - otherwise `publish.write()` builds the new folder, writes `publish.json` (version, user, comment, files with
-     SHA-1) and swaps it in for the old one, records the state in `asset.json` and a line in Activity;
-   - for MDL / RIG / ANIM / TEX of an asset it then calls `update_unreal()`: `publish_import_params()` picks the
-     published files, `unreal.import_asset()` sends `ue_import.py` to the open editor (or the command-line editor),
-     which reimports into the same Unreal paths so every level keeps its references. With Live update UE on, Unreal
-     is left alone (it shows your work).
+1. `GAS_OT_publish` asks for an optional comment, saves the file, then calls `export_open_file(asset_dir, part,
+   Export/)` on the main thread: it checks the scene (export collection, applied scale, materials) and writes
+   `SM_<Asset>.fbx` (or `Export/Anim/*.fbx`). While Low is empty and Blockout has meshes, it exports the Blockout
+   meshes under the same name instead: a **placeholder**.
+2. `gms_core.publish.publish(..., exporter=lambda *a: out)`:
+   - validation errors: nothing is recorded, the message says why;
+   - otherwise it removes files the last publish wrote and this one didn't, records `{time, user, source,
+     fingerprint, files, placeholder, bounds, comment}` under `asset.json` `"publish"[part]`, writes a line in
+     Activity, and warns when a final mesh is much bigger or smaller than its placeholder;
+   - then `update_unreal()`: `import_params()` picks the files in `Export/`, `unreal.import_asset()` sends
+     `ue_import.py` to the open editor (or the command-line editor), which reimports into the same Unreal path, so
+     every level that placed the placeholder now shows the final mesh.
 
 **In GM's Screen** (task row > Publish), `ui/actions.py publish_task()` runs the same `publish_task()` in a
 background job, without an exporter: `publish.export_in_blender()` runs the add-on's `publish_export` job in
-background Blender on the saved work file.
+background Blender on the saved file.
 
 **In Painter** (File > GM's Screen: Publish Textures), the plugin exports to `.local/Textures`, then
-`publish_task(..., "TEX")` validates the texture sets (names, sizes) and publishes them.
+`publish_task(..., "TEX")` validates the texture sets (names, sizes) and copies them into `Export/`.
 
-## 5. Trace: Live update UE
+## 5. Trace: the status dots and placeholders
 
-The switch is one setting, `live_update_ue` in `settings.json`, read by all three apps (`live.enabled()`).
+`publish.status(asset_dir, part)` answers one of four states, shown as a dot in GM's Screen (grid, table, task rows)
+and in Blender's panel:
 
-- **Turn it on** anywhere (GM's Screen status bar, Blender's Unreal panel, Painter's File menu). Blender also calls
-  `publish.swap_links(True)`: every linked asset library in the open layout is pointed at the asset's work file.
-- **Save in Blender** with it on: `roundtrip.on_save_post` exports the mesh to `.local/Export` and
-  `live.push_work()` imports it into your open Unreal (never the command-line editor; nothing happens if Unreal is
-  closed). `record_push()` notes the asset in `live_pushes.json`.
-- **Save in Painter** with it on: the plugin exports to `.local/Textures` and pushes the textures the same way.
-- **Saving a layout** always writes the publish paths into the `.blend` (`keep_publish_links` in save_pre / save_post),
-  so a teammate opening your file gets the publishes. On load, Live on swaps them to work files again.
-- **Turn it off**: `live.set_enabled(False)` reimports every asset in `live_pushes.json` from its publish
-  (`restore_publishes()`), and Blender swaps the links back.
+| Dot | State | Meaning |
+|---|---|---|
+| grey | `none` | never published |
+| blue | `placeholder` | Unreal has the blockout under the final name |
+| green | `current` | the source file is what was published |
+| orange | `changed` | the source file changed since the last publish |
+
+The check compares the source file (`<Asset>.blend`, `.spp`, `_Anim.blend`) with the fingerprint saved at publish:
+size first, then the date, and only if the date moved, a SHA-1 of the content (cached per size + date). Syncing from
+version control changes dates, not content, so a fresh sync stays green. GM's Screen computes it on its scan thread.
+
+A Blender layout that links an asset links its `<Asset>.blend`: the Blockout collection while the asset is a
+placeholder, its `EXPORT_` collection once Low has the final mesh (`assets.placed_collection`).
 
 ## 6. File by file
 
@@ -172,14 +186,14 @@ See the table in section 2.
 | `core/listing.py` | One directory listing per folder for fast scans on slow drives |
 | `core/settings.py` | This computer's `settings.json`; saving merges only changed keys (keeps the plugins' keys) |
 | `core/integrations.py` | Install / update / remove the add-on, Painter plugin and Unreal bridge (also the installer's CLI) |
-| `core/jobs.py` | Background Blender work: first MDL / Blockout file, path remap after a layout change |
+| `core/jobs.py` | Background Blender work: first asset / environment file, path remap after a layout change |
 | `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
 | `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
 | `ui/main_window.py` | The window: sidebar pages, opening a project, background reading, Show in GM's Screen |
-| `ui/actions.py` | What every button does: open task, Publish, Live update UE, create, delete, levels, settings, layout, set up from a folder |
+| `ui/actions.py` | What every button does: open task, Publish, create, delete, levels, settings, layout, set up from a folder |
 | `ui/adopt.py` | The Convert and Check structure windows |
 | `ui/browser.py` | Assets / Environments grid and table, filters, bulk status / assign / delete |
-| `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, publish state), notes, info, activity |
+| `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, status dot), notes, info, activity |
 | `ui/dashboard.py` | Dashboard and the Activity page |
 | `ui/devtracker.py` | Dev Tracker: issues, list and board views |
 | `ui/dialogs.py` | New Asset / Environment / Project, and the review list for folder moves |
@@ -194,10 +208,9 @@ See the table in section 2.
 | `__init__.py` | `bl_info`, registers the modules below |
 | `common.py` | The open file's project / asset / environment / task, messages, helpers |
 | `scene.py` | Collections, units, preview look, exporter, scale reference, reference images, environment scenes |
-| `assets.py` | New Asset / Environment, open-or-create task files, link assets into a layout, status |
-| `export.py` | FBX export of the export collection and of each action |
-| `publish.py` | The Publish button, and which file linked assets come from (publish or work file) |
-| `roundtrip.py` | Live update UE switch, Send to Unreal Now, push after save |
+| `assets.py` | New Asset / Environment, environment and animation files, link assets into a layout, status |
+| `export.py` | FBX export of the export collection and of each action, with mesh and collision checks |
+| `publish.py` | The Publish button, placeholders (Blockout while Low is empty), the open file's status dot |
 | `painter.py` | Send to Painter (bake meshes + job), materials from Painter's textures |
 | `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
 | `levelsync_ops.py` | Sync Level: diff, review list, apply both ways |
@@ -212,8 +225,8 @@ Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in
 kept), then fixes up and deletes the redirectors and removes empty folders.
 
 ### Painter plugin (`src/painter_plugin/pipeline_bridge.py`)
-Runs jobs (bake setup, open), exports textures on save to `.local/Textures`, pushes them while Live update UE is on,
-and adds File > GM's Screen: Publish Textures, Export Textures and Live update UE.
+Runs jobs (bake setup, open), exports textures on save to `.local/Textures`, and adds File > GM's Screen: Export
+Textures and Publish Textures.
 
 ### Repository
 `installer/` (Windows NSIS installer with its own Python, Mac app zip), `tools/vendor.py`, `tests/`,
@@ -222,8 +235,8 @@ and adds File > GM's Screen: Publish Textures, Export Textures and Live update U
 ## 7. Patterns you will see everywhere
 
 - **Tagged result lines.** Code run in another process prints one `GMS_RESULT {json}` / `GMS_UE_RESULT {json}` line.
-- **Atomic writes.** JSON through `util.write_json` / `update_json`; publishes built aside, then swapped in.
+- **Atomic writes.** JSON through `util.write_json` / `update_json`.
 - **Nothing slow on the UI thread.** GM's Screen: `self.jobs.run(title, fn(log, cancelled), on_done)`;
   Blender: worker threads for anything that waits, `bpy` only on the main thread.
-- **Never block on a missing app.** No Unreal open: publishes use the command-line editor, live pushes skip quietly.
+- **Never block on a missing app.** No Unreal open: publishes use the command-line editor.
 - **Plain words.** Every message says what happened and what to do; every control has a tooltip (`ui/tips.py`).

@@ -5,12 +5,15 @@ asset.json (one per asset folder):
      "mesh_type": "static" | "skeletal", "engine_name": "SM_<Name>", "texture_size", "texel_density_target",
      "description", "tags", "thumbnail", "created", "created_by", "updated",
      "tasks": {TASK: {"status", "assignee", "file", "updated"}},
-     "exports": {...}, "publish": {TASK: {...}}, "ue": {"mesh", "dir", "skeleton", "anim_dir", "anims"}}
+     "exports": {...}, "publish": {PART: {...}} (gms_core.publish), "ue": {"skeleton", "anim_dir", "anims"}}
 environment.json:
     {"schema": 1, "type": "environment", "name", "description", "created", "created_by", "updated",
-     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}, 
-     "publish": {...}}
-Work files: one per task, no version number (<Asset>_MDL.blend, <Asset>.spp, <Env>_Blockout.blend).
+     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}}
+Work files, no version numbers (version control keeps the history):
+    <Asset>.blend                       Modeling and Rigging (Blockout / High / Low / Collision collections)
+    <Asset>.spp                         Texturing
+    Animations/<Asset>_Anim.blend       Animation
+    <Env>.blend                         an environment's Blockout and Layout
 """
 import os
 import re
@@ -46,11 +49,11 @@ TASK_CODES = {"MDL": "MDL", "TEX": "TEX", "RIG": "RIG", "ANIM": "ANM"}
 TASK_CODES.update({t[0]: t[2] for t in ENV_TASKS})
 TASK_APPS = {"MDL": "blender", "TEX": "painter", "RIG": "blender", "ANIM": "blender"}
 TASK_APPS.update({t[0]: t[3] for t in ENV_TASKS})
-PUBLISHED_TASKS = ("MDL", "RIG", "ANIM", "TEX", "BLOCKOUT", "LAYOUT")
-UE_TASKS = ("MDL", "RIG", "ANIM", "TEX")       # tasks whose publish updates Unreal assets
+UE_TASKS = ("MDL", "RIG", "ANIM", "TEX")       # asset tasks whose Publish exports to Unreal
 
 # ---------------------------------------------------------------------------
-# Categories: (id, label, default mesh type, tasks, has a model file)
+# Categories: (id, label, default mesh type, tasks, has a model file). Characters go in Characters/<Asset>,
+# Material and Decal in Materials/<Asset>, everything else in Props/<Category>/<Asset>.
 # ---------------------------------------------------------------------------
 CATEGORIES = [
     ("Character",    "Character",    "SKELETAL", ["MDL", "TEX", "RIG", "ANIM"], True),
@@ -68,6 +71,7 @@ CATEGORIES = [
     ("Lighting",     "Lighting",     "STATIC",   [],                           False),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
+CATEGORY_TOP = {"Character": "characters", "Material": "materials", "Decal": "materials"}   # else "props"
 CATEGORY_LABEL = {c[0]: c[1] for c in CATEGORIES}
 TEXTURE_SIZES = [512, 1024, 2048, 4096]
 TEXEL_DENSITY_TARGET = 512
@@ -217,28 +221,47 @@ def find_env_dir(path):
     return d if d and entity_kind(d) == "environment" else ""
 
 
-def task_of_path(path):
-    """(entity_dir, task) of a work file, from the folder it is in; ("", "") outside a task folder and inside
-    Publish / .local."""
+def file_tasks(path):
+    """(entity_dir, [tasks]) a work file serves: <Asset>.blend -> MDL (+ RIG), <Asset>.spp -> TEX, the animation file
+    -> ANIM, <Env>.blend -> BLOCKOUT, LAYOUT. ("", []) for anything else (Export, .local, other files)."""
     ed = find_entity_dir(path)
     if not ed:
-        return "", ""
-    lay = layout.for_path(ed)
-    parts = rel(path, ed).split("/")
-    if len(parts) < 2 or parts[0] in (lay.publish, layout.LOCAL_DIR) or parts[0].startswith(".gms_"):
-        return ed, ""
-    task = lay.task_of_folder(parts[0])
+        return "", []
+    data = entity_data(ed)
     kind = entity_kind(ed)
-    if (kind == "asset" and task not in ASSET_TASKS) or (kind == "environment" and task not in ENV_BLENDER_TASKS):
-        task = ""
-    return ed, task
+    p = os.path.normcase(os.path.normpath(path))
+    if kind == "environment":
+        return (ed, list(ENV_BLENDER_TASKS)) if p == os.path.normcase(env_file(ed)) else (ed, [])
+    tasks = list((data.get("tasks") or {}).keys()) or tasks_for(data.get("category", "Prop"),
+                                                                data.get("mesh_type", "static"))
+    if p == os.path.normcase(asset_file(ed)):
+        return ed, [t for t in ("MDL", "RIG") if t in tasks] or ["MDL"]
+    if p == os.path.normcase(painter_project(ed)):
+        return ed, ["TEX"]
+    if p == os.path.normcase(anim_file(ed)):
+        return ed, ["ANIM"]
+    return ed, []
+
+
+def task_of_path(path):
+    """(entity_dir, task) of a work file: the first task it serves that isn't approved yet (a file can serve two,
+    e.g. Modeling and Rigging); ("", "") for files that are no work file."""
+    ed, tasks = file_tasks(path)
+    if not tasks:
+        return ed, ""
+    st = entity_data(ed).get("tasks") or {}
+    open_ = [t for t in tasks if (st.get(t) or {}).get("status") not in ("approved", "omitted")]
+    return ed, (open_ or tasks)[0]
 
 
 def asset_dir_for(root, name, cat_id, env=""):
     lay = layout.load(root)
     if env:
-        return os.path.join(root, lay.environments, env, lay.env_assets, name)
-    return os.path.join(root, lay.assets, cat_id, name)
+        return os.path.join(root, lay.environments, env, name)
+    top = CATEGORY_TOP.get(cat_id, "props")
+    if top == "props":
+        return os.path.join(root, lay[top], cat_id, name)
+    return os.path.join(root, lay[top], name)
 
 
 def env_dir_for(root, env):
@@ -246,12 +269,10 @@ def env_dir_for(root, env):
 
 
 def iter_assets(root):
-    """Every asset folder of a project: shared assets and environment assets."""
+    """Every asset folder of a project: Characters, Props, Materials and the environments' own assets."""
     lay = layout.load(root)
-    bases = [os.path.join(root, lay.assets)]
-    for env_dir in iter_envs(root):
-        bases.append(os.path.join(env_dir, lay.env_assets))
-    for base in bases:
+    skip = lay.reserved()
+    for base in lay.entity_roots(root):
         if not os.path.isdir(base):
             continue
         for dirpath, dirnames, filenames in os.walk(base):
@@ -259,7 +280,7 @@ def iter_assets(root):
                 yield dirpath
                 dirnames[:] = []
             else:
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d.lower() not in skip)
 
 
 def iter_envs(root):
@@ -275,50 +296,65 @@ def iter_envs(root):
 # ---------------------------------------------------------------------------
 # Folders and work files of one asset / environment
 # ---------------------------------------------------------------------------
-def task_dir(entity_dir, task):
-    return layout.for_path(entity_dir).task_dir(entity_dir, task)
-
-
 def ref_dir(entity_dir):
     return os.path.join(entity_dir, layout.for_path(entity_dir).ref)
 
 
+def export_dir(entity_dir):
+    """<entity>/Export: what Unreal imports (written by Publish, shared by checking it in)."""
+    return os.path.join(entity_dir, layout.for_path(entity_dir).export)
+
+
 def local_dir(entity_dir, *sub):
-    """<entity>/.local/...: this person's own output, never shared."""
+    """<entity>/.local/...: this person's scratch output, never shared."""
     return os.path.join(entity_dir, layout.LOCAL_DIR, *sub)
 
 
-def export_dir(asset_dir):
-    """Mesh / animation exports for Live update UE (per person)."""
-    return local_dir(asset_dir, layout.EXPORT_SUBDIR)
-
-
 def tex_export_dir(asset_dir):
-    """Painter's T_<Set>_<Map> exports (per person)."""
+    """Painter's T_<Set>_<Map> exports (per person; Publish copies them into Export)."""
     return local_dir(asset_dir, layout.TEXTURES_SUBDIR)
 
 
-def task_file(asset_dir, task, name=None, ext="blend"):
-    """Work file of an asset task: <Task>/<Asset>_<Task>.<ext>."""
+def bake_dir(asset_dir):
+    """Low / high FBX for Painter's bake (per person)."""
+    return local_dir(asset_dir, layout.TEX_BAKE_DIR)
+
+
+def asset_file(asset_dir, name=None):
+    """<Asset>.blend: Modeling and Rigging."""
+    name = name or entity_name(asset_dir)
+    return os.path.join(asset_dir, layout.for_path(asset_dir).asset_file(name) + ".blend")
+
+
+def anim_file(asset_dir, name=None):
+    """Animations/<Asset>_Anim.blend."""
     name = name or entity_name(asset_dir)
     lay = layout.for_path(asset_dir)
-    return os.path.join(lay.task_dir(asset_dir, task), f"{lay.asset_file(name, task)}.{ext}")
+    return os.path.join(asset_dir, lay.animations, lay.anim_file(name) + ".blend")
 
 
-def env_task_file(env_dir, task, name=None):
-    """Blender work file of an environment task: <Env>/<Blockout|Layout>/<Env>_<Task>.blend."""
+def env_file(env_dir, name=None):
+    """<Env>.blend: an environment's Blockout and Layout."""
     name = name or entity_name(env_dir)
-    lay = layout.for_path(env_dir)
-    return os.path.join(lay.task_dir(env_dir, task), f"{lay.env_file(name, env_task(task)[1])}.blend")
+    return os.path.join(env_dir, layout.for_path(env_dir).env_file(name) + ".blend")
+
+
+def painter_project(asset_dir, name=None):
+    name = name or entity_name(asset_dir)
+    return os.path.join(asset_dir, layout.for_path(asset_dir).painter_file(name) + ".spp")
 
 
 def work_file(entity_dir, task):
-    """Work file of any Blender / Painter task (it may not exist yet)."""
+    """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks."""
     if entity_kind(entity_dir) == "environment":
-        return env_task_file(entity_dir, task) if task in ENV_BLENDER_TASKS else ""
+        return env_file(entity_dir) if task in ENV_BLENDER_TASKS else ""
     if task == "TEX":
         return painter_project(entity_dir)
-    return task_file(entity_dir, task)
+    if task == "ANIM":
+        return anim_file(entity_dir)
+    if task in ("MDL", "RIG"):
+        return asset_file(entity_dir)
+    return ""
 
 
 def existing_work_file(entity_dir, task):
@@ -326,14 +362,8 @@ def existing_work_file(entity_dir, task):
     return f if f and os.path.isfile(f) else ""
 
 
-def painter_project(asset_dir, name=None):
-    name = name or entity_name(asset_dir)
-    lay = layout.for_path(asset_dir)
-    return os.path.join(lay.task_dir(asset_dir, "TEX"), lay.painter_file(name) + ".spp")
-
-
 def designer_dir(asset_dir):
-    return os.path.join(task_dir(asset_dir, "TEX"), layout.TEX_DESIGNER_DIR)
+    return os.path.join(asset_dir, layout.TEX_DESIGNER_DIR)
 
 
 def latest_sbs(asset_dir):
@@ -346,19 +376,18 @@ def latest_sbs(asset_dir):
 
 
 def painter_job_path(asset_dir):
-    return os.path.join(task_dir(asset_dir, "TEX"), layout.PIPELINE_DIR, "painter_job.json")
+    return os.path.join(asset_dir, layout.PIPELINE_DIR, "painter_job.json")
 
 
 def asset_folders(asset_dir_or_root, cat_id, mesh_type):
     """Folders inside a new asset, relative to it."""
     lay = layout.for_path(asset_dir_or_root)
     tasks = tasks_for(cat_id, mesh_type)
-    folders = [lay.ref] + [lay.task_folder(t) for t in tasks]
-    if "TEX" in tasks:
-        tex = lay.task_folder("TEX")
-        folders += [f"{tex}/{layout.TEX_BAKE_DIR}", f"{tex}/{layout.PIPELINE_DIR}"]
-        if cat_id == "Material":
-            folders.append(f"{tex}/{layout.TEX_DESIGNER_DIR}")
+    folders = [lay.ref, lay.export]
+    if "ANIM" in tasks:
+        folders.append(lay.animations)
+    if cat_id == "Material":
+        folders.append(layout.TEX_DESIGNER_DIR)
     return folders
 
 
@@ -414,6 +443,8 @@ def create_asset(root, name, cat_id, mesh_type, env="", tex_size=2048, user=None
         raise ValueError(err)
     if cat_id not in CATEGORY_IDS:
         raise ValueError(f"Unknown category {cat_id}")
+    if name.lower() in layout.load(root).reserved():
+        raise ValueError(f"{name} is the name of a pipeline folder: pick another name.")
     if env and not os.path.isfile(os.path.join(env_dir_for(root, env), ENV_JSON)):
         raise ValueError(f"The environment {env} does not exist.")
     d = asset_dir_for(root, name, cat_id, env)
@@ -435,7 +466,7 @@ def create_env(root, name, user=None, description="", assignee=""):
     if os.path.exists(d):
         raise FileExistsError(d)
     lay = layout.load(root)
-    for sub in (lay.task_folder("BLOCKOUT"), lay.task_folder("LAYOUT"), lay.env_assets, lay.ref):
+    for sub in (lay.ref, lay.export):
         os.makedirs(os.path.join(d, sub), exist_ok=True)
     write_json(os.path.join(d, ENV_JSON), new_env_json(name, user, description, assignee))
     return d

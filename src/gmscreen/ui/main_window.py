@@ -5,11 +5,11 @@ import sys
 import time
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtGui import QKeySequence
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
-from gms_core import apps, layout, live
+from gms_core import apps, layout
 from gms_core.util import now_iso, open_path, read_json
 from .. import APP_NAME, APP_VERSION
 from ..core.integrations import app_root
@@ -178,20 +178,11 @@ class MainWindow(QMainWindow, Actions):
             self.stack.addWidget(w)
         self._fill_sidebar()
 
-        self.live_box = QCheckBox("Live update UE")
-        self.live_box.setToolTip(
-            "<b>Live update UE</b><br>On: every save in Blender or Painter goes straight into your open Unreal, and "
-            "your environment layouts in Blender show the latest work files. Only on your computer: nothing is "
-            "published.<br>Off: Unreal and your layouts use the publishes again (the approved versions).<br>"
-            "The same switch is in Blender's GM's Screen panel and Painter's File menu.")
-        self.live_box.toggled.connect(self.set_live_update)
         self._menus()
         self.status_label = QLabel()
         self.jobs = JobTray(self.notices)
         self.statusBar().addWidget(self.jobs)
-        self.statusBar().addPermanentWidget(self.live_box)
         self.statusBar().addPermanentWidget(self.status_label)
-        self._sync_live_ui()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._poll)
         self.timer.start(self._poll_ms)
@@ -246,17 +237,11 @@ class MainWindow(QMainWindow, Actions):
         tm.addAction("Refresh", self.refresh, QKeySequence.Refresh)
         tm.addAction("My tasks", self.my_tasks, QKeySequence("Ctrl+M"))
         tm.addSeparator()
-        self.act_live = QAction("Live update UE", self, checkable=True)
-        self.act_live.setToolTip("On: your Unreal shows your latest saves. Off: it shows the publishes.")
-        self.act_live.toggled.connect(self.set_live_update)
-        tm.addAction(self.act_live)
         tm.addAction("Open Unreal project", self.open_ue)
-        a = tm.addAction("Check structure…", self.check_structure)
-        a.setToolTip("List everything where Unreal's folders don't match Explorer (misplaced assets, levels, "
-                     "leftover redirectors, loose files) and fix it.")
-        a = tm.addAction("Convert existing files…", self.convert_project)
+        a = tm.addAction("Convert / check structure…", self.convert_project)
         a.setToolTip("Move art files and Unreal content that aren't in the pipeline yet into assets and "
-                     "environments (references kept).")
+                     "environments (references kept), then list anything else where Unreal doesn't match Explorer. "
+                     "Run it again any time to check.")
         tm.addSeparator()
         tm.addAction("Open project folder", lambda: self.project and open_path(self.project.root))
         self.folders_menu = tm.addMenu("Open folder")
@@ -470,7 +455,7 @@ class MainWindow(QMainWindow, Actions):
     # ------------------------------------------------------------------ other apps
     def _alive(self):
         """Tell Unreal / Blender that GM's Screen runs (and how to start it), and pick up their "Show in GM's
-        Screen" requests; follow Live update UE when Blender or Painter switched it."""
+        Screen" requests."""
         try:
             apps.mark_gmscreen_alive(app_command())
             path = apps.take_show_request()
@@ -478,8 +463,6 @@ class MainWindow(QMainWindow, Actions):
             path = ""
         if path:
             self.show_path(path)
-        if self.live_box.isChecked() != live.enabled():
-            self._sync_live_ui()
 
     def show_path(self, path):
         """Select the asset or environment holding path, opening its project first if needed."""

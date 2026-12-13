@@ -3,10 +3,9 @@
     blender -b [file.blend] --python-expr <apps.BLENDER_JOB_RUNNER>      with GMS_BLENDER_JOB=<job.json>
 
 Ops:
-    build_asset_scene  {asset_dir, out_file, approx_height}   new asset's Modeling file from the startup scene
-    build_env_scene    {env_dir, task, out_file}              new Blockout / Layout file
-    publish_export     {root, entity_dir, task, out_dir}      publish files of the open work file
-    export_mesh        {}                                     the open asset's mesh into .local/Export
+    build_asset_scene  {asset_dir, out_file, approx_height}   new <Asset>.blend from the startup scene
+    build_env_scene    {env_dir, out_file}                    new <Env>.blend
+    publish_export     {root, entity_dir, part, out_dir}      the open asset file's mesh / animations into Export
     send_to_painter    {}                                     the open Modeling file's bake meshes, then Painter
     build_library      {root}                                 the project's Blender asset library
     remap_paths        {files, pairs}                         fix paths inside .blend files after folders moved
@@ -49,10 +48,9 @@ def build_asset_scene(cmd):
 
 def build_env_scene(cmd):
     from .scene import clear_startup_objects, setup_env_scene
-    env_dir, task, out = cmd["env_dir"], cmd.get("task", "BLOCKOUT"), cmd["out_file"]
+    env_dir, out = cmd["env_dir"], cmd["out_file"]
     clear_startup_objects(bpy.context.scene)
-    blockout = model.existing_work_file(env_dir, "BLOCKOUT") if task == "LAYOUT" else ""
-    notes = setup_env_scene(bpy.context, model.entity_name(env_dir), task, blockout)
+    notes = setup_env_scene(bpy.context, model.entity_name(env_dir))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)
     return {"file": out, "notes": notes}
@@ -60,18 +58,7 @@ def build_env_scene(cmd):
 
 def publish_export(cmd):
     from .publish import export_open_file
-    out = export_open_file(cmd["entity_dir"], cmd["task"], cmd["out_dir"])
-    out["files"] = [list(f) for f in out["files"]]
-    return out
-
-
-def export_mesh(cmd):
-    from .export import export_mesh as do_export
-    msgs = []
-    out = do_export(bpy.context, lambda kind, text: msgs.append(text))
-    if not out:
-        raise RuntimeError("; ".join(msgs) or "Nothing exported")
-    return {"file": out}
+    return export_open_file(cmd["entity_dir"], cmd["part"], cmd["out_dir"])
 
 
 def send_to_painter(cmd):
@@ -154,7 +141,7 @@ def remap_paths(cmd):
 
 
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
-       "export_mesh": export_mesh, "send_to_painter": send_to_painter, "build_library": build_library, "remap_paths": remap_paths}
+       "send_to_painter": send_to_painter, "build_library": build_library, "remap_paths": remap_paths}
 
 
 def run_job():

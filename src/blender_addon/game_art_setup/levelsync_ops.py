@@ -13,11 +13,10 @@ from mathutils import Matrix, Quaternion, Vector
 
 from . import assets, server
 from .common import current_env, log, notify, project_root, props_dialog, root_layer_active, run_op, win_ctx
-from .gms_core import apps, live, model, project, publish, ue_paths, unreal
+from .gms_core import model, project, publish, ue_paths, unreal
 from .gms_core import layout as glayout
 from .gms_core import levelsync as ls
 from .gms_core.util import rel
-from .scene import export_collection_name
 
 PART_PROP = "gms_part"          # child objects that draw a proxy (not synced, not selectable)
 PROXY_PROP = "gms_proxy"
@@ -423,24 +422,22 @@ def ue_mesh_data(root, ue_path):
     return me
 
 
-def link_asset_collection(root, rel_dir, live_on=None):
-    """The EXPORT_ collection of a library asset (its published RIG for skeletal, else MDL), linked."""
+def link_asset_collection(root, rel_dir):
+    """The collection a layout links for a library asset: the EXPORT_ collection of <Asset>.blend, or its Blockout
+    while the finished mesh isn't there (the same placeholder rule Publish uses)."""
     asset_dir = os.path.normpath(os.path.join(root, rel_dir))
     data = model.entity_data(asset_dir)
     name = data.get("name") or os.path.basename(asset_dir)
-    mesh_type = data.get("mesh_type", "static").upper()
-    src, _published = live.link_source(asset_dir, live_on)   # the publish (the work file while Live update UE is on)
+    src = model.existing_work_file(asset_dir, "MDL")
     if not src:
         return None
-    coll_name = export_collection_name(name, mesh_type)
+    coll_name, _placeholder = assets.placed_collection(src, name, data.get("mesh_type", "static"))
     for c in bpy.data.collections:
         if c.library is not None and c.name == coll_name and \
                 os.path.normcase(bpy.path.abspath(c.library.filepath)) == os.path.normcase(src):
             return c
     with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
-        if coll_name not in data_from.collections:
-            coll_name = next((c for c in data_from.collections if c.startswith("EXPORT_")), None)
-        data_to.collections = [coll_name] if coll_name else []
+        data_to.collections = [coll_name] if coll_name in data_from.collections else []
     return data_to.collections[0] if data_to.collections and data_to.collections[0] else None
 
 
@@ -626,8 +623,8 @@ def export_env_mesh(ob, path):
 
 
 def ensure_assets_in_ue(root, refs, log_lines):
-    """Assets used in the layout must exist in Unreal before actors can use them: send the missing ones (their
-    publish; their work file while Live update UE is on or when there is no publish yet)."""
+    """Assets used in the layout must exist in Unreal before actors can use them: import the missing ones from their
+    Export folder, publishing them first (in background Blender) when they were never published."""
     dirs = {}
     for r in refs:
         d = os.path.normpath(os.path.join(root, r[4:]))
@@ -640,13 +637,10 @@ def ensure_assets_in_ue(root, refs, log_lines):
     for p in missing:
         d = dirs[p]
         try:
-            if not live.enabled() and (publish.record(d, "MDL") or publish.record(d, "RIG")):
-                r = publish.update_unreal(root, d, "MDL", log=log_lines.append, offline=False)
+            if publish.record(d, "mesh"):
+                r = publish.update_unreal(root, d, "mesh", log=log_lines.append, offline=False)
             else:
-                mdl = model.existing_work_file(d, "MDL")
-                if mdl and not (model.entity_data(d).get("exports") or {}).get("mesh"):
-                    apps.run_blender_job({"op": "export_mesh"}, mdl, timeout=600)
-                r = live.push_work(root, d, ("mesh", "textures"), log=log_lines.append)
+                r = publish.publish(root, d, "mesh", comment="published for a level sync", log=log_lines.append)
             if not r.get("ok"):
                 errors.append(f"{os.path.basename(d)}: {r.get('error') or r.get('message')}")
         except Exception as e:  # noqa: BLE001
@@ -687,11 +681,11 @@ def from_command(cmd):
                select=json.dumps(cmd.get("select", [])))
     if path:
         return server.open_file(path, go)
-    # No Blender file yet for this environment: start its Blockout file, then sync.
+    # No Blender file yet for this environment: start <Env>.blend, then sync.
     name = os.path.basename(env_dir)
-    target = model.env_task_file(env_dir, "BLOCKOUT", name)
+    target = model.env_file(env_dir, name)
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    assets._pending.update(what="ENV", task="BLOCKOUT", name=name, entity_dir=env_dir, target=target, blockout="")
+    assets._pending.update(what="ENV", task="BLOCKOUT", name=name, entity_dir=env_dir, target=target)
     server.after_load(lambda: bpy.app.timers.register(lambda: (go(), None)[1], first_interval=0.5))
     if bpy.data.is_dirty and bpy.data.filepath:
         bpy.ops.wm.save_mainfile()
@@ -819,7 +813,7 @@ class GAS_OT_level_pick(bpy.types.Operator):
         col.prop(self, "choice", expand=True)
         if self.choice == "path":
             col.prop(self, "path")
-        col.label(text="Levels live in the environment's folder in Unreal, mirroring Explorer.")
+        col.label(text="Levels live in Maps/<Environment> in Unreal.")
 
     def execute(self, context):
         env_dir = _level_pick.get("env_dir")

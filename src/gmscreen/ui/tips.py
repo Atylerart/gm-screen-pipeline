@@ -71,14 +71,8 @@ TIPS = {
     # settings
     "set a task to in progress when i open it (if not started or ready)":
         "Opening a task's file also marks it In Progress, so the team sees you started",
-    "painter: push textures to unreal after each save": "While Live update UE is on, every save in Painter "
-                                                        "re-exports the textures and updates them in your open "
-                                                        "Unreal Editor",
-    "live update ue": "On: each save in Blender or Painter goes straight to YOUR open Unreal, and layouts show work "
-                      "files. Off: Unreal and layouts use publishes (turning it off puts your Unreal back to the "
-                      "publishes). One switch, shared with Blender and Painter",
-    "publish": "Make this task's current work the shared version: checked, exported, and sent to Unreal. "
-               "Layouts and the Blender asset library use it",
+    "publish": "Check this task's work, export it into the asset's Export folder and import it into your Unreal. "
+               "Check the Export folder in to share it",
     "level sync: tick deletes in the review list by default": "When syncing a level, objects deleted on one side "
                                                               "are pre-selected for deletion on the other",
     "asset library: include all /engine content (basicshapes are always in)":

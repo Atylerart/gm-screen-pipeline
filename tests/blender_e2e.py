@@ -1,7 +1,7 @@
 """Run by test_blender.py in its own Python with the bpy module (Blender 5.3 as a module):
     python tests/blender_e2e.py <built add-on parent> <work dir>
-Builds an asset's MDL file, publishes it, links it into an environment layout and checks Live update UE swaps the
-link to the work file and back, and that a saved layout always points at the publish. Prints E2E OK at the end."""
+Builds an asset's <Asset>.blend, publishes the blockout as Unreal's placeholder, links it into an environment
+layout, then models the final mesh in Low and publishes again under the same name. Prints E2E OK at the end."""
 import os
 import sys
 
@@ -16,61 +16,67 @@ import game_art_setup as gas  # noqa: E402
 gas.register()
 from game_art_setup import common, jobs, scene  # noqa: E402
 from game_art_setup import publish as apub  # noqa: E402
-from game_art_setup.gms_core import live, model, project, publish  # noqa: E402
+from game_art_setup.gms_core import model, project, publish  # noqa: E402
 
 root = os.path.join(work, "Elixir")
 project.create(root, "Elixir")
 ad = model.create_asset(root, "Crate", "Prop", "STATIC", user="me")
+src = model.asset_file(ad)
 
-# first MDL file, as GM's Screen's background job makes it
-mdl = model.task_file(ad, "MDL")
-res = jobs.build_asset_scene({"asset_dir": ad, "out_file": mdl, "approx_height": 1.0})
-assert os.path.isfile(mdl) and res["file"] == mdl, res
-bpy.ops.mesh.primitive_cube_add()
-ob = bpy.context.active_object
-ob.name = "Crate_low"
-for c in list(ob.users_collection):
-    c.objects.unlink(ob)
-bpy.data.collections["Low"].objects.link(ob)
+# the asset file, as GM's Screen's background job makes it
+res = jobs.build_asset_scene({"asset_dir": ad, "out_file": src, "approx_height": 1.0})
+assert os.path.isfile(src) and res["file"] == src, res
+
+
+def add_cube(name, coll, size=2.0):
+    bpy.ops.mesh.primitive_cube_add(size=size)
+    ob = bpy.context.active_object
+    ob.name = name
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    bpy.data.collections[coll].objects.link(ob)
+    return ob
+
+
+def do_publish(comment):
+    out = apub.export_open_file(ad, "mesh", publish.export_dir(ad))
+    assert not out["validation"]["errors"], out["validation"]
+    r = publish.publish(root, ad, "mesh", comment, "me", exporter=lambda *a: out, update_ue=False, log=print)
+    assert r["ok"], r
+    return r
+
+
+# 1. blockout only: Publish sends a placeholder under the final name
+add_cube("Crate_blockout", common.COLL_BLOCKOUT)
 bpy.ops.wm.save_mainfile()
+assert apub.will_be_placeholder()
+assert publish.status(ad, "mesh") == "none"
+r = do_publish("blockout")
+assert r["placeholder"], r
+assert os.path.isfile(os.path.join(publish.export_dir(ad), "SM_Crate.fbx")), os.listdir(publish.export_dir(ad))
+assert publish.status(ad, "mesh") == "placeholder"
 
-# publish from the open file (what the Publish button does)
-st = publish.staging_dir(ad, "MDL")
-out = apub.export_open_file(ad, "MDL", st)
-assert out["validation"]["ok"] if "ok" in out["validation"] else not out["validation"]["errors"], out["validation"]
-r = publish.publish_task(root, ad, "MDL", "first", "me", exporter=lambda *a: out, update_ue=True, log=print)
-assert r["ok"], r
-names = sorted(os.listdir(publish.task_dir(ad, "MDL")))
-assert "SM_Crate.fbx" in names and "Crate_MDL.blend" in names, names
-pub_blend = publish.published_file(ad, "MDL", "blend")
-
-# environment layout links the publish
+# 2. a layout links the asset file (the blockout while it is a placeholder)
 ed = model.create_env(root, "Harbor", user="me")
+lay = model.env_file(ed)
 bpy.ops.wm.read_homefile(use_empty=True)
-scene.setup_env_scene(bpy.context, "Harbor", "LAYOUT")
-lay = model.env_task_file(ed, "LAYOUT")
-os.makedirs(os.path.dirname(lay), exist_ok=True)
+scene.setup_env_scene(bpy.context, "Harbor")
 bpy.ops.wm.save_as_mainfile(filepath=lay)
 common.forget_current()
 assert bpy.ops.gameart.link_asset(asset=ad) == {"FINISHED"}
+libs = [os.path.normcase(os.path.normpath(bpy.path.abspath(lb.filepath))) for lb in bpy.data.libraries]
+assert libs == [os.path.normcase(src)], libs
+bpy.ops.wm.save_mainfile()
 
-
-def libs():
-    return [os.path.normcase(os.path.normpath(bpy.path.abspath(lb.filepath))) for lb in bpy.data.libraries]
-
-
-assert libs() == [os.path.normcase(pub_blend)], libs()
-project.set_user_setting(live.SETTING, True)
-apub.swap_links(True)
-assert libs() == [os.path.normcase(mdl)], libs()
-bpy.ops.wm.save_mainfile()                     # saved file keeps the publish path
-project.set_user_setting(live.SETTING, False)
-bpy.ops.wm.open_mainfile(filepath=lay)
-assert libs() == [os.path.normcase(pub_blend)], libs()
-project.set_user_setting(live.SETTING, True)
-bpy.ops.wm.open_mainfile(filepath=lay)         # Live on: load swaps to the work file
-assert libs() == [os.path.normcase(mdl)], libs()
-apub.swap_links(False)
-assert libs() == [os.path.normcase(pub_blend)], libs()
+# 3. final mesh in Low: the same name is published again, no longer a placeholder
+bpy.ops.wm.open_mainfile(filepath=src)
+add_cube("Crate_low", common.COLL_LOW, size=2.1)
+bpy.ops.wm.save_mainfile()
+assert publish.status(ad, "mesh") == "changed"
+assert not apub.will_be_placeholder()
+r = do_publish("final")
+assert not r["placeholder"], r
+assert publish.status(ad, "mesh") == "current"
+assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], publish.record(ad, "mesh")
 gas.unregister()
 print("E2E OK")

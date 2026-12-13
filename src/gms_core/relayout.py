@@ -1,7 +1,7 @@
 """Changing a project's folder layout (GM's Screen > Settings > Folder Layout): plan the moves, move, fix links.
 
-plan(root, old, new) lists every rename (work files first, then task folders, then the folders above them), so the
-user can review it. apply() moves the files, rewrites the paths stored in asset.json / environment.json, saves the
+plan(root, old, new) lists every rename (work files first, then the folders inside assets, then the top folders), so
+the user can review it. apply() moves the files, rewrites the paths stored in asset.json / environment.json, saves the
 new layout.json, and hands the .blend files to a Blender job ("remap_paths") that fixes the links inside them.
 """
 import os
@@ -18,24 +18,31 @@ def _dirs(path):
         return []
 
 
+def _assets_under(base, skip):
+    out = []
+    for dp, dn, fn in os.walk(base):
+        if model.ASSET_JSON in fn:
+            out.append(("asset", dp, os.path.basename(dp)))
+            dn[:] = []
+        else:
+            dn[:] = sorted(d for d in dn if not d.startswith(".") and d.lower() not in skip)
+    return out
+
+
 def _entities(root, names):
     """[(kind, dir, name)] of every asset and environment, found with the given layout names."""
     out = []
-    base = os.path.join(root, names["assets"])
-    for cat in _dirs(base):
-        for a in _dirs(os.path.join(base, cat)):
-            d = os.path.join(base, cat, a)
-            if os.path.isfile(os.path.join(d, model.ASSET_JSON)):
-                out.append(("asset", d, a))
+    skip = {names[k].lower() for k in ("ref", "export", "animations")}
+    for role in ("characters", "props", "materials"):
+        out += _assets_under(os.path.join(root, names[role]), skip)
     envs = os.path.join(root, names["environments"])
     for env in _dirs(envs):
         ed = os.path.join(envs, env)
         if not os.path.isfile(os.path.join(ed, model.ENV_JSON)):
             continue
-        for a in _dirs(os.path.join(ed, names["env_assets"])):
-            d = os.path.join(ed, names["env_assets"], a)
-            if os.path.isfile(os.path.join(d, model.ASSET_JSON)):
-                out.append(("asset", d, a))
+        for a in _dirs(ed):
+            if a.lower() not in skip:
+                out += _assets_under(os.path.join(ed, a), skip)
         out.append(("environment", ed, env))
     return out
 
@@ -54,36 +61,29 @@ def plan(root, old, new):
     for kind, d, name in ents:
         if kind != "asset":
             continue
-        for t in model.ASSET_TASKS:
-            folder = os.path.join(d, old[t])
-            if t == "TEX":
-                rename(folder, old["painter_file"].format(asset=name) + ".spp",
-                       new["painter_file"].format(asset=name) + ".spp", "Painter project name")
-            else:
-                rename(folder, old["asset_file"].format(asset=name, task=t) + ".blend",
-                       new["asset_file"].format(asset=name, task=t) + ".blend", "work file name")
-        for t in model.ASSET_TASKS:
-            rename(d, old[t], new[t], f"{model.TASK_LABELS[t]} folder")
-        rename(d, old["ref"], new["ref"], "reference folder")
-        rename(d, old["publish"], new["publish"], "publish folder")
+        rename(os.path.join(d, old["animations"]), old["anim_file"].format(asset=name) + ".blend",
+               new["anim_file"].format(asset=name) + ".blend", "animation file name")
+        rename(d, old["asset_file"].format(asset=name) + ".blend", new["asset_file"].format(asset=name) + ".blend",
+               "Blender file name")
+        rename(d, old["painter_file"].format(asset=name) + ".spp", new["painter_file"].format(asset=name) + ".spp",
+               "Painter project name")
+        for role, why in (("ref", "reference folder"), ("export", "Export folder"),
+                          ("animations", "animations folder")):
+            rename(d, old[role], new[role], why)
     for kind, d, name in ents:
         if kind != "environment":
             continue
-        for t in model.ENV_BLENDER_TASKS:
-            label = model.env_task(t)[1].replace(" ", "")
-            rename(os.path.join(d, old[t]), old["env_file"].format(env=name, task=label) + ".blend",
-                   new["env_file"].format(env=name, task=label) + ".blend", "work file name")
-            rename(d, old[t], new[t], f"{label} folder")
+        rename(d, old["env_file"].format(env=name) + ".blend", new["env_file"].format(env=name) + ".blend",
+               "Blender file name")
         rename(d, old["ref"], new["ref"], "reference folder")
-        rename(d, old["publish"], new["publish"], "publish folder")
-        rename(d, old["env_assets"], new["env_assets"], "the environment's own assets")
+        rename(d, old["export"], new["export"], "Export folder")
     lib_old = os.path.join(root, *old["asset_library"].split("/"))
     lib_new = os.path.join(root, *new["asset_library"].split("/"))
     if os.path.normcase(lib_old) != os.path.normcase(lib_new) and os.path.isfile(lib_old):
         moves.append({"src": lib_old, "dst": lib_new, "why": "Blender asset library"})
-    rename(root, old["assets"], new["assets"], "shared assets folder")
-    rename(root, old["environments"], new["environments"], "environments folder")
-    for role, why in (("project_ref", "project reference folder"), ("documents", "documents folder"),
+    for role, why in (("characters", "characters folder"), ("props", "props folder"),
+                      ("materials", "materials folder"), ("environments", "environments folder"),
+                      ("project_ref", "project reference folder"), ("documents", "documents folder"),
                       ("story", "story folder")):
         rename(root, old[role], new[role], why)
     return moves
@@ -141,10 +141,9 @@ def _rewrite_json_paths(json_path, entity_dir_old, fn):
 
 
 def blend_files(root, names):
-    """Every .blend in the asset and environment folders, Publish and hidden folders included only for publishes
-    (their links matter too), staging folders skipped."""
+    """Every .blend in the asset and environment folders (hidden folders skipped), and the asset library."""
     out = []
-    for base in (os.path.join(root, names["assets"]), os.path.join(root, names["environments"])):
+    for base in [os.path.join(root, names[r]) for r in layout.ENTITY_ROOT_ROLES]:
         for dp, dn, fn in os.walk(base):
             dn[:] = [d for d in dn if not d.startswith(".")]
             out += [os.path.join(dp, f) for f in fn if f.lower().endswith(".blend")]

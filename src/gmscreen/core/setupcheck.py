@@ -15,7 +15,7 @@ APPS = [  # (settings key, name, level, what for)
     ("blender_exe", "Blender", "required", "opens and creates every .blend work file"),
     ("painter_exe", "Substance 3D Painter", "required", "texturing (Texturing tasks)"),
     ("designer_exe", "Substance 3D Designer", "recommended", "Material assets (.sbs)"),
-    ("ue_editor_exe", "Unreal Editor", "required", "publishing to Unreal, Live update UE, environment levels"),
+    ("ue_editor_exe", "Unreal Editor", "required", "publishing to Unreal, environment levels"),
 ]
 
 

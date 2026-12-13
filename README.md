@@ -5,7 +5,7 @@ and Unreal Engine 5, **publishing**, and a tracker (Dashboard, Assets, Environme
 
 | Folder | What it is | Runs in |
 |---|---|---|
-| `src/gms_core/` | The shared rules: folders, tasks, publishing, Live update UE, Unreal paths, level sync | every app below |
+| `src/gms_core/` | The shared rules: folders, tasks, publishing and its status, Unreal paths, level sync | every app below |
 | `src/gmscreen/`, `src/gm_screen.py` | **GM's Screen**, the desktop app (PySide6) | Windows, macOS |
 | `src/blender_addon/game_art_setup/` | **Game Art Setup** Blender add-on | Blender 5.3+ |
 | `src/painter_plugin/` | Substance 3D Painter plugin (bake setup, export on save, Publish Textures) | Painter 12 |

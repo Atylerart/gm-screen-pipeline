@@ -43,17 +43,18 @@ def _run(cmd, log, cancelled, blend_file=""):
 
 
 def build_asset_scene(asset_dir, approx_height=1.0, log=print, cancelled=lambda: False):
-    """The first MDL work file: collections, exporter, scale reference, reference images."""
-    out = model.task_file(asset_dir, "MDL")
+    """The asset's <Asset>.blend: collections, exporter, scale reference, reference images."""
+    out = model.asset_file(asset_dir)
     log(f"Blender (background): building {os.path.basename(out)}")
     return _run({"op": "build_asset_scene", "asset_dir": asset_dir, "out_file": out,
                  "approx_height": approx_height}, log, cancelled)
 
 
-def build_env_scene(env_dir, task="BLOCKOUT", log=print, cancelled=lambda: False):
-    out = model.env_task_file(env_dir, task)
+def build_env_scene(env_dir, log=print, cancelled=lambda: False):
+    """The environment's <Env>.blend."""
+    out = model.env_file(env_dir)
     log(f"Blender (background): building {os.path.basename(out)}")
-    return _run({"op": "build_env_scene", "env_dir": env_dir, "task": task, "out_file": out}, log, cancelled)
+    return _run({"op": "build_env_scene", "env_dir": env_dir, "out_file": out}, log, cancelled)
 
 
 def remap_paths(job, log=print, cancelled=lambda: False):

@@ -79,7 +79,7 @@ def obj_path(p):
     return p.split(".")[0] if "." in p.rsplit("/", 1)[-1] else p
 
 
-def fbx_options(kind, skeleton=None):
+def fbx_options(kind, skeleton=None, collision=False):
     ui = unreal.FbxImportUI()
     ui.set_editor_property("import_materials", False)
     ui.set_editor_property("import_textures", False)
@@ -91,7 +91,7 @@ def fbx_options(kind, skeleton=None):
         ui.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_STATIC_MESH)
         d = ui.get_editor_property("static_mesh_import_data")
         d.set_editor_property("combine_meshes", True)
-        d.set_editor_property("auto_generate_collision", False)
+        d.set_editor_property("auto_generate_collision", bool(collision))
     elif kind == "skeletal":
         ui.set_editor_property("import_mesh", True)
         ui.set_editor_property("import_as_skeletal", True)
@@ -255,9 +255,10 @@ def main():
             rename_if(f"{dest}/{name}_Skeleton", skel_path)
             rename_if(f"{dest}/{name}_PhysicsAsset", f"{dest}/PHYS_{P['asset']}")
         else:
-            run_task(P["mesh"], dest, name, fbx_options("static"))
-        log(f"Imported {mesh_path}")
-        tag(mesh_path)
+            # a placeholder (blockout) gets simple collision so it can be walked on in a test level
+            run_task(P["mesh"], dest, name, fbx_options("static", collision=P.get("placeholder")))
+        log(f"Imported {mesh_path}" + (" (placeholder)" if P.get("placeholder") else ""))
+        tag(mesh_path, {"gms.placeholder": "1" if P.get("placeholder") else "0"})
 
     mis = material_instances(dest, textures)
     assign_materials(mesh_path, mis, skeletal)

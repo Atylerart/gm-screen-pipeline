@@ -5,8 +5,7 @@ Project data (in the project folder, shared with the team):
                               "roundtrip": {prefs}}
     .gmscreen/users.json     {"users": [{"id", "name", "role"}]}
 Per-user data (this computer only), in util.app_data_dir():
-    settings.json            app paths, recent projects, {"projects": {root: {"user_id", "uproject"}}},
-                             "live_update_ue"
+    settings.json            app paths, recent projects, {"projects": {root: {"user_id", "uproject"}}}
 """
 import json
 import os
@@ -21,7 +20,6 @@ PROJECT_JSON = "project.json"
 USERS_JSON = "users.json"
 
 ROUNDTRIP_DEFAULTS = {
-    "auto_push_textures": True,       # Painter: push textures to Unreal after the export on save (Live update UE)
     "sync_deletes": False,            # level sync: deletes start ticked in the review list
     "library_engine_content": False,  # asset library: also list /Engine content
 }
@@ -63,12 +61,12 @@ def _write_blender_marker(root, name):
 
 
 def ensure_folders(root):
-    """Create the Assets and Environments folders when missing (Ref / Documents / Story are made when first used,
-    so a project made from an existing folder doesn't get folders it has its own versions of). Returns the folders
-    created."""
+    """Create the Characters, Props, Materials and Environments folders when missing (Ref / Documents / Story are
+    made when first used, so a project made from an existing folder doesn't get folders it has its own versions
+    of). Returns the folders created."""
     lay = layout.load(root)
     made = []
-    for role in ("assets", "environments"):
+    for role in layout.ENTITY_ROOT_ROLES:
         d = os.path.join(root, lay[role])
         if not os.path.isdir(d):
             try:

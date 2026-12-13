@@ -90,7 +90,7 @@ class Entity:
         self.dir = folder
         self.data = data
         self.type = kind                       # "asset" | "environment"
-        self.key = rel(folder, root)           # e.g. Assets/Prop/Crate
+        self.key = rel(folder, root)           # e.g. Props/Prop/Crate
         self.name = data.get("name") or os.path.basename(folder)
         self.json_path = os.path.join(folder, model.ASSET_JSON if kind == "asset" else model.ENV_JSON)
         if mtime is None:
@@ -104,6 +104,7 @@ class Entity:
         self._ref_image = None
         self._tex_sets = None
         self._thumbs = None
+        self._pub = None                       # part -> publish status ("" -> the whole asset)
 
     def reload_json(self):
         data = read_json(self.json_path)
@@ -111,12 +112,14 @@ class Entity:
             self.data = data
             self.name = data.get("name") or os.path.basename(self.dir)
             self._thumbs = None
+            self._pub = None
         return self
 
     def mark_new(self):
         self.scanned = True
         self._tex_sets = {}
         self._thumbs = None
+        self._pub = {}
 
     # --- fields
     @property
@@ -181,8 +184,30 @@ class Entity:
             return model.env_task(task_id)[3]
         return model.TASK_APPS.get(task_id, "blender")
 
-    def publish_state(self, task_id):
-        return publish.state(self.dir, task_id, self.data)
+    def publish_status(self, task_id=""):
+        """none | placeholder | current | changed for a task's part (task_id) or the whole asset ("" for
+        environments and Unreal tasks). Read on the scan thread (it may hash the source file)."""
+        if self.type != "asset":
+            return ""
+        if self._pub is None:
+            self._read_publish()
+        if not task_id:
+            return self._pub.get("", "")
+        return self._pub.get(publish.part_of(task_id), "")
+
+    def publish_tip(self, task_id):
+        part = publish.part_of(task_id)
+        return publish.status_tip(self.dir, part, self.data) if part and self.type == "asset" else ""
+
+    def _read_publish(self):
+        pub = {}
+        if self.type == "asset":
+            for t, _ in self.tasks():
+                part = publish.part_of(t)
+                if part and part not in pub:
+                    pub[part] = publish.status(self.dir, part, self.data)
+            pub[""] = publish.combine(list(pub.values()))
+        self._pub = pub
 
     # --- files
     def work_file(self, task_id):
@@ -309,6 +334,7 @@ class Entity:
         refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(model.IMAGE_EXT)
                             and not n.lower().endswith(".exr")))
         self._ref_image = (refs[0][1], self._files[refs[0][1]]) if refs else None
+        self._read_publish()
         self.scanned = True
         self._thumbs = None
         self.thumbnail_sources()
@@ -419,8 +445,10 @@ class Store:
                     if e.is_dir and not e.name.startswith(".")]
 
         out = []
-        for c in subdirs(os.path.join(self.root, lay.assets)):
+        for c in subdirs(os.path.join(self.root, lay["props"])):
             out += [("asset", a) for a in subdirs(c)]
+        for role in ("characters", "materials"):
+            out += [("asset", a) for a in subdirs(os.path.join(self.root, lay[role]))]
         out += [("environment", e) for e in subdirs(os.path.join(self.root, lay.environments))]
         return out
 
@@ -435,12 +463,11 @@ class Store:
             data = read_json_entry(os.path.join(folder, j.name), j, self._json_cache)
             if isinstance(data, dict):
                 out.append(Entity(self.root, folder, data, kind, mtime=j.mtime).scan_files(lister, ents))
-        u = ents.folder(self.layout.env_assets) if kind == "environment" else None
-        if u:
-            udir = os.path.join(folder, u.name)
-            for x in sorted((lister(udir) or {}).values()):
-                if x.is_dir and not x.name.startswith("."):
-                    out += self._scan_entity_folder("asset", os.path.join(udir, x.name), lister)
+        if kind == "environment":            # the environment's own assets: its sub-folders with an asset.json
+            skip = self.layout.reserved()
+            for x in sorted(ents.values()):
+                if x.is_dir and not x.name.startswith(".") and x.name.lower() not in skip:
+                    out += self._scan_entity_folder("asset", os.path.join(folder, x.name), lister)
         return out
 
     def _read_activity(self, lister):
@@ -589,19 +616,17 @@ class Store:
             if g.folder(sub):
                 L(os.path.join(self.gms, sub))
         units = self._entity_folders(L)
-        env_assets = self.layout.env_assets
+        skip = self.layout.reserved()
 
         def unit_parts(unit):
             kind, folder = unit
             out = []
             L2 = recorder(out)
             ents = L2(folder)
-            u = ents.folder(env_assets) if kind == "environment" and ents else None
-            if u:
-                udir = os.path.join(folder, u.name)
-                for x in sorted((L2(udir) or {}).values()):
-                    if x.is_dir and not x.name.startswith("."):
-                        L2(os.path.join(udir, x.name))
+            if kind == "environment" and ents:
+                for x in sorted(ents.values()):
+                    if x.is_dir and not x.name.startswith(".") and x.name.lower() not in skip:
+                        L2(os.path.join(folder, x.name))
             return out
 
         if threads > 1 and len(units) > 4:

@@ -60,7 +60,7 @@ def send_to_painter(context, report):
     bad += [ob.name for ob in high_meshes if not ob.name.endswith(HIGH_SUFFIX) and HIGH_SUFFIX + "_" not in ob.name]
     if bad:
         notes.append("baking matches meshes by _low / _high names: rename " + ", ".join(bad[:4]))
-    bake_dir = os.path.join(model.task_dir(asset_dir, "TEX"), layout.TEX_BAKE_DIR)
+    bake_dir = model.bake_dir(asset_dir)
     os.makedirs(bake_dir, exist_ok=True)
     os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
     low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
@@ -138,7 +138,7 @@ def live_textures_tick():
     if not asset_dir:
         return 2.0
     changed = False
-    stamp_path = os.path.join(model.task_dir(asset_dir, "TEX"), layout.PIPELINE_DIR, "last_export.json")
+    stamp_path = os.path.join(asset_dir, layout.PIPELINE_DIR, "last_export.json")
     try:
         stamp = os.path.getmtime(stamp_path)
     except OSError:

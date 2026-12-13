@@ -456,7 +456,7 @@ def edit_in_substance():
         if data.get("category") == "Material":
             sbs = model.latest_sbs(asset_dir)
             if not sbs:
-                message(f"{data.get('name')} has no Designer graph in TEX/Designer yet.")
+                message(f"{data.get('name')} has no Designer graph in its Designer folder yet.")
                 return
             return _run(lambda: apps.designer_open(sbs))
         if os.path.isfile(model.painter_project(asset_dir)):
@@ -465,7 +465,7 @@ def edit_in_substance():
         # No Painter project yet: Blender exports low/high in the background and starts Painter.
         mdl = model.existing_work_file(asset_dir, "MDL")
         if not mdl:
-            message(f"{data.get('name')} has no MDL file to bake from.")
+            message(f"{data.get('name')} has no Blender file to bake from.")
             return
         return _run(lambda: apps.launch_blender({"op": "send_to_painter"}, mdl, background=True) and "Blender is exporting for Painter")
     if mesh is None:

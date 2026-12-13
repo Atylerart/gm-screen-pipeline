@@ -1,10 +1,10 @@
-"""GM's Screen: the tracker store, and the window (Qt offscreen) with Publish and Live update UE."""
+"""GM's Screen: the tracker store, and the window (Qt offscreen) with Publish and the status dots."""
 import os
 import time
 
 import pytest
 
-from gms_core import live, model, project, publish
+from gms_core import model, publish
 
 
 # ---------------------------------------------------------------------------- store (no Qt)
@@ -13,15 +13,15 @@ def test_store_tracker(proj):
     st = Store(proj["root"])
     st.ensure_current_user()
     st.scan()
-    assert set(st.assets) == {"Assets/Prop/Crate", "Environments/Harbor/Assets/Lamp"}
+    assert set(st.assets) == {"Props/Prop/Crate", "Environments/Harbor/Lamp"}
     assert set(st.envs) == {"Environments/Harbor"}
-    crate = st.entity("Assets/Prop/Crate")
+    crate = st.entity("Props/Prop/Crate")
     st.set_task_status(crate.key, "MDL", "review")
     st.set_task_assignee(crate.key, "TEX", st.user_id)
     st.add_note(crate.key, "Thicker planks", "MDL")
     issue = st.new_issue(title="Crate clips through floor", assets=[crate.key])
     st.scan()
-    crate = st.entity("Assets/Prop/Crate")
+    crate = st.entity("Props/Prop/Crate")
     assert crate.task("MDL")["status"] == "review" and crate.status() == model.rollup_status(["review", "not_started"])
     assert crate.assignees() == [st.user_id]
     assert [n["text"] for n in st.notes(crate.key)] == ["Thicker planks"]
@@ -71,7 +71,7 @@ def _app():
 
 
 def test_window_pages_and_task_panel(win, proj, tmp_path):
-    win.goto_entity("Assets/Prop/Crate")
+    win.goto_entity("Props/Prop/Crate")
     _app().processEvents()
     assert win.assets.current().name == "Crate"
     panel = win.asset_detail
@@ -80,7 +80,7 @@ def test_window_pages_and_task_panel(win, proj, tmp_path):
     win.goto_entity("Environments/Harbor")
     _app().processEvents()
     texts = [b.text() for b in win.env_detail.tasks_w.findChildren(type(panel.b_folder))]
-    assert texts.count("Publish") == 2 and texts.count("Open") == 5      # Blockout / Layout publish; 3 Unreal tasks
+    assert texts.count("Publish") == 0                                  # environments sync their level instead
     for key in ("dashboard", "dev", "activity"):
         assert win.goto_page(key)
         _app().processEvents()
@@ -89,33 +89,20 @@ def test_window_pages_and_task_panel(win, proj, tmp_path):
 
 def test_publish_button_runs_publish(win, proj, monkeypatch):
     from PySide6.QtWidgets import QInputDialog
-    from gmscreen.ui import actions
     crate = proj["crate"]
     for m in ("BC", "N", "ORM"):
         p = os.path.join(model.tex_export_dir(crate), f"T_Crate_{m}.png")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "wb").write(b"\x89PNG\r\n\x1a\n" + b"\x00" * 4 + b"IHDR" + (64).to_bytes(4, "big") * 2)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("first textures", True)))
-    e = win.project.entity("Assets/Prop/Crate")
+    monkeypatch.setattr(publish, "update_unreal", lambda *a, **k: {"ok": True, "message": "skipped"})
+    e = win.project.entity("Props/Prop/Crate")
+    assert e.publish_status("TEX") == "none"
     win.publish_task(e, "TEX")
-    wait(_app(), lambda: publish.record(crate, "TEX") is not None and not win.jobs.running())
-    assert publish.record(crate, "TEX")["comment"] == "first textures"
-    assert actions  # imported for the monkeypatch target module
-    wait(_app(), lambda: win.project.entity("Assets/Prop/Crate").publish_state("TEX").get("version") == 1)
-
-
-def test_live_update_switch(win, monkeypatch):
-    calls = []
-    monkeypatch.setattr(live, "restore_publishes", lambda log=print: calls.append(1) or (0, []))
-    win.live_box.setChecked(True)
-    wait(_app(), lambda: live.enabled() and not win.jobs.running())
-    assert win.act_live.isChecked()
-    win.act_live.setChecked(False)
-    wait(_app(), lambda: not live.enabled() and not win.jobs.running())
-    assert calls == [1] and not win.live_box.isChecked()
-    project.set_user_setting(live.SETTING, True)             # switched in Blender / Painter
-    win._alive()
-    assert win.live_box.isChecked()
+    wait(_app(), lambda: publish.record(crate, "textures") is not None and not win.jobs.running())
+    assert publish.record(crate, "textures")["comment"] == "first textures"
+    assert os.path.isfile(os.path.join(crate, "Export", "T_Crate_BC.png"))
+    wait(_app(), lambda: win.project.entity("Props/Prop/Crate").publish_status("TEX") == "current")
 
 
 def test_convert_and_check_windows(win, monkeypatch):
@@ -133,11 +120,11 @@ def test_convert_and_check_windows(win, monkeypatch):
     wait(app, lambda: dlg.rows)
     assert [r["name"] for r in dlg.rows] == ["Barrel"] and "not open" in dlg.status.text()
     dlg.apply()
-    wait(app, lambda: os.path.isfile(os.path.join(root, "Assets", "Prop", "Barrel", "MDL", "Barrel_MDL.blend")))
+    wait(app, lambda: os.path.isfile(os.path.join(root, "Props", "Prop", "Barrel", "Barrel.blend")))
     assert not os.path.exists(loose)
     dlg.close()
 
-    crate = os.path.join(root, "Assets", "Prop", "Crate")
+    crate = os.path.join(root, "Props", "Prop", "Crate")
     items = [{"path": "/Game/Props/SM_Crate", "name": "SM_Crate", "cls": "StaticMesh", "folder": "/Game/Props"}]
     sent = []
     monkeypatch.setattr(adopt, "scan_unreal", lambda root, log=print: [] if sent else items)
@@ -147,5 +134,5 @@ def test_convert_and_check_windows(win, monkeypatch):
     assert sd.issues[0]["code"] == "misplaced" and sd.issues[0]["entity"] == crate
     sd.fix()
     wait(app, lambda: sent)
-    assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Assets/Prop/Crate", ""]]
+    assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Elixir/Props/Prop/Crate", ""]]
     sd.close()

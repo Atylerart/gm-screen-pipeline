@@ -9,15 +9,22 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Industry-standard folders.** `Characters/<Asset>`, `Props/<Category>/<Asset>`, `Materials/<Asset>`,
+  `Environments/<Env>` (its own assets inside). One `<Asset>.blend` for Modeling and Rigging (collections Blockout,
+  High, Low, Collision), `<Asset>.spp` for Texturing, `Animations/<Asset>_Anim.blend`, and `Export/` for what Unreal
+  imports. No version numbers in names: version control keeps the history.
 - **Publish button** in GM's Screen (each task), Blender (GM's Screen panel) and Painter (File > GM's Screen: Publish
-  Textures). A publish is checked first; a failed check changes nothing and says why. Publishes show in Activity.
-- **Live update UE** switch (GM's Screen status bar and Tools menu, Blender's Unreal panel, Painter's File menu; one
-  setting for all three). On: saves go straight to your open Unreal and your environment layouts show the latest
-  work files. Off: Unreal and your layouts switch back to the publishes.
-- **Unreal mirrors Explorer.** An asset's Unreal folder is the content root plus its folder path on disk
-  (`/Game/<Project>/Assets/<Category>/<Asset>`), an environment's level sits in its folder
-  (`/Game/<Project>/Environments/<Env>/<Env>`). Set up Unreal project makes the UE style guide top level under the
-  content root: Assets, Environments, Core, Blueprints, Materials, UI, Audio, Effects.
+  Textures). It exports into the asset's `Export/` folder and imports into your Unreal; checking `Export/` in shares
+  it. A publish is checked first; a failed check changes nothing and says why. Publishes show in Activity.
+- **Placeholders.** While an asset's Low collection is empty, Publish sends its Blockout meshes to Unreal under the
+  final name (`SM_<Asset>`). Publishing the finished mesh later replaces it in place, so every level keeps its
+  placements. A warning says when the final mesh is much bigger or smaller than the placeholder.
+- **Status dots** in GM's Screen (grid, table, task rows) and Blender: grey never published, blue placeholder, green
+  up to date, orange changed since the last publish. Compared by file content, so syncing doesn't turn them orange.
+- **Unreal mirrors Explorer.** Content root `/Game/<uproject name>`; an asset's Unreal folder is the content root plus
+  its folder path on disk (`/Game/Elixir/Props/Prop/Crate`). Levels are in `/Game/<Project>/Maps/<Env>/<Env>`. Set
+  up Unreal project makes the UE style guide top level: Characters, Props, Materials, Environments, Maps,
+  Blueprints, Core, UI, Audio, VFX, Animations, Data. Store packs stay outside the content root.
 - **Set up from a folder** (welcome screen): makes a folder such as a fresh workspace a project, finds and links its
   .uproject, turns on Python and remote execution, installs the integrations, then opens Convert. Opening a project
   with no Unreal project set links the only .uproject inside it.
@@ -29,7 +36,7 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   Unreal asks before saving your unsaved work.
 - A project made from an existing folder reuses that folder's own Ref / Documents / Story folders (e.g. `Concept`,
   `Docs`) instead of adding new ones; those folders are otherwise made when first used.
-- **Check structure** (Tools): lists every mismatch between Explorer and Unreal (misplaced assets and levels,
+- **Convert / check structure** (Tools; Check structure is a button in the Convert window): lists every mismatch between Explorer and Unreal (misplaced assets and levels,
   Unreal folders with no art, published assets missing in Unreal, leftover redirectors, loose files) and fixes them.
   It opens by itself after a Folder Layout change so Unreal follows.
 - "Use an existing level" moves that level into the environment's folder; adopting an Unreal mesh in Blender moves
@@ -45,6 +52,8 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   check-in). Use your version control's own app.
 - Upgrade project, the `_v###` files and every other compatibility path for 1.x projects.
 - Unity and Godot export presets (Unreal Engine 5 only).
+- Live update UE, per-person exports in `.local/Export`, Export Mesh / Export Animations, per-task folders
+  (`MDL/`, `TEX/` ...) and `Publish/<TASK>` folders: Publish into `Export/` replaces them.
 
 ## [1.6.0] - 2026-12-11
 Game Art Setup 1.5.0, Shot Setup 1.2.0, Painter plugin 1.3.0, Unreal bridge 1.1.0, pipeline_core CORE_VERSION 4.

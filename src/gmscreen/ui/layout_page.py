@@ -12,37 +12,37 @@ from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPla
 
 from gms_core import layout
 
-GROUPS = [("Top folders", "top"), ("Inside every asset and environment", "entity"), ("Task folders", "task"),
-          ("File names", "file"), ("Generated files", "path")]
+GROUPS = [("Top folders", "top"), ("Inside every asset and environment", "entity"), ("File names", "file"),
+          ("Generated files", "path")]
 
 
 def preview(names):
     """Text tree of an example asset and environment with these names."""
     n = names
     try:
-        af = lambda t: n["asset_file"].format(asset="Crate", task=t) + ".blend"   # noqa: E731
-        ef = lambda t: n["env_file"].format(env="Harbor", task=t) + ".blend"      # noqa: E731
+        af = n["asset_file"].format(asset="Crate") + ".blend"
+        anim = n["anim_file"].format(asset="Hero") + ".blend"
+        ef = n["env_file"].format(env="Harbor") + ".blend"
         spp = n["painter_file"].format(asset="Crate") + ".spp"
     except (KeyError, IndexError, ValueError):
         return "(fix the file names first)"
     return "\n".join([
-        "<project>/",
-        f"  {n['assets']}/Prop/Crate/",
+        "<project>/            (Unreal's Content/<Project>/ mirrors it)",
+        f"  {n['props']}/Prop/Crate/",
         "    asset.json",
+        f"    {af}          (Blockout, High, Low, Collision)",
+        f"    {spp}",
         f"    {n['ref']}/",
-        f"    {n['MDL']}/{af('MDL')}",
-        f"    {n['TEX']}/{spp}",
-        f"    {n['RIG']}/{af('RIG')}",
-        f"    {n['ANIM']}/{af('ANIM')}",
-        f"    {n['publish']}/MDL/ …",
-        "    .local/            (your own exports, never checked in)",
+        f"    {n['export']}/            (what Unreal imports; Publish writes it)",
+        "    .local/            (your own scratch files, never checked in)",
+        f"  {n['characters']}/Hero/",
+        f"    {n['animations']}/{anim}",
+        f"  {n['materials']}/MetalPainted/",
         f"  {n['environments']}/Harbor/",
         "    environment.json",
-        f"    {n['BLOCKOUT']}/{ef('Blockout')}",
-        f"    {n['LAYOUT']}/{ef('Layout')}",
-        f"    {n['env_assets']}/Lamp/   (an asset only Harbor uses, laid out like Crate)",
+        f"    {ef}          (Blockout and Layout)",
+        "    Lamp/              (an asset only Harbor uses, laid out like Crate)",
         f"    {n['ref']}/",
-        f"    {n['publish']}/",
         f"  {n['asset_library']}",
         f"  {n['project_ref']}/   {n['documents']}/   {n['story']}/   (project-wide folders)",
     ])
@@ -76,7 +76,7 @@ class FolderLayoutPage(QWidget):
                 e = QLineEdit(self.saved.get(role, default))
                 e.setPlaceholderText(default)
                 e.setToolTip(f"{what}\nDefault: {default}"
-                             + ("\nUse {asset}, {env} and {task} where the names go." if kind == "file" else ""))
+                             + ("\nUse {asset} or {env} where the name goes." if kind == "file" else ""))
                 e.textChanged.connect(self._changed)
                 self.edits[role] = e
                 form.addRow(what.split(" (")[0], e)

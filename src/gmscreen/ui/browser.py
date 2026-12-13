@@ -7,9 +7,16 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHe
                                QTableView, QToolButton, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
+from gms_core import publish
 from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
-ASSET_COLS = ["Name", "Status", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees", "Updated"]
+ASSET_COLS = ["Name", "Status", "Unreal", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees",
+              "Updated"]
+PUB_SHORT = {"none": "Not published", "placeholder": "Placeholder", "current": "Up to date", "changed": "Changed"}
+PUB_COLOR = {PUB_SHORT[k]: publish.STATE_COLOR[k] for k in PUB_SHORT}
+PUB_TIP = ("<b>Unreal</b>: what the asset's Export folder (what Unreal imports) holds.<br>" + "<br>".join(
+    f"<span style='color:{publish.STATE_COLOR[k]}'>●</span> {PUB_SHORT[k]}: {publish.STATE_LABEL[k]}"
+    for k in publish.STATES))
 ENV_TASK_COLS = {t[2]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
 ENV_COLS = ["Name", "Status"] + [t[2] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
 ASSET_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
@@ -88,6 +95,14 @@ class EntityModel(QAbstractTableModel):
                 if role == Qt.ToolTipRole:
                     return status_tip(s) + "<br><i>Overall status, worked out from the tasks.</i>"
                 return pc.STATUS_IDS.index(s) if role == SortRole else pc.STATUS_LABEL.get(s, s)
+            if col == "Unreal":
+                st = e.publish_status()
+                if role == SortRole:
+                    return publish.STATES.index(st) if st in publish.STATES else -1
+                if role == Qt.ToolTipRole:
+                    parts = [f"{e.task_label(k)}: {e.publish_tip(k)}" for k, _ in e.tasks() if e.publish_tip(k)]
+                    return PUB_TIP + ("<br><br>" + "<br>".join(parts) if parts else "")
+                return PUB_SHORT.get(st, "")
             if col == "Category":
                 return e.type_label()
             if col == "Environment":
@@ -185,6 +200,11 @@ class GridDelegate(QStyledItemDelegate):
         st = e.status()
         paint_pill(p, QRect(img.right() - 70, img.y() + 6, 64, 18), pc.STATUS_CODE.get(st, st).upper(),
                    pc.STATUS_COLOR.get(st, "#6b7280"))
+        pub = e.publish_status()
+        if pub:                                   # publish dot: grey / blue / green / orange
+            p.setPen(QColor("#18181b"))
+            p.setBrush(QColor(publish.STATE_COLOR[pub]))
+            p.drawEllipse(QRect(img.x() + 6, img.y() + 6, 14, 14))
         p.setPen(QColor("#e4e4e7"))
         f = p.font()
         f.setBold(True)
@@ -218,7 +238,7 @@ class PillDelegate(QStyledItemDelegate):
         sid = LABEL_TO_STATUS.get(txt)
         w = min(pill_width(p, txt), option.rect.width() - 6)
         r = QRect(option.rect.x() + 4, option.rect.center().y() - 9, w, 18)
-        paint_pill(p, r, txt, pc.STATUS_COLOR.get(sid, "#6b7280"))
+        paint_pill(p, r, txt, PUB_COLOR.get(txt) or pc.STATUS_COLOR.get(sid, "#6b7280"))
 
 
 class Browser(QWidget):
@@ -269,7 +289,7 @@ class Browser(QWidget):
         self.search.setToolTip(f"Type to show only {what} whose name, tag or description contains this text.")
         self.f_cat.setToolTip("Show one category only.")
         self.f_env.setToolTip("Shared assets can be used anywhere. Environment assets belong to one environment "
-                              "(they live in its Assets folder). Pick an environment to see only its own assets.")
+                              "(they live in its folder). Pick an environment to see only its own assets.")
         self.f_status.setToolTip(f"Show {what} with this overall status.")
         self.f_task.setToolTip(f"Pick a task, then a task status, to find e.g. every {what[:-1]} whose "
                                "texturing is in Review.")
@@ -312,7 +332,7 @@ class Browser(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         pill = PillDelegate(self.table)
         for i, c in enumerate(self.model.cols):
-            if c in TASK_COLS or c == "Status":
+            if c in TASK_COLS or c in ("Status", "Unreal"):
                 self.table.setItemDelegateForColumn(i, pill)
         self.table.setColumnWidth(0, 220)
         thumbs.changed.connect(self.grid.viewport().update)

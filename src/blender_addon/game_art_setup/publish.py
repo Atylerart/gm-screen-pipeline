@@ -1,77 +1,131 @@
-"""Publish from Blender, and which file linked assets come from.
+"""Publish from Blender: save, export the open asset file into its Export folder (here, on Blender's main thread),
+then hand it to gms_core.publish (record, activity, Unreal import) in a worker thread.
 
-Publish: save, export the open work file into a staging folder (here, on Blender's main thread), then hand it to
-gms_core.publish (validation result, swap into Publish/<TASK>, Unreal update) in a worker thread.
-
-Linked assets (layouts, the asset library): saved files always point at publishes. While Live update UE is on, the
-open file shows work files instead: the links are switched after loading and switched back around each save."""
+<Asset>.blend publishes the mesh: the EXPORT_ collection's Low meshes, or, while Low is still empty, the Blockout
+collection as a placeholder under the same name (Unreal gets SM_<Asset> right away; the finished mesh later
+reimports over it, so level placements keep working). Animations/<Asset>_Anim.blend publishes one FBX per action.
+<Env>.blend has no Publish: its level is synced with Unreal (Sync Level)."""
 import os
-import shutil
 
 import bpy
-from bpy.app.handlers import persistent
 from bpy.props import StringProperty
 
-from .common import (current_entity, current_task, forget_current, log, notify, project_root, props_dialog,
-                     redraw, run_async, user_name)
-from .export import export_actions_to, export_mesh_to, mesh_checks, the_armature
-from .gms_core import layout, live, model, publish
-from .gms_core.publish import STAGING_PREFIX
-from .scene import find_export_collection
+from .common import (COLL_BLOCKOUT, current_entity, forget_current, log, notify, project_root, props_dialog, redraw,
+                     run_async, user_name)
+from .export import COLLISION_RE, export_actions_to, export_mesh_to, mesh_checks, the_armature
+from .gms_core import layout, model, publish
+from .scene import configure_exporter, find_export_collection
+
+PLACEHOLDER_COLL = "GMS_Placeholder_Export"
+
 
 # ---------------------------------------------------------------------------
-# Export of the open file into a staging folder (also used by background jobs)
+# What the open file publishes
 # ---------------------------------------------------------------------------
-def link_problems():
-    """Warnings for linked files: missing, or a work file instead of a publish."""
-    out = []
-    for lib in bpy.data.libraries:
-        p = os.path.abspath(bpy.path.abspath(lib.filepath))
-        if not os.path.isfile(p):
-            out.append(f"Missing linked file: {lib.filepath}")
-        elif _work_task(p):
-            out.append(f"Links a work file instead of a publish: {os.path.basename(p)}")
-    return out
+def current_part():
+    """(asset_dir, part) the open file publishes: ("…", "mesh") for <Asset>.blend, "anims" for the animation file;
+    (None, "") otherwise."""
+    if not bpy.data.filepath:
+        return None, ""
+    ed, tasks = model.file_tasks(bpy.data.filepath)
+    if not ed or model.entity_kind(ed) != "asset" or not tasks:
+        return None, ""
+    part = publish.part_of(tasks[0])
+    return (ed, part) if part in ("mesh", "anims") else (None, "")
 
 
-def export_open_file(entity_dir, task, out_dir):
-    """Write the publish files of the open work file into out_dir.
-    Returns {"files": [(name, path, role)], "validation": {"errors", "warnings"}, "source"}."""
+def _meshes(coll):
+    return [o for o in coll.all_objects if o.type == "MESH" and not COLLISION_RE.match(o.name)] if coll else []
+
+
+def low_meshes():
+    return _meshes(find_export_collection())
+
+
+def blockout_meshes():
+    return _meshes(bpy.data.collections.get(COLL_BLOCKOUT))
+
+
+def will_be_placeholder():
+    """True when Publish would send the blockout (Low is empty, Blockout has meshes)."""
+    return not low_meshes() and bool(blockout_meshes())
+
+
+def bounds(objs):
+    """World-space bounding box {"min", "max"} of objects (metres), or None."""
+    from mathutils import Vector
+    pts = [o.matrix_world @ Vector(c) for o in objs for c in o.bound_box]
+    if not pts:
+        return None
+    return {"min": [round(min(p[i] for p in pts), 4) for i in range(3)],
+            "max": [round(max(p[i] for p in pts), 4) for i in range(3)]}
+
+
+def _export_placeholder(name, mesh_type, out_path):
+    """Export the Blockout meshes as <engine name>.fbx with the pipeline's exporter settings."""
+    old = bpy.data.collections.get(PLACEHOLDER_COLL)
+    if old is not None:
+        bpy.data.collections.remove(old)
+    tmp = bpy.data.collections.new(PLACEHOLDER_COLL)
+    bpy.context.scene.collection.children.link(tmp)
+    try:
+        for o in blockout_meshes():
+            tmp.objects.link(o)
+        configure_exporter(tmp, model.engine_asset_name(name, mesh_type))
+        return export_mesh_to(tmp, out_path)
+    finally:
+        bpy.data.collections.remove(tmp)
+
+
+def export_open_file(asset_dir, part, out_dir):
+    """Write the open file's publish into out_dir (the asset's Export folder).
+    Returns {"files": [paths], "validation": {"errors", "warnings"}, "source", "placeholder", "bounds"}."""
     errors, warnings, files = [], [], []
-    name = model.entity_name(entity_dir)
-    kind = model.entity_kind(entity_dir)
+    data = model.entity_data(asset_dir)
+    name = model.entity_name(asset_dir, data)
+    mesh_type = data.get("mesh_type", "static").upper()
+    placeholder, box = False, None
     os.makedirs(out_dir, exist_ok=True)
-    if kind == "asset" and task in ("MDL", "RIG"):
+    if part == "mesh":
         coll = find_export_collection()
-        if coll is None:
-            errors.append("This file has no EXPORT_ collection.")
-        else:
-            e, w = mesh_checks(coll, coll.name.startswith("EXPORT_SK_"))
+        engine = model.engine_asset_name(name, mesh_type)
+        out_path = os.path.join(out_dir, engine + ".fbx")
+        low = low_meshes()
+        if coll is not None and low:
+            e, w = mesh_checks(coll, mesh_type == "SKELETAL")
             errors += e
             warnings += w
             if not errors:
-                out = export_mesh_to(coll, os.path.join(out_dir, coll.name[len("EXPORT_"):] + ".fbx"))
-                if out:
-                    files.append((os.path.basename(out), out, "mesh"))
+                if export_mesh_to(coll, out_path):
+                    files.append(out_path)
                 else:
                     errors.append("The FBX exporter wrote no file.")
-    elif kind == "asset" and task == "ANIM":
+            box = bounds(low)
+        elif blockout_meshes():
+            if mesh_type == "SKELETAL":
+                errors.append("The Low collection is empty. Skeletal assets publish their finished, rigged mesh "
+                              "(a blockout placeholder only works for static meshes).")
+            else:
+                placeholder = True
+                box = bounds(blockout_meshes())
+                if _export_placeholder(name, mesh_type, out_path):
+                    files.append(out_path)
+                else:
+                    errors.append("The FBX exporter wrote no file.")
+        else:
+            errors.append("Nothing to publish: the Low and Blockout collections have no mesh.")
+    elif part == "anims":
         arm = the_armature(bpy.context)
         if arm is None:
             errors.append("The Animation file needs exactly one armature.")
         else:
-            anims = export_actions_to(bpy.context, arm, name, os.path.join(out_dir, "Anim"))
-            if not anims:
+            files += export_actions_to(bpy.context, arm, name, os.path.join(out_dir, layout.ANIM_EXPORT_DIR))
+            if not files:
                 errors.append("There are no actions to publish.")
-            files += [("Anim/" + os.path.basename(p), p, "anim") for p in anims]
-    warnings += link_problems()
-    if not errors:
-        blend = os.path.join(out_dir, f"{os.path.splitext(os.path.basename(bpy.data.filepath))[0]}.blend")
-        with keep_publish_links():
-            bpy.ops.wm.save_as_mainfile(filepath=blend, copy=True, relative_remap=True, compress=True,
-                                        check_existing=False)
-        files.insert(0, (os.path.basename(blend), blend, "blend"))
-    return {"files": files, "validation": {"errors": errors, "warnings": warnings}, "source": bpy.data.filepath}
+    else:
+        errors.append("This file has nothing to publish.")
+    return {"files": files, "validation": {"errors": errors, "warnings": warnings}, "source": bpy.data.filepath,
+            "placeholder": placeholder, "bounds": box}
 
 
 # ---------------------------------------------------------------------------
@@ -81,8 +135,9 @@ _busy = set()
 
 
 class GAS_OT_publish(bpy.types.Operator):
-    """Publish this task: save, check and export it, and make it the shared version that layouts, the asset
-    library and Unreal use. Problems that would break Unreal stop the publish; smaller ones are listed"""
+    """Publish: save, check and export this file into the asset's Export folder, and import it into your Unreal.
+    While the Low collection is empty, the Blockout goes to Unreal as a placeholder under the final name.
+    Check the Export folder in to share it"""
     bl_idname = "gameart.publish"
     bl_label = "Publish"
 
@@ -90,42 +145,39 @@ class GAS_OT_publish(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(bpy.data.filepath) and bool(current_task())
+        return bool(current_part()[1])
 
     def invoke(self, context, event):
-        return props_dialog(context, self, 420, f"Publish {current_task()}", "Publish")
+        _d, part = current_part()
+        title = "Publish placeholder (Blockout)" if part == "mesh" and will_be_placeholder() else \
+            f"Publish {publish.PART_LABEL.get(part, '').lower()}"
+        return props_dialog(context, self, 420, title, "Publish")
 
     def execute(self, context):
-        entity_dir, _ = current_entity()
-        task = current_task()
+        asset_dir, part = current_part()
         root = project_root()
-        if not entity_dir or not task or not root:
-            self.report({"ERROR"}, "Open a task's work file first")
+        if not asset_dir or not root:
+            self.report({"ERROR"}, "Open an asset's Blender file first")
             return {"CANCELLED"}
-        if (entity_dir, task) in _busy:
-            self.report({"WARNING"}, "This task is already publishing")
+        if (asset_dir, part) in _busy:
+            self.report({"WARNING"}, "This asset is already publishing")
             return {"CANCELLED"}
         if bpy.data.is_dirty:
             bpy.ops.wm.save_mainfile()
-        staging = publish.staging_dir(entity_dir, task)
         try:
-            out = export_open_file(entity_dir, task, staging)
+            out = export_open_file(asset_dir, part, model.export_dir(asset_dir))
         except Exception as e:  # noqa: BLE001
-            shutil.rmtree(staging, ignore_errors=True)
             self.report({"ERROR"}, f"Export failed: {e}")
             return {"CANCELLED"}
-        _busy.add((entity_dir, task))
+        _busy.add((asset_dir, part))
         comment, user = self.comment, user_name(root)
-        label = f"{model.entity_name(entity_dir)} {model.TASK_LABELS.get(task, task)}"
+        label = f"{model.entity_name(asset_dir)} {publish.PART_LABEL[part].lower()}"
 
         def work():
-            try:
-                return publish.publish_task(root, entity_dir, task, comment, user, exporter=lambda *_a: out, log=log)
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
+            return publish.publish(root, asset_dir, part, comment, user, exporter=lambda *_a: out, log=log)
 
         def done(res, err):
-            _busy.discard((entity_dir, task))
+            _busy.discard((asset_dir, part))
             forget_current()
             redraw()
             if err is not None:
@@ -141,120 +193,17 @@ class GAS_OT_publish(bpy.types.Operator):
         return {"FINISHED"}
 
 
-def publishing(entity_dir, task):
-    return (entity_dir, task) in _busy
+def publishing(asset_dir, part):
+    return (asset_dir, part) in _busy
 
 
-# ---------------------------------------------------------------------------
-# Linked assets: publish <-> work file
-# ---------------------------------------------------------------------------
-LINK_TASKS = ("MDL", "RIG")
-
-
-def _work_task(path):
-    """(entity_dir, task) when path is an asset's MDL / RIG work file, else None."""
-    ed, task = model.task_of_path(path)
-    return (ed, task) if ed and task in LINK_TASKS and model.entity_kind(ed) == "asset" else None
-
-
-def _publish_task(path):
-    """(entity_dir, task) when path is the .blend of an MDL / RIG publish, else None."""
-    if not publish.is_publish_path(path) or STAGING_PREFIX in path:
-        return None
-    ed = model.find_entity_dir(path)
-    parts = os.path.relpath(path, ed).replace("\\", "/").split("/")
-    if len(parts) == 3 and parts[0] == layout.for_path(ed).publish and parts[1] in LINK_TASKS:
-        return ed, parts[1]
-    return None
-
-
-def _lib_path(lib):
-    return os.path.abspath(bpy.path.abspath(lib.filepath))
-
-
-def _set_lib(lib, path, reload):
-    lib.filepath = bpy.path.relpath(path) if bpy.data.filepath else path
-    if reload:
-        try:
-            lib.reload()
-        except Exception as e:  # noqa: BLE001
-            log(f"Could not reload {path}: {e}")
-
-
-def swap_links(live_on, reload=True):
-    """Point linked MDL / RIG files at work files (live_on) or at publishes. Returns how many changed."""
-    n = 0
-    for lib in list(bpy.data.libraries):
-        p = _lib_path(lib)
-        if live_on:
-            hit = _publish_task(p)
-            target = model.existing_work_file(*hit) if hit else ""
-        else:
-            hit = _work_task(p)
-            target = publish.published_file(hit[0], hit[1], "blend") if hit else ""
-            if target and lib.get("gas_live_from"):
-                del lib["gas_live_from"]
-        if target and os.path.normcase(target) != os.path.normcase(p):
-            if live_on:
-                lib["gas_live_from"] = p
-            _set_lib(lib, target, reload)
-            n += 1
-    return n
-
-
-class keep_publish_links:
-    """Context manager: the file is written with publish links even while Live shows work files."""
-
-    def __enter__(self):
-        self.swapped = []
-        for lib in bpy.data.libraries:
-            src = lib.get("gas_live_from")
-            if src and os.path.isfile(src):
-                self.swapped.append((lib, _lib_path(lib)))
-                lib.filepath = bpy.path.relpath(src) if bpy.data.filepath else src
-        return self
-
-    def __exit__(self, *exc):
-        for lib, p in self.swapped:
-            lib.filepath = bpy.path.relpath(p) if bpy.data.filepath else p
-        return False
-
-
-_save_ctx = []
-
-
-@persistent
-def on_save_pre(*_a):
-    ctx = keep_publish_links()
-    ctx.__enter__()
-    _save_ctx.append(ctx)
-
-
-@persistent
-def on_save_post(*_a):
-    while _save_ctx:
-        _save_ctx.pop().__exit__(None, None, None)
-
-
-@persistent
-def on_load_post(*_a):
-    if live.enabled() and bpy.data.libraries:
-        n = swap_links(True)
-        if n:
-            log(f"Live update UE: {n} linked asset(s) show work files")
-
-
-def register():
-    bpy.app.handlers.save_pre.append(on_save_pre)
-    bpy.app.handlers.save_post.append(on_save_post)
-    bpy.app.handlers.load_post.append(on_load_post)
-
-
-def unregister():
-    for lst, fn in ((bpy.app.handlers.save_pre, on_save_pre), (bpy.app.handlers.save_post, on_save_post),
-                    (bpy.app.handlers.load_post, on_load_post)):
-        if fn in lst:
-            lst.remove(fn)
+def status_of_open_file():
+    """(state, tooltip) of the open file's publish, or ("", "")."""
+    asset_dir, part = current_part()
+    if not part:
+        return "", ""
+    _d, data = current_entity()
+    return publish.status(asset_dir, part, data), publish.status_tip(asset_dir, part, data)
 
 
 classes = (GAS_OT_publish,)

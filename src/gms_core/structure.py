@@ -1,7 +1,7 @@
 """Check structure: compare the project's folders with Unreal's Content and list every mismatch, with the fix.
 
 Unreal must mirror Explorer (see ue_paths): every asset's meshes, materials, textures, animations and Blueprints in
-<content root>/<its folder on disk>, every environment's level in <content root>/<its folder>/<Env>. This module is
+<content root>/<its folder on disk>, every environment's level in <content root>/Maps/<Env>/<Env>. This module is
 pure: the Unreal half lists the Content (gms_bridge.content.scan) and applies the moves (content.move), which keep
 references and clean up redirectors.
 
@@ -144,7 +144,7 @@ def check(root, ue_items, disk_files=None):
         if not any(it["cls"] in MESH_CLASSES for it in mine) and _has_publish(e["dir"]):
             issues.append({"code": "not_in_ue", "entity": e["dir"], "moves": [], "fixup": [], "action": "update_unreal",
                            "title": f"{e['name']}: published, but not in Unreal",
-                           "detail": f"No {e['engine_name']} in Unreal. Fix sends the publish to Unreal."})
+                           "detail": f"No {e['engine_name']} in Unreal. Fix imports it from the Export folder."})
     levels = [it for it in items if it["cls"] == "World"]
     for e in envs:
         want = e["level"]
@@ -152,12 +152,13 @@ def check(root, ue_items, disk_files=None):
             continue
         hits = [it for it in levels if compact(key(it["name"])) == compact(key(e["name"]))]
         if len(hits) == 1:
-            m = [hits[0]["path"], e["ue_dir"], e["name"]]
+            m = [hits[0]["path"], want.rsplit("/", 1)[0], e["name"]]
             issues.append({"code": "level", "entity": e["dir"], "moves": [m], "fixup": [], "action": "",
                            "title": f"{e['name']}: level is at {hits[0]['path']}",
                            "detail": f"Fix moves it to {want} (actors and references kept)."})
     # Unreal content in the mirrored folders with no asset / environment on disk
-    mirrored = [cr + "/" + layout.load(root).assets, cr + "/" + layout.load(root).environments]
+    lay = layout.load(root)
+    mirrored = [cr + "/" + lay[r] for r in layout.ENTITY_ROOT_ROLES]
     known = [e["ue_dir"] for e in exp]
     stray = {}
     for it in items:
@@ -197,8 +198,7 @@ def _inside_other(folder, own_ue_dir, exp):
 
 
 def _has_publish(entity_dir):
-    data = model.entity_data(entity_dir)
-    return any((v or {}).get("version") for k, v in (data.get("publish") or {}).items() if k in model.UE_TASKS)
+    return bool((model.entity_data(entity_dir).get("publish") or {}).get("mesh"))
 
 
 def fix_payload(issues):

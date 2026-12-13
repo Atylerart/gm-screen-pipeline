@@ -4,15 +4,14 @@ Installed by GM's Screen (and by Blender's Send to Painter) into
     Documents/Adobe/Adobe Substance 3D Painter/python/startup/pipeline_bridge.py
 with the shared gms_core package in python/modules.
 
-- Blender's Send to Painter writes TEX/.pipeline/painter_job.json and calls run_job() through remote scripting
+- Blender's Send to Painter writes <asset>/.pipeline/painter_job.json and calls run_job() through remote scripting
   (Painter running) or starts Painter with PIPELINE_PAINTER_JOB=<job>, picked up by start_plugin().
 - run_job(): new project from <Asset>_low.fbx (DirectX normals, per-fragment tangents, texture size from asset.json),
-  high-poly bake matched by _low / _high names, saved as TEX/<Asset>.spp. An existing .spp is opened, its mesh
+  high-poly bake matched by _low / _high names, saved as <asset>/<Asset>.spp. An existing .spp is opened, its mesh
   reloaded (strokes kept) and baked again. A job with "mode": "open" (Unreal's Edit in Substance) only opens it.
-- Each save exports T_<Set>_BC / _N / _ORM (+ _E) to <asset>/.local/Textures (Blender reloads them live) and, while
-  Live update UE is on, sends them to this person's open Unreal.
-- File menu: GM's Screen: Export Textures, Publish Textures (the shared version Unreal and the team use), and the
-  Live update UE switch (the same switch as in Blender and GM's Screen).
+- Each save exports T_<Set>_BC / _N / _ORM (+ _E) to <asset>/.local/Textures (Blender's preview reloads them).
+- File menu: GM's Screen: Export Textures, Publish Textures (into the asset's Export folder and your Unreal; check
+  Export in to share it).
 
 Painter locks the project while its save events run (ProjectError "The project is locked" if a handler touches it),
 so handlers only schedule work (_later), retried every 0.5 s for up to 30 s.
@@ -43,11 +42,11 @@ except ImportError:  # older Painter builds
     from PySide2 import QtCore, QtGui, QtWidgets
     QAction = QtWidgets.QAction
 
-try:        # GM's Screen's shared package (python/modules/gms_core): Publish, Live update UE, asset.json
-    from gms_core import live, model, publish
+try:        # GM's Screen's shared package (python/modules/gms_core): Publish, asset.json
+    from gms_core import model, publish
     from gms_core import project as gproject
 except Exception:  # noqa: BLE001  (plugin copied without GM's Screen: export only)
-    live = model = publish = gproject = None
+    model = publish = gproject = None
 
 PLUGIN_VERSION = "2.0.0"
 CHANNEL = "GM's Screen"
@@ -79,7 +78,7 @@ def _read_job(path):
 
 
 def _job_for_open_project():
-    """Find the job file next to the open .spp (TEX/.pipeline/painter_job.json)."""
+    """Find the job file next to the open .spp (<asset>/.pipeline/painter_job.json)."""
     try:
         spp = project.file_path()
     except Exception:
@@ -316,7 +315,7 @@ def _has_emissive(ts):
         return False
 
 
-def export_textures(job=None, push=True):
+def export_textures(job=None):
     job = job or _job_for_open_project() or _state.get("job")
     if not project.is_open():
         _warn("No project open")
@@ -356,8 +355,6 @@ def export_textures(job=None, push=True):
         _warn(f"Could not write {stamp}: {e}")
     _info(f"Exported {len(files)} texture(s) to {job['export_dir']}")
     _update_asset_json(job)
-    if push:
-        _push_textures(job)
 
 
 def _asset_dir(job):
@@ -391,35 +388,6 @@ def _in_thread(work, done, poll_ms=500):
     return th
 
 
-def _push_textures(job):
-    """Live update UE: reimport the exported textures into this person's open Unreal Editor."""
-    if live is None or not live.enabled():
-        return
-    asset_dir, root = _asset_dir(job), _root(job)
-    if not asset_dir or not root or not gproject.roundtrip_prefs(root).get("auto_push_textures", True):
-        return
-    if _state.get("pushing"):
-        _state["push_again"] = True
-        return
-    _state["pushing"] = True
-    lines = []
-
-    def done(res, err):
-        _state["pushing"] = False
-        res = res or {}
-        if err is not None:
-            _warn(f"Sending textures to Unreal failed: {err}")
-        elif res.get("silent"):
-            _info("Unreal isn't open: textures not sent")
-        elif res.get("ok"):
-            _info("Textures updated in your Unreal")
-        else:
-            _warn(f"Sending textures to Unreal failed: {res.get('error')}")
-        if _state.pop("push_again", False):
-            _push_textures(job)
-    _in_thread(lambda: live.push_work(root, asset_dir, ("textures",), log=lines.append, quiet=True), done)
-
-
 def _update_asset_json(job):
     """TEX task: file = the .spp, Not Started / Ready -> In Progress."""
     asset_dir = _asset_dir(job)
@@ -440,7 +408,7 @@ def _tex_status(asset_dir):
 # Publish (File > GM's Screen: Publish Textures)
 # ---------------------------------------------------------------------------
 def publish_textures():
-    """Export, then publish the textures (validation, Publish/TEX, Unreal update)."""
+    """Export, then publish the textures (validation, the asset's Export folder, Unreal import)."""
     job = _job_for_open_project()
     if not job or publish is None:
         _message("This project isn't a pipeline project, or GM's Screen isn't installed.\n"
@@ -456,7 +424,7 @@ def publish_textures():
     def go():
         if project.needs_saving():
             project.save(project.ProjectSaveMode.Incremental)
-        export_textures(job, push=False)
+        export_textures(job)
         asset_dir, root = _asset_dir(job), _root(job)
         _state["publishing"] = True
         _info("Publishing textures…")
@@ -471,24 +439,6 @@ def publish_textures():
                 _message(res["message"] + (f"\n{res['unreal']}" if res.get("unreal") else ""))
         _in_thread(lambda: publish.publish_task(root, asset_dir, "TEX", comment, log=_info), done)
     _later(go, "Publish")
-
-
-def _toggle_live(on):
-    if live is None:
-        return
-
-    def done(msg, err):
-        _message(str(err) if err is not None else msg)
-        _sync_live_action()
-    _in_thread(lambda: live.set_enabled(on, log=_info), done)
-
-
-def _sync_live_action():
-    a = _state.get("live_action")
-    if a is not None and live is not None:
-        a.blockSignals(True)
-        a.setChecked(live.enabled())
-        a.blockSignals(False)
 
 
 def _on_saved(_e):
@@ -535,9 +485,6 @@ def start_plugin():
             return None
     add("GM's Screen: Export Textures", lambda: _later(export_textures, "Export textures"))
     add("GM's Screen: Publish Textures", publish_textures)
-    if live is not None:
-        _state["live_action"] = add("GM's Screen: Live update UE", _toggle_live, checkable=True)
-        _sync_live_action()
     job_path = os.environ.pop(JOB_ENV, "")
     if job_path:
         QtCore.QTimer.singleShot(2000, lambda: run_job(job_path))

@@ -8,13 +8,13 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 
-from .common import (COLL_BLOCKOUT, COLL_REF, STATUS_ITEMS, current_asset, current_env, current_entity, current_task,
+from .common import (COLL_BLOCKOUT, COLL_LOW, COLL_REF, STATUS_ITEMS, current_asset, current_env, current_entity, current_task,
                      forget_current, load_last_root, log, project_root, props_dialog, same_file, save_last_root,
                      set_task, user_name)
-from .gms_core import layout, live, model, project
-from .gms_core.util import detached_kwargs
-from .scene import (add_scale_reference, clear_startup_objects, configure_exporter, ensure_collection,
-                    export_collection_name, link_blockout_guide, load_reference_images, set_units,
+from .gms_core import layout, model, project
+from .gms_core.util import detached_kwargs, rel
+from .scene import (add_scale_reference, clear_startup_objects, ensure_collection,
+                    export_collection_name, load_reference_images, set_units,
                     set_view_transform, setup_env_scene, setup_model_scene)
 
 CHUNK = 4 * 1024 * 1024
@@ -309,13 +309,13 @@ TEXTURE_SIZE_ITEMS = [(str(s), f"{s} px", "") for s in model.TEXTURE_SIZES]
 
 
 class GAS_OT_new_asset(bpy.types.Operator):
-    """Create a game asset: its folders, asset.json and (for meshes) the Modeling file from the open scene"""
+    """Create a game asset: its folders, asset.json and (for meshes) its <Asset>.blend from the open scene"""
     bl_idname = "gameart.new_asset"
     bl_label = "New Asset"
 
     dest: EnumProperty(name="Where", default="SHARED", items=[
-        ("SHARED", "Shared asset", "Reusable asset under Assets/<Category>, usable in any environment"),
-        ("ENV", "Only in one environment", "Asset that belongs to one environment: <Env>/Assets/<Asset>"),
+        ("SHARED", "Shared asset", "Reusable asset under Props / Characters / Materials, usable in any environment"),
+        ("ENV", "Only in one environment", "Asset that belongs to one environment: Environments/<Env>/<Asset>"),
     ])
     env: EnumProperty(name="Environment", items=env_items, description="The environment this asset belongs to")
     category: EnumProperty(name="Category", items=category_items, default=3,
@@ -412,7 +412,7 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
         box.label(text="with " + ", ".join(model.asset_folders(root, self.category, self.mesh_type)))
         box.label(text=f"Write {model.ASSET_JSON} ({cat[1]}, {self.mesh_type.lower()})")
         if cat[4]:
-            box.label(text="Save the open scene as " + model.task_file(self.asset_dir, "MDL", self.asset_name))
+            box.label(text="Save the open scene as " + model.asset_file(self.asset_dir, self.asset_name))
             box.label(text=f"Unreal name: {model.engine_asset_name(self.asset_name, self.mesh_type)}")
         refs = ref_files(self.ref_source)
         if refs:
@@ -438,9 +438,11 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
             ref = setup_model_scene(self.asset_name, self.mesh_type)
             context.scene["gas_ref_height"] = self.approx_height
             scale_ref = add_scale_reference(ref)
-            blend = model.task_file(asset_dir, "MDL", self.asset_name)
+            blend = model.asset_file(asset_dir, self.asset_name)
             bpy.ops.wm.save_as_mainfile(filepath=blend, check_existing=False)
             set_task(asset_dir, "MDL", "wip", blend)
+            if self.mesh_type == "SKELETAL":
+                set_task(asset_dir, "RIG", None, blend)
             self.report({"INFO"}, f"Saved {os.path.basename(blend)} (scale reference: {scale_ref})")
         else:
             self.report({"INFO"}, f"Created the {cat[1]} asset {self.asset_name}")
@@ -490,7 +492,7 @@ class GAS_OT_new_env(bpy.types.Operator):
             env_dir = model.env_dir_for(wm.gas_root, name)
             box = col.box()
             box.label(text=f"Make: {env_dir}")
-            box.label(text="Save the open scene as " + model.env_task_file(env_dir, "BLOCKOUT", name))
+            box.label(text="Save the open scene as " + model.env_file(env_dir, name))
             box.label(text="Tasks: " + ", ".join(t[1] for t in model.ENV_TASKS))
         if not bpy.data.filepath:
             col.prop(self, "clear_startup")
@@ -508,8 +510,8 @@ class GAS_OT_new_env(bpy.types.Operator):
             return {"CANCELLED"}
         if self.clear_startup and not bpy.data.filepath:
             clear_startup_objects(context.scene)
-        setup_env_scene(context, name, "BLOCKOUT")
-        blockout = model.env_task_file(env_dir, "BLOCKOUT", name)
+        setup_env_scene(context, name)
+        blockout = model.env_file(env_dir, name)
         bpy.ops.wm.save_as_mainfile(filepath=blockout, check_existing=False)
         set_task(env_dir, "BLOCKOUT", "wip", blockout)
         forget_current()
@@ -529,8 +531,9 @@ def _save_open_file():
 
 
 class GAS_OT_task_file(bpy.types.Operator):
-    """Open this task's work file, or make it if it doesn't exist yet (Rigging starts as a copy of the Modeling file,
-    Animation links the rig, Layout shows the Blockout as a guide). Saves the open file first"""
+    """Open this task's work file, or make it if it doesn't exist yet (Modeling and Rigging share <Asset>.blend;
+    the Animation file links the rig from it; an environment's Blockout and Layout share <Env>.blend). Saves the
+    open file first"""
     bl_idname = "gameart.task_file"
     bl_label = "Open Task File"
 
@@ -555,26 +558,19 @@ class GAS_OT_task_file(bpy.types.Operator):
             return {"FINISHED"}
         os.makedirs(os.path.dirname(target), exist_ok=True)
         if model.entity_kind(entity_dir) == "environment":
-            _pending.update(what="ENV", task=self.task, name=name, entity_dir=entity_dir, target=target,
-                            blockout=model.existing_work_file(entity_dir, "BLOCKOUT"))
+            _pending.update(what="ENV", task=self.task, name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
-        elif self.task == "RIG":
-            src = model.existing_work_file(entity_dir, "MDL")
-            if not src:
-                self.report({"ERROR"}, "Make the Modeling file first: the rig starts from it")
-                return {"CANCELLED"}
-            shutil.copy2(src, target)
-            _pending.update(what="RIG", name=name, entity_dir=entity_dir)
-            bpy.ops.wm.open_mainfile(filepath=target)
         elif self.task == "ANIM":
-            rig = model.existing_work_file(entity_dir, "RIG")
+            rig = model.existing_work_file(entity_dir, "MDL")
             if not rig:
-                self.report({"ERROR"}, "Make the Rigging file first: animation links the rig")
+                self.report({"ERROR"}, f"Make {os.path.basename(model.asset_file(entity_dir))} first: animation "
+                                       "links the rig from it")
                 return {"CANCELLED"}
             _pending.update(what="ANIM", name=name, entity_dir=entity_dir, rig=rig, target=target)
             bpy.ops.wm.read_homefile(use_empty=True)
         else:
-            self.report({"ERROR"}, f"Make the {model.TASK_LABELS.get(self.task, self.task)} file with New Asset")
+            self.report({"ERROR"}, f"Make {os.path.basename(target)} with New Asset (or Create Blender File in "
+                                   "GM's Screen)")
             return {"CANCELLED"}
         return {"FINISHED"}
 
@@ -586,7 +582,7 @@ def on_load_post(*_args):
     if not job:
         return
     try:
-        {"RIG": _finish_rig, "ANIM": _finish_anim, "ENV": _finish_env}[job["what"]](job)
+        {"ANIM": _finish_anim, "ENV": _finish_env}[job["what"]](job)
     except Exception as e:  # noqa: BLE001  (the file is open either way)
         log(f"Setting up the new file failed: {e}")
     forget_current()
@@ -594,24 +590,9 @@ def on_load_post(*_args):
 
 def _finish_env(job):
     clear_startup_objects(bpy.context.scene)
-    setup_env_scene(bpy.context, job["name"], job["task"], job.get("blockout", ""))
+    setup_env_scene(bpy.context, job["name"])
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], job["task"], "wip", job["target"])
-
-
-def _finish_rig(job):
-    name = job["name"]
-    old = bpy.data.collections.get(export_collection_name(name, "STATIC"))
-    if old:
-        old.name = export_collection_name(name, "SKELETAL")
-    coll = bpy.data.collections.get(export_collection_name(name, "SKELETAL"))
-    if coll is None:
-        setup_model_scene(name, "SKELETAL")
-        coll = bpy.data.collections.get(export_collection_name(name, "SKELETAL"))
-    ensure_collection("Rig", coll)
-    configure_exporter(coll, model.engine_asset_name(name, "SKELETAL"))
-    bpy.ops.wm.save_mainfile()
-    set_task(job["entity_dir"], "RIG", "wip", bpy.data.filepath)
 
 
 def _finish_anim(job):
@@ -635,29 +616,6 @@ def _finish_anim(job):
     set_task(job["entity_dir"], "ANIM", "wip", job["target"])
 
 
-class GAS_OT_blockout_guide(bpy.types.Operator):
-    """Show the environment's Blockout file in this Layout as a wireframe guide (or reload it)"""
-    bl_idname = "gameart.blockout_guide"
-    bl_label = "Blockout Guide"
-
-    def execute(self, context):
-        env_dir, _ = current_env()
-        blockout = model.existing_work_file(env_dir, "BLOCKOUT") if env_dir else ""
-        if not blockout:
-            self.report({"ERROR"}, "This environment has no Blockout file yet")
-            return {"CANCELLED"}
-        for lib in bpy.data.libraries:
-            if same_file(bpy.path.abspath(lib.filepath), blockout):
-                lib.reload()
-                self.report({"INFO"}, "Blockout guide reloaded")
-                return {"FINISHED"}
-        if link_blockout_guide(blockout):
-            self.report({"INFO"}, f"Linked {os.path.basename(blockout)} as the guide")
-            return {"FINISHED"}
-        self.report({"ERROR"}, f"No {COLL_BLOCKOUT} collection in {os.path.basename(blockout)}")
-        return {"CANCELLED"}
-
-
 # ---------------------------------------------------------------------------
 # Link Asset (layouts)
 # ---------------------------------------------------------------------------
@@ -678,9 +636,44 @@ def library_asset_items(self, context):
     return sorted(items, key=lambda i: i[1].lower()) or [("", "(no mesh assets found)", "")]
 
 
+def placed_collection(src, name, mesh_type):
+    """(collection name, is_placeholder) to link from an asset's Blender file: its EXPORT_ collection, or the
+    Blockout collection while Low is still empty (the same rule Publish uses for Unreal's placeholder)."""
+    exp = export_collection_name(name, mesh_type.upper())
+    with bpy.data.libraries.load(src, link=False) as (data_from, _data_to):
+        colls = list(data_from.collections)
+    if exp not in colls:
+        exp = next((c for c in colls if c.startswith("EXPORT_")), None)
+    if COLL_BLOCKOUT in colls and asset_low_empty(src):
+        return COLL_BLOCKOUT, True
+    return exp, False
+
+
+def asset_low_empty(src):
+    """True when the asset file's Low collection has no mesh (read from the file's own asset.json record)."""
+    d = model.find_asset_dir(src)
+    pub = (model.entity_data(d).get("publish") or {}).get("mesh") or {} if d else {}
+    if pub:
+        return bool(pub.get("placeholder"))
+    return not os.path.isfile(src) or _low_count(src) == 0
+
+
+def _low_count(src):
+    try:
+        with bpy.data.libraries.load(src, link=False) as (data_from, data_to):
+            data_to.collections = [COLL_LOW] if COLL_LOW in data_from.collections else []
+        coll = data_to.collections[0] if data_to.collections else None
+        n = len([o for o in coll.all_objects if o.type == "MESH"]) if coll else 0
+        if coll:
+            bpy.data.collections.remove(coll)
+        return n
+    except Exception:  # noqa: BLE001
+        return 1
+
+
 class GAS_OT_link_asset(bpy.types.Operator):
-    """Place an asset at the 3D cursor, linked from its publish (from its work file while Live update UE is on).
-    Linked = it updates when the asset is published again"""
+    """Place an asset at the 3D cursor, linked from its Blender file (its blockout while the finished mesh isn't
+    there yet). Linked = it updates when the asset file changes"""
     bl_idname = "gameart.link_asset"
     bl_label = "Link Asset"
     bl_property = "asset"
@@ -696,28 +689,25 @@ class GAS_OT_link_asset(bpy.types.Operator):
             return {"CANCELLED"}
         data = model.entity_data(self.asset)
         name = data.get("name", os.path.basename(self.asset))
-        src, published = live.link_source(self.asset)
+        src = model.existing_work_file(self.asset, "MDL")
         if not src:
-            self.report({"ERROR"}, f"{name} has no Modeling file yet")
+            self.report({"ERROR"}, f"{name} has no Blender file yet")
             return {"CANCELLED"}
-        coll_name = export_collection_name(name, data.get("mesh_type", "static").upper())
+        coll_name, placeholder = placed_collection(src, name, data.get("mesh_type", "static"))
         with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
-            if coll_name not in data_from.collections:
-                coll_name = next((c for c in data_from.collections if c.startswith("EXPORT_")), None)
-            data_to.collections = [coll_name] if coll_name else []
+            data_to.collections = [coll_name] if coll_name in data_from.collections else []
         if not data_to.collections or data_to.collections[0] is None:
-            self.report({"ERROR"}, f"No EXPORT_ collection in {os.path.basename(src)}")
+            self.report({"ERROR"}, f"No EXPORT_ or Blockout collection in {os.path.basename(src)}")
             return {"CANCELLED"}
         inst = bpy.data.objects.new(name, None)
         inst.instance_type = "COLLECTION"
         inst.instance_collection = data_to.collections[0]
         inst.location = context.scene.cursor.location
+        inst["gms_asset"] = rel(self.asset, project_root()) if project_root() else ""
         target = bpy.data.collections.get("Unique_Instances" if data.get("environment") else "Library_Instances")
         (target or context.scene.collection).objects.link(inst)
-        if published or live.enabled():
-            self.report({"INFO"}, f"Linked {name} from {os.path.basename(src)}")
-        else:
-            self.report({"WARNING"}, f"{name} isn't published yet: linked its work file")
+        self.report({"INFO"}, f"Linked {name} from {os.path.basename(src)}"
+                    + (" (its blockout: the finished mesh isn't there yet)" if placeholder else ""))
         return {"FINISHED"}
 
 
@@ -758,7 +748,7 @@ class GAS_OT_set_status(bpy.types.Operator):
 
 
 classes = (GAS_OT_copy_progress, GAS_OT_start, GAS_OT_no_project, GAS_OT_project_folder, GAS_OT_begin,
-           GAS_OT_new_asset, GAS_OT_confirm_asset, GAS_OT_new_env, GAS_OT_task_file, GAS_OT_blockout_guide,
+           GAS_OT_new_asset, GAS_OT_confirm_asset, GAS_OT_new_env, GAS_OT_task_file,
            GAS_OT_link_asset, GAS_OT_reload_refs, GAS_OT_set_status)
 
 

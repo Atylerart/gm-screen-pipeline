@@ -1,5 +1,5 @@
 """Everything the pages ask the main window to do: change the tracker, open a task in its app, publish, create,
-delete, Unreal levels, Live update UE, setup check, settings and folder layout changes.
+delete, Unreal levels, setup check, settings and folder layout changes.
 
 MainWindow inherits Actions; the panels call these methods on the window (detail.DetailPanel(actions=window)).
 Slow work runs in self.jobs (notices.JobTray): fn(log, cancelled) on a worker thread, on_done on the UI thread.
@@ -9,7 +9,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from gms_core import apps, layout, live, project, publish, relayout, ue_paths, unreal
+from gms_core import apps, layout, project, publish, relayout, ue_paths, unreal
 from gms_core import model as pc
 from gms_core.util import open_path
 from .. import APP_NAME
@@ -153,24 +153,22 @@ class Actions:
             return
         if not self.need_app("blender_exe"):
             return
-        out = pc.task_file(e.dir, task)
-        if task == "MDL":
-            if QMessageBox.question(self, "No Modeling file yet",
-                                    f"Create {os.path.basename(out)} (collections, the Unreal exporter, a scale "
-                                    "reference and your reference images) and open it in Blender?") == QMessageBox.Yes:
+        out = pc.work_file(e.dir, task)
+        if task in ("MDL", "RIG"):
+            if QMessageBox.question(self, "No Blender file yet",
+                                    f"Create {os.path.basename(out)} (Blockout, High, Low and Collision collections, "
+                                    "the Unreal exporter, a scale reference and your reference images) and open it "
+                                    "in Blender?") == QMessageBox.Yes:
                 self.build_scene(e)
             return
         src = e.work_file("MDL")
         if not src:
-            self.warn(f"{e.name} has no Modeling file yet. Create the MDL file first: the {e.task_label(task)} file "
-                      "starts from it.")
+            self.warn(f"{e.name} has no Blender file yet. Create {os.path.basename(pc.asset_file(e.dir))} first: the "
+                      "animation file links the rig from it.")
             return
-        what = "a copy of the Modeling file" if task == "RIG" else \
-            ("the Rigging file (made first from the Modeling file)" if not e.work_file("RIG") else
-             "the Rigging file, linked")
-        if QMessageBox.question(self, f"No {e.task_label(task)} file yet",
-                                f"Create {os.path.basename(out)} from {what} and open it in Blender?") \
-                != QMessageBox.Yes:
+        if QMessageBox.question(self, "No Animation file yet",
+                                f"Create {os.path.basename(out)} with the rig linked from {os.path.basename(src)}, "
+                                "and open it in Blender?") != QMessageBox.Yes:
             return
         try:
             how = apps.blender_do({"op": "open_asset", "root": self.project.root, "asset_dir": e.dir, "task": task,
@@ -244,29 +242,25 @@ class Actions:
             return
         if not self.need_app("blender_exe"):
             return
-        out = pc.env_task_file(e.dir, task)
-        extra = ""
-        if task == "LAYOUT":
-            blk = e.work_file("BLOCKOUT")
-            extra = f", with {os.path.basename(blk)} linked as a wireframe guide" if blk else \
-                " (there is no Blockout file to link as a guide yet)"
-        if QMessageBox.question(self, f"No {e.task_label(task)} file yet",
-                                f"Create {os.path.basename(out)}{extra}, and open it in Blender?") == QMessageBox.Yes:
+        out = pc.env_file(e.dir)
+        if QMessageBox.question(self, "No Blender file yet",
+                                f"Create {os.path.basename(out)} (Blockout and Layout both happen in it) and open "
+                                "it in Blender?") == QMessageBox.Yes:
             self.build_scene(e, task)
 
     def build_scene(self, e, task=None, approx_height=1.0, open_after=True):
-        """First work file in background Blender (asset: MDL; environment: Blockout, or task), then open it."""
+        """First Blender file in background Blender (<Asset>.blend or <Env>.blend), then open it."""
         if not self.need_app("blender_exe"):
             return
         if e.type == "environment":
             task = task or "BLOCKOUT"
-            out = pc.env_task_file(e.dir, task)
+            out = pc.env_file(e.dir)
 
             def work(log, cancelled):
-                return jobs.build_env_scene(e.dir, task, log, cancelled)
+                return jobs.build_env_scene(e.dir, log, cancelled)
         else:
             task = "MDL"
-            out = pc.task_file(e.dir, "MDL")
+            out = pc.asset_file(e.dir)
 
             def work(log, cancelled):
                 return jobs.build_asset_scene(e.dir, approx_height, log, cancelled)
@@ -359,7 +353,7 @@ class Actions:
 
     # ------------------------------------------------------------------ publish
     def publish_task(self, e, task):
-        """Publish button: validate, copy to <entity>/Publish/<TASK>, update Unreal (unless Live update UE)."""
+        """Publish button: check and export into the asset's Export folder, then import into Unreal."""
         if task != "TEX" and not self.need_app("blender_exe"):
             return
         if task != "TEX" and not e.work_file(task):
@@ -369,10 +363,9 @@ class Actions:
             f"the saved {os.path.basename(e.work_file(task))}"
         comment, ok = QInputDialog.getText(
             self, f"Publish {e.name} {e.task_label(task)}",
-            f"Publishes {src}: it is checked, then copied to the Publish folder as the version everyone uses"
-            + (" and Unreal is updated" if e.type == "asset" and task in pc.UE_TASKS else "") +
-            ".\nSave your file first: unsaved changes are not included.\n\nWhat changed? (optional, shown in "
-            "Activity)")
+            f"Publishes {src}: it is checked, exported into the asset's Export folder and imported into your "
+            "Unreal. Check the Export folder in to share it.\nSave your file first: unsaved changes are not "
+            "included.\n\nWhat changed? (optional, shown in Activity)")
         if not ok:
             return
         root, user = self.project.root, self.project.user_name(self.project.user_id)
@@ -391,8 +384,8 @@ class Actions:
                 self.notices.show_notice(text, "warn" if res.get("warnings") else "ok", key=f"pub:{e.key}:{task}")
             else:
                 self.notices.show_notice(
-                    f"{e.name} {e.task_label(task)} was not published: {res.get('message')}. The previous "
-                    "publish stays in use.", "error",
+                    f"{e.name} {e.task_label(task)} was not published: {res.get('message')}. The Export folder "
+                    "and Unreal are unchanged.", "error",
                     [("Try again", lambda: self.publish_task(self._fresh(e), task), "Publish again after fixing it")],
                     key=f"pub:{e.key}:{task}")
         self.jobs.run(f"Publishing {e.name} {e.task_label(task)}", work, on_done=done, quiet=True)
@@ -401,37 +394,12 @@ class Actions:
         root = self.project.root
 
         def work(log, _cancelled):
-            res = publish.update_unreal(root, e.dir, task, log=log)
+            res = publish.update_unreal(root, e.dir, publish.part_of(task), log=log)
             if not res.get("ok"):
                 return {"ok": False, "error": res.get("message")}
             return res
-        self.jobs.run(f"Updating Unreal: {e.name}", work, on_done=lambda _r: self._after_change(e.key),
-                      success_text=f"{e.name}: Unreal updated from the publish")
-
-    # ------------------------------------------------------------------ Live update UE
-    def set_live_update(self, on):
-        """On: Unreal (and your layouts in Blender) use the latest work exports. Off: back to the publishes."""
-        on = bool(on)
-        if on != live.enabled():
-            if on:
-                live.set_enabled(True)
-                self.notices.show_notice("Live update UE is on: saving in Blender or Painter updates your Unreal. "
-                                         "Nothing is published.", "ok", key="live")
-            else:
-                project.set_user_setting(live.SETTING, False)    # the switch flips now; Unreal follows in a job
-
-                def work(log, _cancelled):
-                    return {"ok": True, "message": live.set_enabled(False, log=log)}
-                self.jobs.run("Live update UE off: switching Unreal back to the publishes", work,
-                              success_text="Live update UE is off: your Unreal uses the publishes again.")
-        self._sync_live_ui()
-
-    def _sync_live_ui(self):
-        on = live.enabled()
-        for w in (self.live_box, self.act_live):
-            w.blockSignals(True)
-            w.setChecked(on)
-            w.blockSignals(False)
+        self.jobs.run(f"Importing into Unreal: {e.name}", work, on_done=lambda _r: self._after_change(e.key),
+                      success_text=f"{e.name}: imported into Unreal from its Export folder")
 
     # ------------------------------------------------------------------ create / delete
     def new_asset(self, env=""):

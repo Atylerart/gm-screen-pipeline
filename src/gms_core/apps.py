@@ -360,14 +360,13 @@ def write_painter_job(root, asset_dir, mode, low="", high=""):
     from . import layout
     data = model.entity_data(asset_dir)
     name = model.entity_name(asset_dir, data)
-    tex = model.task_dir(asset_dir, "TEX")
     path = model.painter_job_path(asset_dir)
     job = read_json(path, {}) or {}
     job.update({"schema": 1, "asset": name, "asset_dir": asset_dir, "project_root": root, "mode": mode,
                 "spp": model.painter_project(asset_dir, name), "export_dir": model.tex_export_dir(asset_dir),
-                "pipeline_dir": os.path.join(tex, layout.PIPELINE_DIR), "auto_export_on_save": True,
+                "pipeline_dir": os.path.join(asset_dir, layout.PIPELINE_DIR), "auto_export_on_save": True,
                 "texture_size": int(data.get("texture_size", 2048)), "normal_format": "DirectX", "sent": now_iso()})
-    job["low"] = low or job.get("low") or os.path.join(tex, layout.TEX_BAKE_DIR, f"{name}_low.fbx")
+    job["low"] = low or job.get("low") or os.path.join(model.bake_dir(asset_dir), f"{name}_low.fbx")
     job["high"] = high or job.get("high") or ""
     write_json(path, job)
     return path

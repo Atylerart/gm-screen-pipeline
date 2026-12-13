@@ -5,11 +5,13 @@ import bpy
 from bpy.props import EnumProperty, StringProperty
 
 from . import publish as pub
-from . import roundtrip, server
+from . import server
 from .common import VIEW_TRANSFORMS, current_entity, current_task, task_info
-from .gms_core import live, model, publish
+from .gms_core import model
 
-STATE_ICON = {"ok": "CHECKMARK", "warning": "ERROR", "failed": "CANCEL"}
+# publish dots (grey / blue / green / orange, as in GM's Screen)
+STATE_ICON = {"none": "SEQUENCE_COLOR_09", "placeholder": "SEQUENCE_COLOR_05", "current": "SEQUENCE_COLOR_04",
+              "changed": "SEQUENCE_COLOR_02"}
 
 
 def status_label(status):
@@ -34,29 +36,25 @@ def draw_this_task(layout, entity_dir, task):
             col.label(text="    … (the full note is in GM's Screen)")
 
 
-def draw_publish(layout, entity_dir, data, task):
-    if task not in model.PUBLISHED_TASKS:
+def draw_publish(layout):
+    asset_dir, part = pub.current_part()
+    if not part:
         return
     box = layout.box()
-    st = publish.state(entity_dir, task, data)
-    rec = publish.record(entity_dir, task)
     row = box.row()
     row.scale_y = 1.4
-    busy = pub.publishing(entity_dir, task)
+    busy = pub.publishing(asset_dir, part)
     row.enabled = not busy
-    row.operator("gameart.publish", text="Publishing…" if busy else "Publish", icon="EXPORT")
-    if st.get("state") == "failed":
-        box.label(text="Last publish failed:", icon="CANCEL")
-        for line in textwrap.wrap(st.get("message", ""), 52)[:3]:
-            box.label(text="    " + line)
-    if rec:
-        box.label(text=f"Published #{rec.get('version')} by {rec.get('user') or '?'}, {rec.get('time', '')[:16]}"
-                       .replace("T", " "), icon=STATE_ICON.get(st.get("state"), "CHECKMARK"))
-        if st.get("state") == "warning":
-            for line in textwrap.wrap(st.get("message", ""), 52)[:3]:
-                box.label(text="    " + line)
-    elif st.get("state") != "failed":
-        box.label(text="Not published yet: layouts and Unreal can't use it.", icon="INFO")
+    placeholder = part == "mesh" and pub.will_be_placeholder()
+    row.operator("gameart.publish", text="Publishing…" if busy else
+                 ("Publish placeholder" if placeholder else "Publish"), icon="EXPORT")
+    if placeholder:
+        box.label(text="Low is empty: the Blockout goes to Unreal", icon="INFO")
+        box.label(text="as a placeholder under the final name.")
+    state, tip = pub.status_of_open_file()
+    if state:
+        for i, line in enumerate(textwrap.wrap(tip, 52)[:4]):
+            box.label(text=line, icon=STATE_ICON.get(state, "BLANK1") if i == 0 else "BLANK1")
 
 
 def draw_env(layout, env_dir, data, task):
@@ -70,42 +68,35 @@ def draw_env(layout, env_dir, data, task):
         r = col.row(align=True)
         r.label(text=label, icon="BLENDER" if app == "blender" else "WORLD_DATA")
         r.operator_menu_enum("gameart.set_status", "status", text=status_label(st)).task = tid
-        if app == "blender":
-            exists = bool(model.existing_work_file(env_dir, tid))
-            r.operator("gameart.task_file", text="Open" if exists else "Create",
-                       icon="FILE_FOLDER" if exists else "FILE_NEW").task = tid
-    tb.label(text="Set Dressing, Lighting and Polish are done in Unreal", icon="INFO")
-    tb.label(text="(open them from GM's Screen).")
+    tb.label(text="Blockout and Layout both happen in this file.", icon="INFO")
+    tb.label(text="Set Dressing, Lighting and Polish are done in Unreal.")
     tools = layout.box()
     tools.label(text="Layout", icon="TOOL_SETTINGS")
     tools.operator("gameart.link_asset", icon="LINKED")
-    if task == "LAYOUT":
-        tools.operator("gameart.blockout_guide", icon="FILE_REFRESH")
 
 
 def draw_asset(layout, context, asset_dir, data, task):
     tb = layout.box()
     tb.label(text="Other tasks", icon="CHECKBOX_HLT")
     col = tb.column(align=True)
+    here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
     for t in model.tasks_for(data.get("category", ""), data.get("mesh_type", "static")):
         if t == task:
             continue
         r = col.row(align=True)
-        r.label(text=model.TASK_LABELS.get(t, t))
+        r.label(text=model.TASK_LABELS.get(t, t) + (" (this file)" if t in here else ""))
         r.operator_menu_enum("gameart.set_status", "status",
                              text=status_label(((data.get("tasks") or {}).get(t) or {}).get("status"))).task = t
         sub = r.row(align=True)
         if t == "TEX":
-            sub.enabled = task == "MDL"
+            sub.enabled = "MDL" in here
             sub.operator("gameart.send_to_painter", text="Painter", icon="BRUSH_DATA")
-        else:
+        elif t not in here:
             exists = bool(model.existing_work_file(asset_dir, t))
-            sub.enabled = exists or t != "ANIM" or bool(model.existing_work_file(asset_dir, "RIG"))
+            sub.enabled = exists or bool(model.existing_work_file(asset_dir, "MDL"))
             sub.operator("gameart.task_file", text="Open" if exists else "Create",
                          icon="FILE_FOLDER" if exists else "FILE_NEW").task = t
-    if "TEX" in (data.get("tasks") or {}) and task != "MDL":
-        tb.label(text="Texturing starts from the Modeling file.", icon="INFO")
-    if model.category(data.get("category", ""))[4] and task == "MDL":
+    if model.category(data.get("category", ""))[4] and "MDL" in here:
         scene = context.scene
         b = layout.box()
         b.label(text="Model", icon="MESH_DATA")
@@ -147,7 +138,7 @@ class GAS_PT_panel(bpy.types.Panel):
                       icon="OBJECT_DATA")
         if task:
             draw_this_task(box, entity_dir, task)
-            draw_publish(layout, entity_dir, data, task)
+            draw_publish(layout)
         else:
             box.label(text="This file isn't a task work file: Publish is off.", icon="INFO")
         if kind == "environment":
@@ -157,7 +148,7 @@ class GAS_PT_panel(bpy.types.Panel):
 
 
 class GAS_PT_unreal(bpy.types.Panel):
-    """Live update UE, level and asset library sync."""
+    """Level and asset library sync."""
     bl_label = "Unreal"
     bl_idname = "GAS_PT_unreal"
     bl_space_type = "VIEW_3D"
@@ -170,22 +161,8 @@ class GAS_PT_unreal(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        on = live.enabled()
-        col = layout.column(align=True)
-        row = col.row()
-        row.enabled = not roundtrip.busy()
-        row.prop(context.window_manager, "gas_live_update_ue", toggle=True,
-                 icon="REC" if on else "RADIOBUT_OFF")
-        if on:
-            col.label(text="Saves go to your Unreal; layouts show work files.")
-        else:
-            col.label(text="Unreal and layouts use publishes.")
         entity_dir, _data = current_entity()
         kind = model.entity_kind(entity_dir) if entity_dir else ""
-        if kind == "asset" and on and current_task() in ("MDL", "RIG", "ANIM"):
-            col.operator("gameart.push", icon="EXPORT")
-        if roundtrip.status():
-            col.label(text=roundtrip.status())
         if kind == "environment":
             c = layout.column(align=True)
             c.operator("gameart.level_sync", icon="UV_SYNC_SELECT").prefer = "blender"

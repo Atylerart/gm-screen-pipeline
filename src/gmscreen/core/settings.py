@@ -1,5 +1,5 @@
 """Per-user settings for this computer (settings.json in the app data folder, shared with the plugins: they read
-the app paths and change only their own keys, such as live_update_ue)."""
+the app paths and change only their own keys)."""
 import glob
 import os
 import shutil
@@ -85,7 +85,7 @@ def detect_ue():
 
 class Settings:
     """settings.json. Saving writes only the keys this object changed onto the file as it is now, so a plugin's
-    change made meanwhile (for example Live update UE switched in Blender) is kept."""
+    change made meanwhile (for example by the Blender add-on) is kept."""
 
     def __init__(self, path=None):
         self.path = path or settings_path()

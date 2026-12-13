@@ -2,7 +2,7 @@
 
     core/   no Qt: the project read into memory (store), notes / activity / issues, app integrations, setup check
     ui/     the window, one module per page, the detail panel, dialogs, settings
-Pipeline rules (folders, names, publish, Unreal, Live update UE) come from the shared gms_core package.
+Pipeline rules (folders, names, publish, Unreal) come from the shared gms_core package.
 """
 APP_NAME = "GM's Screen"
 APP_ID = "GMScreen"

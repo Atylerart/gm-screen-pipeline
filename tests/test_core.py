@@ -1,4 +1,4 @@
-"""gms_core: folder layout, entities, publishing, Live update UE, folder renames, level sync maths."""
+"""gms_core: folder layout, entities, publishing and its status, folder renames, Unreal paths, level sync maths."""
 import json
 import math
 import os
@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from gms_core import layout, levelsync as ls, live, model, project, publish, relayout, ue_paths, unreal
+from gms_core import layout, levelsync as ls, model, project, publish, relayout, ue_paths
 
 
 def png(path, w=64, h=64):
@@ -26,20 +26,40 @@ def png(path, w=64, h=64):
 # ---------------------------------------------------------------------------- project and folders
 def test_new_project_folders(proj):
     root = proj["root"]
-    for name in ("Assets", "Environments", ".gmscreen"):
+    for name in ("Characters", "Props", "Materials", "Environments", ".gmscreen"):
         assert os.path.isdir(os.path.join(root, name)), name
     for name in ("Ref", "Documents", "Story"):          # made when first used
         assert not os.path.exists(os.path.join(root, name)), name
     assert layout.find_root(proj["crate"]) == root
-    assert proj["crate"] == os.path.join(root, "Assets", "Prop", "Crate")
-    assert proj["lamp"] == os.path.join(root, "Environments", "Harbor", "Assets", "Lamp")
-    for sub in ("Ref", "MDL", "TEX", os.path.join("TEX", "Bake")):
+    assert proj["crate"] == os.path.join(root, "Props", "Prop", "Crate")
+    assert proj["lamp"] == os.path.join(root, "Environments", "Harbor", "Lamp")
+    for sub in ("Ref", "Export"):
         assert os.path.isdir(os.path.join(proj["crate"], sub)), sub
+    assert not os.path.exists(os.path.join(proj["crate"], "MDL"))
     data = model.entity_data(proj["crate"])
     assert data["engine_name"] == "SM_Crate" and list(data["tasks"]) == ["MDL", "TEX"]
-    assert model.task_file(proj["crate"], "MDL").endswith(os.path.join("MDL", "Crate_MDL.blend"))
-    assert model.env_task_file(proj["harbor"], "LAYOUT").endswith(os.path.join("Layout", "Harbor_Layout.blend"))
-    assert model.task_of_path(model.task_file(proj["crate"], "MDL")) == (proj["crate"], "MDL")
+    assert model.asset_file(proj["crate"]) == os.path.join(proj["crate"], "Crate.blend")
+    assert model.work_file(proj["crate"], "TEX") == os.path.join(proj["crate"], "Crate.spp")
+    assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor.blend")
+    assert model.work_file(proj["harbor"], "LAYOUT") == model.work_file(proj["harbor"], "BLOCKOUT")
+    assert model.task_of_path(model.asset_file(proj["crate"])) == (proj["crate"], "MDL")
+    assert model.task_of_path(os.path.join(proj["crate"], "Export", "SM_Crate.fbx")) == (proj["crate"], "")
+    assert sorted(model.iter_assets(root)) == sorted([proj["crate"], proj["lamp"]])
+
+
+def test_character_and_material_folders(proj):
+    root = proj["root"]
+    hero = model.create_asset(root, "Hero", "Character", "SKELETAL")
+    assert hero == os.path.join(root, "Characters", "Hero")
+    assert os.path.isdir(os.path.join(hero, "Animations"))
+    assert model.anim_file(hero) == os.path.join(hero, "Animations", "Hero_Anim.blend")
+    assert model.file_tasks(model.asset_file(hero))[1] == ["MDL", "RIG"]
+    model.set_task(hero, "MDL", status="approved")
+    assert model.task_of_path(model.asset_file(hero)) == (hero, "RIG")   # Modeling done: the file is Rigging now
+    mat = model.create_asset(root, "MetalPainted", "Material", "STATIC")
+    assert mat == os.path.join(root, "Materials", "MetalPainted")
+    with pytest.raises(ValueError):
+        model.create_asset(root, "Export", "Prop", "STATIC", env="Harbor")      # a pipeline folder's name
 
 
 def test_names_and_categories():
@@ -59,56 +79,68 @@ def test_duplicate_and_bad_env(proj):
 
 def test_validate_layout():
     assert layout.validate(dict(layout.DEFAULTS)) == []
-    bad = dict(layout.DEFAULTS, asset_file="{asset}", MDL="TEX")
+    bad = dict(layout.DEFAULTS, asset_file="Model", export="Ref")
     assert len(layout.validate(bad)) >= 2
 
 
 def test_custom_layout_drives_paths(proj, tmp_path):
     root = str(tmp_path / "Custom")
     project.create(root, "Custom")
-    layout.save(root, dict(layout.DEFAULTS, assets="Library", MDL="Model", asset_file="{task}_{asset}"))
+    layout.save(root, dict(layout.DEFAULTS, props="Library", asset_file="{asset}_Model"))
     d = model.create_asset(root, "Rock", "Rock", "STATIC")
     assert d == os.path.join(root, "Library", "Rock", "Rock")
-    assert model.task_file(d, "MDL") == os.path.join(d, "Model", "MDL_Rock.blend")
+    assert model.asset_file(d) == os.path.join(d, "Rock_Model.blend")
 
 
 def test_layout_change_moves_files(proj):
     root, crate = proj["root"], proj["crate"]
-    mdl = model.task_file(crate, "MDL")
-    open(mdl, "wb").write(b"x")
+    open(model.asset_file(crate), "wb").write(b"x")
+    open(model.env_file(proj["harbor"]), "wb").write(b"x")
     old = layout.read_names(root)
-    new = dict(old, assets="Library", MDL="Model", asset_file="{asset}-{task}", BLOCKOUT="Block")
+    new = dict(old, props="Library", asset_file="{asset}_Model", export="ForUnreal", env_file="{env}_Level")
     moves = relayout.plan(root, old, new)
     assert any(m["dst"].endswith("Library") for m in moves)
     res = relayout.apply(root, old, new, moves, log=lambda *_: None)
     assert res["ok"], res
     layout.forget_roots()
-    moved = os.path.join(root, "Library", "Prop", "Crate", "Model", "Crate-MDL.blend")
-    assert os.path.isfile(moved)
-    assert os.path.isdir(os.path.join(proj["harbor"], "Block"))
-    assert layout.read_names(root)["assets"] == "Library"
-    assert layout.previous(root)[-1]["assets"] == "Assets"
+    moved = os.path.join(root, "Library", "Prop", "Crate")
+    assert os.path.isfile(os.path.join(moved, "Crate_Model.blend"))
+    assert os.path.isdir(os.path.join(moved, "ForUnreal"))
+    assert os.path.isfile(os.path.join(proj["harbor"], "Harbor_Level.blend"))
+    assert os.path.isdir(os.path.join(proj["lamp"], "ForUnreal"))
+    assert layout.read_names(root)["props"] == "Library"
+    assert layout.previous(root)[-1]["props"] == "Props"
 
 
 # ---------------------------------------------------------------------------- publishing
-def test_texture_publish_replaces_one_live_version(proj):
+def _fbx_exporter(asset_dir, placeholder=False, box=None):
+    def export(*_a):
+        out = os.path.join(model.export_dir(asset_dir), "SM_Crate.fbx")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        open(out, "wb").write(b"fbx")
+        return {"files": [out], "validation": {"errors": [], "warnings": []}, "source": model.asset_file(asset_dir),
+                "placeholder": placeholder, "bounds": box}
+    return export
+
+
+def test_texture_publish_writes_export(proj):
     root, crate = proj["root"], proj["crate"]
     for m in ("BC", "N", "ORM"):
         png(os.path.join(model.tex_export_dir(crate), f"T_Crate_{m}.png"))
+    assert publish.status(crate, "textures") == "none"
     r1 = publish.publish_task(root, crate, "TEX", comment="first", user="me", log=lambda *_: None)
     assert r1["ok"], r1
-    r2 = publish.publish_task(root, crate, "TEX", comment="second", user="me", log=lambda *_: None)
-    assert r2["record"]["version"] == 2
-    d = publish.task_dir(crate, "TEX")
-    assert sorted(os.listdir(d)) == ["T_Crate_BC.png", "T_Crate_N.png", "T_Crate_ORM.png", "publish.json"]
-    assert not [n for n in os.listdir(publish.publish_base(crate)) if n.startswith(publish.STAGING_PREFIX)]
-    assert publish.state(crate, "TEX")["version"] == 2
+    assert "Unreal not updated" in r1["unreal"]
+    assert sorted(os.listdir(model.export_dir(crate))) == ["T_Crate_BC.png", "T_Crate_N.png", "T_Crate_ORM.png"]
+    rec = publish.record(crate, "textures")
+    assert rec["user"] == "me" and rec["files"] == ["Export/T_Crate_BC.png", "Export/T_Crate_N.png",
+                                                    "Export/T_Crate_ORM.png"]
     acts = open(project.activity_path(root, project.current_user(root)), encoding="utf-8").read().splitlines()
     last = json.loads(acts[-1])
-    assert last["action"] == "publish" and last["entity"] == "Assets/Prop/Crate" and last["text"] == "second"
+    assert last["action"] == "publish" and last["entity"] == "Props/Prop/Crate" and last["text"] == "first"
 
 
-def test_failed_validation_keeps_previous(proj):
+def test_failed_validation_changes_nothing(proj):
     root, crate = proj["root"], proj["crate"]
     png(os.path.join(model.tex_export_dir(crate), "T_Crate_BC.png"))
     assert publish.publish_task(root, crate, "TEX", log=lambda *_: None)["ok"]
@@ -117,75 +149,96 @@ def test_failed_validation_keeps_previous(proj):
         return {"files": [], "validation": {"errors": ["Scale not applied on SM_Crate"], "warnings": []}}
     res = publish.publish_task(root, crate, "MDL", exporter=bad_export, log=lambda *_: None)
     assert not res["ok"] and "Scale" in res["message"]
-    assert publish.state(crate, "MDL")["state"] == "failed"
-    assert publish.record(crate, "TEX")["version"] == 1
+    assert publish.record(crate, "mesh") == {} and publish.record(crate, "textures")
 
 
-def test_publish_without_unreal_project_is_fine(proj):
+def test_status_dots_follow_the_source_file(proj):
     root, crate = proj["root"], proj["crate"]
-    staged = os.path.join(str(proj["root"]), "stage_SM_Crate.fbx")
-    open(staged, "wb").write(b"fbx")
-
-    def export(*_a):
-        return {"files": [("SM_Crate.fbx", staged, "mesh")], "validation": {"errors": [], "warnings": []}}
-    res = publish.publish_task(root, crate, "MDL", exporter=export, log=lambda *_: None)
-    assert res["ok"] and "Unreal not updated" in res["unreal"]
-    assert publish.published_file(crate, "MDL", "mesh").endswith("SM_Crate.fbx")
-
-
-# ---------------------------------------------------------------------------- Live update UE
-def test_live_link_source_and_restore(proj, monkeypatch):
-    root, crate = proj["root"], proj["crate"]
-    work = model.task_file(crate, "MDL")
-    open(work, "wb").write(b"w")
-    assert live.link_source(crate) == (work, False)     # nothing published yet: the work file
-    staged = os.path.join(root, "x.blend")
-    open(staged, "wb").write(b"p")
-    publish.write(crate, "MDL", [("Crate_MDL.blend", staged, "blend")])
-    pub = publish.published_file(crate, "MDL", "blend")
-    assert live.link_source(crate, live_on=False) == (pub, True)
-    assert live.link_source(crate, live_on=True) == (work, False)
-    project.set_user_setting(live.SETTING, True)
-    assert live.enabled() and live.link_source(crate) == (work, False)
-
-    calls = []
-    monkeypatch.setattr(publish, "update_unreal", lambda r, d, t, log=print, offline=True:
-                        calls.append((d, t, offline)) or {"ok": True, "message": "ok"})
-    live.record_push(root, crate, "MDL")
-    msg = live.set_enabled(False, log=lambda *_: None)
-    assert not live.enabled() and calls == [(crate, "MDL", False)] and "1 asset" in msg
-    assert live.pushes() == {}
+    src = model.asset_file(crate)
+    open(src, "wb").write(b"version 1")
+    assert publish.status(crate, "mesh") == "none"
+    box = {"min": [-0.5, -0.5, 0.0], "max": [0.5, 0.5, 1.0]}
+    res = publish.publish_task(root, crate, "MDL", exporter=_fbx_exporter(crate, True, box), log=lambda *_: None)
+    assert res["ok"] and res["placeholder"]
+    assert publish.status(crate, "mesh") == "placeholder"
+    st = os.stat(src)
+    os.utime(src, (st.st_atime, st.st_mtime + 50))              # a Plastic update: new date, same content
+    assert publish.status(crate, "mesh") == "placeholder"
+    open(src, "wb").write(b"version 2, the finished mesh")
+    assert publish.status(crate, "mesh") == "changed"
+    assert publish.entity_status(crate) == "changed"
+    big = {"min": [-2, -2, 0.0], "max": [2, 2, 1.0]}           # the finished mesh is 4x wider: placed copies shift
+    res = publish.publish_task(root, crate, "MDL", exporter=_fbx_exporter(crate, False, big), log=lambda *_: None)
+    assert res["ok"] and not res["placeholder"] and any("different size" in w for w in res["warnings"])
+    assert publish.status(crate, "mesh") == "current"
+    assert publish.combine(["current", "none"]) == "current" and publish.combine(["none", "none"]) == "none"
+    assert publish.combine(["placeholder", "current"]) == "placeholder"
 
 
-def test_push_work_quiet_without_editor(proj, monkeypatch):
-    def no_editor(*_a, **_k):
-        raise unreal.NoEditor()
-    monkeypatch.setattr(unreal, "import_asset", no_editor)
-    res = live.push_work(proj["root"], proj["crate"], ("textures",), quiet=True, log=lambda *_: None)
-    assert not res.get("ok") and live.pushes() == {}
+def test_publish_removes_files_the_last_publish_wrote(proj):
+    root = proj["root"]
+    hero = model.create_asset(root, "Hero", "Character", "SKELETAL")
+    open(model.anim_file(hero), "wb").write(b"a")
+    adir = publish.anim_export_dir(hero)
+
+    def anims(names):
+        def export(*_a):
+            os.makedirs(adir, exist_ok=True)
+            out = []
+            for n in names:
+                p = os.path.join(adir, n + ".fbx")
+                open(p, "wb").write(b"x")
+                out.append(p)
+            return {"files": out, "validation": {"errors": [], "warnings": []}}
+        return export
+    assert publish.publish_task(root, hero, "ANIM", exporter=anims(["AS_Hero_Run", "AS_Hero_Old"]),
+                                log=lambda *_: None)["ok"]
+    assert publish.publish_task(root, hero, "ANIM", exporter=anims(["AS_Hero_Run"]), log=lambda *_: None)["ok"]
+    assert sorted(os.listdir(adir)) == ["AS_Hero_Run.fbx"]
+    assert not publish.publish_task(root, proj["harbor"], "LAYOUT", log=lambda *_: None)["ok"]
 
 
 # ---------------------------------------------------------------------------- Unreal paths
 def test_ue_paths(proj, tmp_path):
     root = proj["root"]
-    assert ue_paths.content_root(root) == "/Game"
-    # Unreal mirrors Explorer
-    assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Assets/Prop/Crate/SM_Crate"
-    assert ue_paths.default_level(root, "Harbor") == "/Game/Environments/Harbor/Harbor"
-    assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Environments/Harbor/Layout"
-    assert ue_paths.asset_for_ue_path(root, "/Game/Assets/Prop/Crate/SM_Crate") == proj["crate"]
-    assert ue_paths.disk_for_ue_dir(root, "/Game/Assets/Prop/Crate") == os.path.normpath(proj["crate"])
-    up = tmp_path / "Game" / "Game.uproject"
+    assert ue_paths.content_root(root) == "/Game/Elixir"          # no Unreal project yet: the project's name
+    # Unreal mirrors Explorer under the content root; levels live in Maps
+    assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Elixir/Props/Prop/Crate/SM_Crate"
+    assert ue_paths.default_level(root, "Harbor") == "/Game/Elixir/Maps/Harbor/Harbor"
+    assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Elixir/Environments/Harbor/Blockout"
+    assert ue_paths.asset_for_ue_path(root, "/Game/Elixir/Props/Prop/Crate/SM_Crate") == proj["crate"]
+    assert ue_paths.disk_for_ue_dir(root, "/Game/Elixir/Props/Prop/Crate") == os.path.normpath(proj["crate"])
+    up = tmp_path / "Game" / "MyGame.uproject"
     up.parent.mkdir()
     up.write_text(json.dumps({"FileVersion": 3, "Plugins": []}))
     changed = ue_paths.setup_ue_project(str(up), root, log=lambda *_: None)
     data = json.loads(up.read_text())
     assert {p["Name"] for p in data["Plugins"]} == {"PythonScriptPlugin", "EditorScriptingUtilities"}
     assert ue_paths.remote_execution_on(str(up)) and len(changed) == 3
-    for f in ("Assets", "Environments", "Core", "Blueprints", "UI"):
-        assert os.path.isdir(up.parent / "Content" / f)
+    assert ue_paths.content_root(root) == "/Game/MyGame"          # named after the .uproject, recorded
+    assert project.config(root)["ue"]["content_root"] == "/Game/MyGame"
+    for f in ("Characters", "Props", "Materials", "Environments", "Maps", "Blueprints", "Core", "UI", "Audio", "VFX",
+              "Animations", "Data"):
+        assert os.path.isdir(up.parent / "Content" / "MyGame" / f), f
     assert ue_paths.uproject_for_root(root) == os.path.normpath(str(up))
     assert ue_paths.root_for_uproject(str(up)) == os.path.normpath(root)
+
+
+def test_setup_removes_empty_stray_folders(proj, tmp_path):
+    root = proj["root"]
+    up = tmp_path / "U" / "Elixir.uproject"
+    up.parent.mkdir()
+    up.write_text(json.dumps({"FileVersion": 3, "Plugins": []}))
+    content = up.parent / "Content"
+    (content / "Elixir-Elixir" / "Assets").mkdir(parents=True)        # made by an earlier setup: empty
+    (content / "Props").mkdir()
+    (content / "Props" / "SM_Rock.uasset").write_text("x")            # holds an asset: kept (Convert sorts it)
+    (content / "StarterContent").mkdir()
+    (content / "StarterContent" / "M_Wood.uasset").write_text("x")    # a pack, outside the project folder: kept
+    ue_paths.setup_ue_project(str(up), root, log=lambda *_: None)
+    assert not (content / "Elixir-Elixir").exists() and (content / "Props" / "SM_Rock.uasset").exists()
+    assert (content / "StarterContent" / "M_Wood.uasset").exists()
+    assert (content / "Elixir" / "Props").is_dir() and (content / "Elixir" / "Maps").is_dir()
 
 
 # ---------------------------------------------------------------------------- level sync maths
@@ -212,17 +265,3 @@ def test_levelsync_axes_units_and_round_trip():
 def test_levelsync_merge():
     c = ls.merge({"items": {}}, {"items": {"a": {"name": "Rock"}}}, {"items": {}})
     assert len(c) == 1 and c[0]["op"] == "add" and c[0]["to"] == "ue" and not c[0]["conflict"]
-
-
-def test_setup_removes_empty_stray_folders(proj, tmp_path):
-    root = proj["root"]
-    up = tmp_path / "U" / "U.uproject"
-    up.parent.mkdir()
-    up.write_text(json.dumps({"FileVersion": 3, "Plugins": []}))
-    content = up.parent / "Content"
-    (content / "Elixir-Elixir" / "Assets").mkdir(parents=True)        # made by an earlier setup: empty
-    (content / "Props").mkdir()
-    (content / "Props" / "SM_Rock.uasset").write_text("x")            # holds an asset: kept (Convert sorts it)
-    ue_paths.setup_ue_project(str(up), root, log=lambda *_: None)
-    assert not (content / "Elixir-Elixir").exists() and (content / "Props" / "SM_Rock.uasset").exists()
-    assert (content / "Assets").is_dir() and (content / "Environments").is_dir()

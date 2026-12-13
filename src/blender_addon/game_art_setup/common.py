@@ -21,8 +21,7 @@ COLL_BLOCKOUT = "Blockout"
 COLL_HIGH = "High"
 COLL_LOW = "Low"
 COLL_COLLISION = "Collision"
-COLL_ENV_GUIDE = "Blockout_Guide"       # Layout file: the Blockout file's Blockout collection, as a wireframe guide
-ENV_COLLECTIONS = {"BLOCKOUT": [COLL_BLOCKOUT], "LAYOUT": ["Library_Instances", "Unique_Instances"]}
+ENV_COLLECTIONS = [COLL_BLOCKOUT, "Library_Instances", "Unique_Instances"]     # in <Env>.blend
 LOW_SUFFIX = "_low"
 HIGH_SUFFIX = "_high"
 
