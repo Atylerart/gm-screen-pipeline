@@ -26,8 +26,10 @@ def png(path, w=64, h=64):
 # ---------------------------------------------------------------------------- project and folders
 def test_new_project_folders(proj):
     root = proj["root"]
-    for name in ("Assets", "Environments", "Ref", "Documents", "Story", ".gmscreen"):
+    for name in ("Assets", "Environments", ".gmscreen"):
         assert os.path.isdir(os.path.join(root, name)), name
+    for name in ("Ref", "Documents", "Story"):          # made when first used
+        assert not os.path.exists(os.path.join(root, name)), name
     assert layout.find_root(proj["crate"]) == root
     assert proj["crate"] == os.path.join(root, "Assets", "Prop", "Crate")
     assert proj["lamp"] == os.path.join(root, "Environments", "Harbor", "Assets", "Lamp")

@@ -6,13 +6,10 @@ asset keeps its reference. Unreal leaves a redirector at each old path; fixup_re
 assets at the new paths and deletes the redirectors, then removes folders left empty."""
 import unreal
 
+from .gms_core import ue_level
+
 eal = unreal.EditorAssetLibrary
 
-# Classes Convert and Check structure care about (asset registry class names)
-CLASSES = {"StaticMesh", "SkeletalMesh", "Skeleton", "PhysicsAsset", "AnimSequence", "AnimMontage", "AnimBlueprint",
-           "BlendSpace", "Material", "MaterialInstanceConstant", "MaterialFunction", "Texture2D", "World",
-           "Blueprint", "WidgetBlueprint", "ObjectRedirector", "SoundWave", "SoundCue", "NiagaraSystem",
-           "NiagaraEmitter", "DataTable", "DataAsset"}
 DEPS_FOR = {"Blueprint", "AnimBlueprint", "WidgetBlueprint"}     # Blueprints: which meshes they use
 
 
@@ -37,7 +34,7 @@ def _deps(ar, package):
 
 
 def scan(p):
-    """Every asset under p["roots"] (default /Game) of the classes above, minus p["exclude"] folders.
+    """Every asset under p["roots"] (default /Game), minus p["exclude"] folders.
     Returns {"assets": [{"path", "name", "cls", "folder", "deps"?}], "current_level"}."""
     ar = _registry()
     try:
@@ -49,8 +46,6 @@ def scan(p):
     for root in p.get("roots") or ["/Game"]:
         for ad in ar.get_assets_by_path(root, recursive=True) or []:
             cls = _class_name(ad)
-            if cls not in CLASSES:
-                continue
             package = str(ad.package_name)
             if any((package + "/").startswith(e) for e in exclude):
                 continue
@@ -74,7 +69,6 @@ def _leave_level(paths):
     except Exception:
         return
     if cur in paths:
-        unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
         unreal.EditorLoadingAndSavingUtils.new_blank_map(False)
 
 
@@ -84,6 +78,10 @@ def move(p):
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     moves = p.get("moves", [])
     errors, data, done, sources = [], [], [], set()
+    # Unreal's own Save dialog for unsaved work first (Cancel stops here); after that, everything unsaved is ours
+    if not ue_level.save_changes_first():
+        return {"moved": [], "errors": ["Cancelled in Unreal (unsaved changes): nothing was moved."],
+                "redirectors_left": 0, "removed_folders": []}
     _leave_level({m[0] for m in moves})
     for src, folder, name in moves:
         src = src.split(".")[0]
@@ -112,7 +110,7 @@ def move(p):
         if d not in moved:
             errors.append(f"{d[0]}: was not moved")
     unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
-    fix = fixup_redirectors({"folders": sorted(sources | set(p.get("fix_folders", [])))})
+    fix = fixup_redirectors({"folders": sorted(sources | set(p.get("fix_folders", []))), "keep": p.get("keep", [])})
     return {"moved": moved, "errors": errors + fix.get("errors", []), "redirectors_left": fix.get("left", 0),
             "removed_folders": fix.get("removed_folders", [])}
 
@@ -163,13 +161,29 @@ def fixup_redirectors(p):
     left = _redirectors(folders)
     removed = []
     for f in sorted(folders, key=len, reverse=True):
-        removed += remove_empty_folders(f)
+        removed += remove_empty_folders(f, p.get("keep") or [])
+    # then the folders above them that are now empty too (up to /Game)
+    for f in sorted(folders, key=len, reverse=True):
+        parts = f.rstrip("/").split("/")
+        for i in range(len(parts) - 1, 2, -1):
+            up = "/".join(parts[:i])
+            if up in (p.get("keep") or []) or up == "/Game":
+                break
+            try:
+                if eal.does_directory_exist(up) and not eal.does_directory_have_assets(up, True):
+                    if eal.delete_directory(up):
+                        removed.append(up)
+                        continue
+            except Exception:
+                pass
+            break
     return {"fixed": len(paths) - len(left), "left": len(left), "left_paths": left[:50],
             "removed_folders": removed, "errors": errors}
 
 
-def remove_empty_folders(folder):
-    """Delete folder and the folders under it that hold no assets (deepest first). Returns the removed ones."""
+def remove_empty_folders(folder, keep=()):
+    """Delete folder and the folders under it that hold no assets (deepest first), except those in keep (the
+    pipeline's own folders). Returns the removed ones."""
     removed = []
     if not eal.does_directory_exist(folder) or folder.rstrip("/") in ("/Game", ""):
         return removed
@@ -178,6 +192,8 @@ def remove_empty_folders(folder):
     except Exception:
         subs = []
     for f in subs + [folder]:
+        if f.rstrip("/") in keep:
+            continue
         try:
             if eal.does_directory_exist(f) and not eal.does_directory_have_assets(f, True):
                 if eal.delete_directory(f):

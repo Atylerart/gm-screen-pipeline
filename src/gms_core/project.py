@@ -45,6 +45,7 @@ def create(root, name, issue_prefix=""):
     write_json(cfg_path, cfg)
     _write_blender_marker(root, name)
     layout.forget_roots()
+    layout.adopt_existing(root)
     ensure_folders(root)
     return root
 
@@ -62,10 +63,12 @@ def _write_blender_marker(root, name):
 
 
 def ensure_folders(root):
-    """Create the top folders that are missing. Returns the folders created."""
+    """Create the Assets and Environments folders when missing (Ref / Documents / Story are made when first used,
+    so a project made from an existing folder doesn't get folders it has its own versions of). Returns the folders
+    created."""
     lay = layout.load(root)
     made = []
-    for role in ("assets", "environments") + layout.PROJECT_FOLDER_ROLES:
+    for role in ("assets", "environments"):
         d = os.path.join(root, lay[role])
         if not os.path.isdir(d):
             try:

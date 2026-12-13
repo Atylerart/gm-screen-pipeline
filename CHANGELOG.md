@@ -21,9 +21,14 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Set up from a folder** (welcome screen): makes a folder such as a fresh workspace a project, finds and links its
   .uproject, turns on Python and remote execution, installs the integrations, then opens Convert. Opening a project
   with no Unreal project set links the only .uproject inside it.
-- **Convert existing files** (Tools): scans loose art on disk and the Unreal project, proposes assets, environments
-  and Blueprint folders in an editable table, then moves the files (Blender links fixed), moves the Unreal assets,
-  Blueprints and levels with Unreal's own move (references kept), cleans up redirectors and writes a report.
+- **Convert existing files** (Tools): rebuilds an existing project in place. Every file and every Unreal item gets a
+  row: art becomes assets and environments, Blueprints go to Core / Blueprints / UI, other files are sorted into the
+  reference and documents folders, other Unreal content is sorted by type into the starter folders (sub-folders
+  kept; store packs are left unless ticked). Files move (Blender links fixed), Unreal moves with its own rename
+  (references kept), redirectors are cleaned up, emptied folders are removed on both sides, and a report is saved.
+  Unreal asks before saving your unsaved work.
+- A project made from an existing folder reuses that folder's own Ref / Documents / Story folders (e.g. `Concept`,
+  `Docs`) instead of adding new ones; those folders are otherwise made when first used.
 - **Check structure** (Tools): lists every mismatch between Explorer and Unreal (misplaced assets and levels,
   Unreal folders with no art, published assets missing in Unreal, leftover redirectors, loose files) and fixes them.
   It opens by itself after a Folder Layout change so Unreal follows.

@@ -120,7 +120,7 @@ def mesh_rename(items, folder, engine_name):
 
 def check(root, ue_items, disk_files=None):
     """Every mismatch between the project and Unreal. ue_items: content.scan()["assets"]; disk_files: unregistered
-    art files (convert.scan_disk), or None to skip that check."""
+    files (convert.unsorted_files), or None to skip that check."""
     items = [it for it in ue_items if not _skip(it["path"])]
     exp = expected(root)
     issues = []
@@ -182,8 +182,9 @@ def check(root, ue_items, disk_files=None):
                                  + "\n".join(redirs[:20])})
     if disk_files:
         issues.append({"code": "unregistered", "entity": "", "moves": [], "fixup": [], "action": "convert",
-                       "title": f"{len(disk_files)} art file(s) in Explorer outside any asset or environment",
-                       "detail": "Fix opens Convert, which moves them into assets.\n"
+                       "title": f"{len(disk_files)} file(s) in Explorer outside the pipeline folders",
+                       "detail": "Fix opens Convert, which moves art into assets and environments and everything "
+                                 "else into the reference / documents folders.\n"
                                  + "\n".join(rel(f, root) for f in disk_files[:20])})
     return issues
 

@@ -8,10 +8,17 @@
     4. ue_payload()     what Unreal moves (gms_bridge.content.move: references kept, redirectors cleaned up)
     5. write_report()   <project>/.gmscreen/reports/convert-<time>.md: everything that moved and what was left alone
 
+Every file and Unreal item gets a row, so the old structure ends up empty and is removed (Convert rebuilds the
+project in place rather than adding the pipeline next to it):
+    asset / environment   art grouped by name, with the Unreal items named after it (and Blueprints using its mesh)
+    blueprint             a Blueprint that belongs to no asset: to Core, Blueprints or UI
+    files                 everything else in one top-level folder on disk: sorted into Ref / Documents by type
+    unreal                everything else in one top-level Unreal folder: sorted by type into Materials, Audio,
+                          Effects, Core, ... (keeping its sub-folders), or left where it is (store packs)
+
 A row:
-    {"id", "include", "kind": asset | environment | blueprint, "name", "category", "mesh_type",
-     "files": [{"src", "task", "sub", "dst_name"}], "ue": [unreal items], "dest": Unreal folder (blueprint rows),
-     "note"}
+    {"id", "include", "kind", "name", "category", "mesh_type", "files": [{"src", "task", "sub", "dst_name"}],
+     "ue": [unreal items], "dest": Unreal folder (blueprint rows) | "sort" / "leave" (files, unreal rows), "note"}
 """
 import os
 import re
@@ -20,6 +27,32 @@ import time
 
 from . import layout, model, project, relayout, structure, ue_paths
 from .util import rel
+
+SOURCE_IMAGE_EXT = (".psd", ".psb", ".kra", ".xcf", ".ora", ".hdr")
+DOC_EXT = (".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".odt", ".xls", ".xlsx", ".csv", ".ods", ".ppt", ".pptx",
+           ".odp", ".key", ".pages", ".numbers", ".json", ".yaml", ".yml")
+JUNK_FILES = {"thumbs.db", "desktop.ini", ".ds_store"}     # made by Windows / macOS; never moved, removed with
+                                                            # the folder they sit in once it is otherwise empty
+# Store / sample packs: left where they are unless ticked
+PACK_HINTS = ("startercontent", "starter content", "megascans", "msprest", "mspresets", "quixel", "fab",
+              "marketplace", "thirdparty", "third_party", "externalcontent", "levelprototyping", "thirdperson",
+              "firstperson", "characters/mannequins", "mannequin")
+# Where Unreal items that belong to no asset / environment go (starter folder, by asset class)
+TYPE_DEST = {"Material": "Materials", "MaterialInstanceConstant": "Materials", "MaterialFunction": "Materials",
+             "MaterialParameterCollection": "Materials", "PhysicalMaterial": "Materials",
+             "Texture2D": "Materials/Textures", "TextureCube": "Materials/Textures",
+             "TextureRenderTarget2D": "Materials/Textures",
+             "SoundWave": "Audio", "SoundCue": "Audio", "SoundClass": "Audio", "SoundMix": "Audio",
+             "SoundAttenuation": "Audio", "SoundConcurrency": "Audio", "MetaSoundSource": "Audio",
+             "MetaSoundPatch": "Audio", "ReverbEffect": "Audio",
+             "NiagaraSystem": "Effects", "NiagaraEmitter": "Effects", "NiagaraScript": "Effects",
+             "NiagaraParameterCollection": "Effects", "ParticleSystem": "Effects",
+             "WidgetBlueprint": "UI", "Font": "UI", "FontFace": "UI", "SlateBrushAsset": "UI",
+             "Blueprint": "Blueprints", "AnimBlueprint": "Blueprints",
+             "StaticMesh": "Assets", "SkeletalMesh": "Assets", "Skeleton": "Core/Animation",
+             "PhysicsAsset": "Core/Animation", "AnimSequence": "Core/Animation", "AnimMontage": "Core/Animation",
+             "BlendSpace": "Core/Animation", "BlendSpace1D": "Core/Animation"}
+TYPE_DEST_DEFAULT = "Core"      # data tables, enums, structs, input actions, curves, everything else
 
 MODEL_EXT = (".fbx", ".obj", ".abc", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz", ".ztl", ".zpr", ".ma",
              ".mb", ".max", ".c4d", ".3ds", ".dae", ".ply", ".stl")
@@ -63,8 +96,8 @@ def find_uprojects(folder, depth=4):
 
 
 def scan_disk(root):
-    """Art files (and images next to them) in the project that belong to no asset or environment yet. Skips hidden
-    folders, the Unreal project, Publish folders and the project-wide Ref / Documents / Story folders."""
+    """Every file in the project that belongs to no asset or environment yet. Skips hidden folders and files, the
+    Unreal project and the project-wide Ref / Documents / Story folders."""
     root = os.path.normpath(root)
     lay = layout.load(root)
     skip = {os.path.normcase(os.path.join(root, n)) for n in (lay[r] for r in layout.PROJECT_FOLDER_ROLES)}
@@ -77,14 +110,16 @@ def scan_disk(root):
         dn[:] = [d for d in dn if not d.startswith(".") and d not in SKIP_DIRS
                  and os.path.normcase(os.path.join(dp, d)) not in skip]
         for f in fn:
-            if f.lower().endswith(ART_EXT + model.IMAGE_EXT) and not f.startswith("."):
+            if not f.startswith(".") and f.lower() not in JUNK_FILES:
                 out.append(os.path.join(dp, f))
     return sorted(out)
 
 
-def unregistered_art(root):
-    """Only the art files (no images): what Check structure reports."""
-    return [f for f in scan_disk(root) if f.lower().endswith(ART_EXT)]
+def unsorted_files(root):
+    """Files in sub-folders that are in no asset, environment or project folder: what Check structure reports
+    (files at the top of the project folder are left alone)."""
+    root = os.path.normpath(root)
+    return [f for f in scan_disk(root) if os.path.dirname(f) != root]
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +195,6 @@ def build_plan(root, files, ue_items=None):
     """Rows for the Convert table (see the module doc)."""
     root = os.path.normpath(root)
     ue_items = [it for it in (ue_items or []) if not structure._skip(it["path"])]
-    cr = ue_paths.content_root(root)
     existing = {os.path.basename(e["dir"]).lower(): e for e in structure.expected(root)}
     rows, by_key = [], {}
 
@@ -179,7 +213,7 @@ def build_plan(root, files, ue_items=None):
         return by_key[k]
 
     art = [f for f in files if f.lower().endswith(ART_EXT)]
-    images = [f for f in files if f.lower().endswith(model.IMAGE_EXT)]
+    images = [f for f in files if f.lower().endswith(model.IMAGE_EXT + SOURCE_IMAGE_EXT)]
     for f in sorted(art, key=lambda p: -os.path.getmtime(p) if os.path.exists(p) else 0):
         stem = os.path.splitext(os.path.basename(f))[0]
         name = asset_name(stem) or asset_name(os.path.basename(os.path.dirname(f)))
@@ -204,13 +238,15 @@ def build_plan(root, files, ue_items=None):
     pool = [it for it in ue_items if it["cls"] in structure.ASSET_CLASSES]
     # Unreal-only meshes become asset rows too (ticked off: they may be store / sample content)
     for it in pool:
-        if it["cls"] in structure.MESH_CLASSES and not _match(it["name"], assets + list(existing_names(existing))):
+        if it["cls"] in structure.MESH_CLASSES and not _match(it["name"], assets + list(existing_names(existing))) \
+                and not in_pipeline(root, it["folder"]):
             name = asset_name(it["name"])
             if name and name not in assets:
                 parts = it["folder"].split("/")
                 r = row_for("asset", name)
-                r.update(include=False, category=guess_category(parts) or "Prop",
-                         note="only in Unreal (tick it to adopt it)")
+                pack = is_pack(it["folder"])
+                r.update(include=not pack, category=guess_category(parts) or "Prop",
+                         note="only in Unreal" + (" (store / sample pack: tick to adopt it)" if pack else ""))
                 assets.append(name)
     owned = structure.assign(pool, assets)
     taken = set()
@@ -235,26 +271,90 @@ def build_plan(root, files, ue_items=None):
             by_key[("environment", hit.lower())]["ue"].append(it)
         else:
             name = asset_name(it["name"])
-            if not name or it["path"].startswith(cr + "/"):
+            if not name or in_pipeline(root, it["folder"]) or is_pack(it["folder"]):
                 continue
             r = row_for("environment", name)
             r["ue"].append(it)
-            r.update(include=False, note="level only in Unreal (tick it to make it an environment)")
+            r.update(note="level only in Unreal")
             envs.append(name)
         taken.add(it["path"])
     # Blueprints that belong to no asset: to Core, UI or Blueprints
-    starter = [cr + "/" + f for f in ("Core", "Blueprints", "UI")]
     for it in ue_items:
         if it["cls"] not in structure.BLUEPRINT_CLASSES or it["path"] in taken:
             continue
-        if any(it["folder"] == s or it["folder"].startswith(s + "/") for s in starter):
+        if in_pipeline(root, it["folder"]) or is_pack(it["folder"]):
             continue
-        dest = "UI" if it["cls"] == "WidgetBlueprint" else \
-            "Core" if any(w.lower() in it["name"].lower() for w in CORE_WORDS) else "Blueprints"
+        dest = blueprint_dest(it)
         r = {"id": len(rows), "include": True, "kind": "blueprint", "name": it["name"], "category": "",
              "mesh_type": "", "files": [], "ue": [it], "dest": dest, "note": it["path"]}
         rows.append(r)
-    return [r for r in rows if r["files"] or r["ue"]]
+        taken.add(it["path"])
+    rows = [r for r in rows if r["files"] or r["ue"]]
+    # Everything else, one row per top-level folder: nothing is left behind in the old structure
+    placed = {f["src"] for r in rows for f in r["files"]}
+    taken |= {it["path"] for r in rows for it in r["ue"]}
+    groups = {}
+    for f in files:
+        if f not in placed:
+            top = rel(f, root).replace("\\", "/").split("/")
+            groups.setdefault(top[0] if len(top) > 1 else "", []).append(f)
+    for top, fs in sorted(groups.items()):
+        rows.append({"id": len(rows), "include": bool(top), "kind": "files", "name": top or "(project folder)",
+                     "category": "", "mesh_type": "", "files": [{"src": f, "task": "SORT", "sub": "", "dst_name": ""}
+                                                                for f in fs], "ue": [], "dest": "sort",
+                     "note": "images and media to Ref, documents to Documents (sub-folders kept)" if top else
+                             "files at the top of the project stay where they are"})
+    ugroups = {}
+    for it in ue_items:
+        if it["path"] in taken or in_pipeline(root, it["folder"]) or it["cls"] == "ObjectRedirector":
+            continue
+        top = top_folder(root, it["folder"])
+        ugroups.setdefault(top, []).append(it)
+    for top, items in sorted(ugroups.items()):
+        pack = is_pack(top)
+        rows.append({"id": len(rows), "include": not pack, "kind": "unreal", "name": top, "category": "",
+                     "mesh_type": "", "files": [], "ue": items, "dest": "sort",
+                     "note": ("store / sample pack: left where it is unless ticked" if pack else
+                              "sorted by type into " + ", ".join(sorted({type_dest(i).split('/')[0] for i in items})))})
+    for i, r in enumerate(rows):
+        r["id"] = i
+    return rows
+
+
+def top_folder(root, folder):
+    """/Game/<Top> (or <content root>/<Top> inside the content root): the folder a row stands for."""
+    cr = ue_paths.content_root(root)
+    if folder.startswith(cr + "/"):
+        return cr + "/" + folder[len(cr) + 1:].split("/")[0]
+    return "/".join(folder.split("/")[:3])
+
+
+def blueprint_dest(it):
+    if it["cls"] == "WidgetBlueprint":
+        return "UI"
+    return "Core" if any(w.lower() in it["name"].lower() for w in CORE_WORDS) else "Blueprints"
+
+
+def type_dest(it):
+    """Starter folder for an Unreal item that belongs to no asset or environment."""
+    if it["cls"] in structure.BLUEPRINT_CLASSES:
+        return blueprint_dest(it)
+    return TYPE_DEST.get(it["cls"], TYPE_DEST_DEFAULT)
+
+
+def is_pack(folder):
+    f = folder.lower().replace(" ", "")
+    return any(h.replace(" ", "") in f for h in PACK_HINTS)
+
+
+def in_pipeline(root, folder):
+    """True for Unreal folders that are already part of the pipeline structure (mirrored or starter folders)."""
+    cr = ue_paths.content_root(root)
+    for name in ue_paths.starter_folders(root):
+        base = cr + "/" + name
+        if folder == base or folder.startswith(base + "/"):
+            return True
+    return False
 
 
 def existing_names(existing):
@@ -288,7 +388,7 @@ def validate(rows):
     """Problems that stop Apply: bad names, two rows with the same name."""
     errs, seen = [], {}
     for r in rows:
-        if not r["include"] or r["kind"] == "blueprint":
+        if not r["include"] or r["kind"] not in ("asset", "environment"):
             continue
         e = model.validate_name(r["name"])
         if e:
@@ -318,8 +418,16 @@ def _free(path):
 def destination(root, r, f, used):
     """Where a file of a row goes. The newest .blend / .spp of a task gets the pipeline work file name; the rest
     keep their names next to it."""
-    d = entity_dir(root, r)
     lay = layout.load(root)
+    if r["kind"] == "files":
+        role = "documents" if f["src"].lower().endswith(DOC_EXT) else "project_ref"
+        out = _free(os.path.join(root, lay[role], rel(f["src"], root)))
+        while os.path.normcase(out) in used:
+            base, e = os.path.splitext(out)
+            out = base + "_x" + e
+        used.add(os.path.normcase(out))
+        return out
+    d = entity_dir(root, r)
     task, sub = f["task"], f["sub"]
     folder = os.path.join(d, lay.ref) if task == "REF" else lay.task_dir(d, task)
     if sub:
@@ -348,7 +456,8 @@ def preview(root, rows):
     """[(row, [(src, dst)])] for the ticked rows: what apply_disk will do."""
     used, out = set(), []
     for r in rows:
-        if r["include"] and r["kind"] != "blueprint":
+        if r["include"] and r["kind"] not in ("blueprint", "unreal") and not (r["kind"] == "files" and
+                                                                           r["dest"] == "leave"):
             out.append((r, [(f["src"], destination(root, r, f, used)) for f in r["files"]]))
     return out
 
@@ -363,6 +472,10 @@ def apply_disk(root, rows, log=print, cancelled=lambda: False):
         if cancelled():
             errors.append("Cancelled part way: run Convert again to finish.")
             break
+        if r["kind"] == "files":
+            for src, dst in pairs:
+                _move(src, dst, root, moves, errors, log)
+            continue
         d = entity_dir(root, r)
         try:
             if not model.entity_json_path(d):
@@ -376,15 +489,7 @@ def apply_disk(root, rows, log=print, cancelled=lambda: False):
             errors.append(f"{r['name']}: {e}")
             continue
         for src, dst in pairs:
-            if not os.path.isfile(src):
-                continue
-            try:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                shutil.move(src, dst)
-                moves.append({"src": src, "dst": dst})
-                log(f"{rel(src, root)}  ->  {rel(dst, root)}")
-            except OSError as e:
-                errors.append(f"{src}: {e}")
+            _move(src, dst, root, moves, errors, log)
         for task in {f["task"] for f in r["files"]} - {"REF"}:
             wf = model.existing_work_file(d, task)
             if wf:
@@ -393,14 +498,32 @@ def apply_disk(root, rows, log=print, cancelled=lambda: False):
     return {"moves": moves, "errors": errors, "created": created}
 
 
+def _move(src, dst, root, moves, errors, log):
+    if not os.path.isfile(src):
+        return
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.move(src, dst)
+        moves.append({"src": src, "dst": dst})
+        log(f"{rel(src, root)}  ->  {rel(dst, root)}")
+    except OSError as e:
+        errors.append(f"{src}: {e}")
+
+
 def _remove_empty_dirs(root, dirs):
+    """Remove folders the moves emptied (and the ones above them), up to the project folder. Windows' Thumbs.db /
+    desktop.ini and macOS' .DS_Store don't count: they go with the folder. The pipeline's own top folders stay."""
+    keep = {os.path.normcase(os.path.join(root, n)) for n in layout.read_names(root).values()}
     root = os.path.normcase(os.path.normpath(root))
     for d in sorted(dirs, key=len, reverse=True):
         cur = os.path.normpath(d)
-        while os.path.normcase(cur).startswith(root + os.sep):
+        while os.path.normcase(cur).startswith(root + os.sep) and os.path.normcase(cur) not in keep:
             try:
-                if os.listdir(cur):
+                left = os.listdir(cur)
+                if any(n.lower() not in JUNK_FILES for n in left):
                     break
+                for n in left:
+                    os.remove(os.path.join(cur, n))
                 os.rmdir(cur)
             except OSError:
                 break
@@ -433,6 +556,13 @@ def ue_payload(root, rows):
             for it in r["ue"]:
                 moves.append([it["path"], cr + "/" + r["dest"].strip("/"), ""])
             continue
+        if r["kind"] == "unreal":
+            if r["dest"] == "leave":
+                continue
+            for it in r["ue"]:
+                below = it["folder"][len(r["name"]):].strip("/")       # keep its sub-folders
+                moves.append([it["path"], "/".join(x for x in (cr, type_dest(it), below) if x), ""])
+            continue
         d = entity_dir(root, r)
         folder = ue_paths.ue_dir_for(root, d)
         if r["kind"] == "environment":
@@ -450,7 +580,7 @@ def ue_payload(root, rows):
                 tags[folder + "/" + new_name] = {"gms.asset": rel(d, root).replace("\\", "/"),
                                                  "gms.root": project.name(root)}
     folders = [cr + "/" + f for f in ue_paths.starter_folders(root)]
-    return {"moves": moves, "tags": tags, "folders": folders}
+    return {"moves": moves, "tags": tags, "folders": folders, "keep": [cr] + folders}
 
 
 # ---------------------------------------------------------------------------

@@ -663,7 +663,7 @@ class Actions:
                 QMessageBox.information(self, "Project set up", "\n".join("• " + x for x in done) +
                                         "\n\nIf Unreal is open, restart it so the Python plugins and the bridge "
                                         "load. Then Convert moves your existing art and Unreal content into place.")
-            files = convert.unregistered_art(root)
+            files = convert.unsorted_files(root)
             if files or up:
                 self.convert_project()
         self.jobs.run("Setting up the project", work, on_done=finished, quiet=True)

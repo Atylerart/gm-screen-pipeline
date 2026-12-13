@@ -39,7 +39,9 @@ def unreal_move(root, payload, log=print):
     res = {"moved": [], "errors": []}
     if payload.get("moves") or payload.get("fix_folders"):
         log(f"Unreal: moving {len(payload.get('moves', []))} item(s)…")
-        res = unreal.bridge_call("content_move", {"moves": payload.get("moves", []),
+        cr = ue_paths.content_root(root)
+        keep = payload.get("keep") or [cr] + [cr + "/" + f for f in ue_paths.starter_folders(root)]
+        res = unreal.bridge_call("content_move", {"moves": payload.get("moves", []), "keep": keep,
                                                   "fix_folders": payload.get("fix_folders", [])},
                                  root, wait=3.0, log=log, unattended=False)
         if not res.get("ok"):
@@ -135,7 +137,7 @@ class ConvertDialog(QDialog):
             self.table.setItem(i, 0, chk)
             self.table.setItem(i, 1, _ro(r["kind"].capitalize()))
             name = QTableWidgetItem(r["name"])
-            if r["kind"] == "blueprint":
+            if r["kind"] not in ("asset", "environment"):
                 name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             name.setToolTip("Click to rename. Letters, digits and _ only, starting with a letter.")
             self.table.setItem(i, 2, name)
@@ -166,23 +168,39 @@ class ConvertDialog(QDialog):
             cb.setToolTip("Unreal folder for this Blueprint. Core: game framework (GameMode, PlayerController…). "
                           "UI: widgets. Blueprints: everything else.")
             cb.currentIndexChanged.connect(lambda _i, r=r, cb=cb: r.update(dest=cb.currentData()))
+        elif r["kind"] == "files":
+            cb.addItem(f"Sort into {self._lay('project_ref')} / {self._lay('documents')}", "sort")
+            cb.setToolTip("Images, video and other files go to the project's reference folder, documents to the "
+                          "documents folder, keeping their sub-folders. Untick the row to leave the folder as it is.")
+            cb.setEnabled(False)
+        elif r["kind"] == "unreal":
+            cb.addItem("Sort by type", "sort")
+            cb.setToolTip("Each item goes to the starter folder for its type (Materials, Materials/Textures, Audio, "
+                          "Effects, UI, Blueprints, Core…), keeping its sub-folders. Untick the row to leave the "
+                          "folder where it is (for store or sample packs).")
+            cb.setEnabled(False)
         else:
             cb.addItem("Environments/" + r["name"])
             cb.setEnabled(False)
         return cb
 
+    def _lay(self, role):
+        from gms_core import layout
+        return layout.load(self.root)[role]
+
     def _edited(self, item):
         r = self.rows[item.row()]
         if item.column() == 0:
             r["include"] = item.checkState() == Qt.Checked
-        elif item.column() == 2 and r["kind"] != "blueprint":
+        elif item.column() == 2 and r["kind"] in ("asset", "environment"):
             r["name"] = item.text().strip()
 
     # ------------------------------------------------------------------ preview / apply
     def _plan_text(self):
         lines = []
         for r, pairs in convert.preview(self.root, self.rows):
-            lines.append(f"{r['kind'].capitalize()} {r['name']}  ->  {rel(convert.entity_dir(self.root, r), self.root)}")
+            where = "sorted by type" if r["kind"] == "files" else rel(convert.entity_dir(self.root, r), self.root)
+            lines.append(f"{r['kind'].capitalize()} {r['name']}  ->  {where}")
             lines += [f"    {rel(a, self.root)}  ->  {rel(b, self.root)}" for a, b in pairs]
         if self.ue_items is not None:
             pay = convert.ue_payload(self.root, self.rows)
@@ -304,7 +322,7 @@ class StructureDialog(QDialog):
 
         def work(log, cancelled):
             items = scan_unreal(root, log)
-            disk = convert.unregistered_art(root)
+            disk = convert.unsorted_files(root)
             return items, structure.check(root, items or [], disk)
 
         def done(res):

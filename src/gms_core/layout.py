@@ -192,6 +192,37 @@ def previous(root):
     return [p for p in (data.get("previous") or []) if isinstance(p, dict)] if isinstance(data, dict) else []
 
 
+# Existing top folders that already serve a role (matched without case): a project made from an existing folder
+# uses them under their own names instead of adding a second folder next to them.
+ROLE_SYNONYMS = {
+    "assets": ("assets", "asset"),
+    "environments": ("environments", "environment", "envs", "env", "levels"),
+    "project_ref": ("ref", "refs", "reference", "references", "concept", "concepts", "concept art", "moodboards"),
+    "documents": ("documents", "docs", "doc", "design", "gdd"),
+    "story": ("story", "script", "scripts", "lore", "narrative", "storyboards"),
+}
+
+
+def adopt_existing(root):
+    """Before a folder becomes a project: name each top-level role after the folder that already plays it.
+    Returns {role: folder name} for the roles it took over."""
+    try:
+        have = {n.lower(): n for n in os.listdir(root) if os.path.isdir(os.path.join(root, n))}
+    except OSError:
+        return {}
+    names, taken = read_names(root), {}
+    for role, words in ROLE_SYNONYMS.items():
+        if names[role].lower() in have:
+            continue
+        hit = next((have[w] for w in words if w in have and have[w] not in taken.values()), "")
+        if hit:
+            names[role] = hit
+            taken[role] = hit
+    if taken and not validate(names):
+        save(root, names)
+    return taken
+
+
 def save(root, names, replaced=None):
     """Write the project's layout. replaced: the names it replaces (kept as history, last 10)."""
     hist = previous(root)
