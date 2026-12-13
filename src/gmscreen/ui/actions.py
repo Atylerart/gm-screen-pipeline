@@ -285,7 +285,7 @@ class Actions:
         if not self.need_app("ue_editor_exe") or not self.need_uproject():
             return
         up = ue_paths.uproject_for_root(self.project.root)
-        level = e.data.get("ue_level") or ue_paths.default_level(self.project.root, e.name)
+        level = ue_paths.env_level(self.project.root, e.dir)
         if template is None and not unreal.level_exists(up, level):
             labels = [f"{t[1]}: {t[4]}" for t in unreal.LEVEL_TEMPLATES]
             pick, ok = QInputDialog.getItem(self, "New level", f"{level} does not exist yet.\n\n"
@@ -310,15 +310,16 @@ class Actions:
                 self.warn(f"Could not open {e.name} in Unreal: {res.get('error', 'no answer')}")
                 return
             lvl = res.get("level", "")
-            if lvl and (e.data.get("ue_level") or "") != lvl:
-                self.project.set_fields(e.key, ue_level=lvl)   # keeps the level if the content root changes later
             self._started(self._fresh(e), task, f"Unreal: {lvl}" + (" (created)" if res.get("created") else ""))
         self.jobs.run(f"Opening {e.name} in Unreal", work, on_done=done, quiet=True)
 
     def choose_env_level(self, e):
+        """Make an existing level this environment's level: Unreal moves it into the environment's folder (actors
+        and references kept)."""
         if not self.need_uproject():
             return
-        up = ue_paths.uproject_for_root(self.project.root)
+        root = self.project.root
+        up = ue_paths.uproject_for_root(root)
         content = os.path.join(os.path.dirname(up), "Content")
         path, _ = QFileDialog.getOpenFileName(self, f"Level for {e.name}", content, "Unreal level (*.umap)")
         if not path:
@@ -327,10 +328,24 @@ class Actions:
         if not level:
             QMessageBox.warning(self, "Unreal", "Pick a level inside the project's Content folder.")
             return
-        self.set_fields(e, ue_level=level)
+        want = ue_paths.env_level(root, e.dir)
+        if level == want:
+            return
+        if QMessageBox.question(self, "Use this level", f"Move {level}\nto {want}?\n\nUnreal moves it (everything "
+                                "that uses it keeps working) and cleans up the redirector. Unreal must be open.") \
+                != QMessageBox.Yes:
+            return
+        payload = {"moves": [[level, want.rsplit("/", 1)[0], want.rsplit("/", 1)[1]]]}
 
-    def reset_env_level(self, e):
-        self.set_fields(e, ue_level="")
+        def work(log, cancelled):
+            return unreal.bridge_call("content_move", payload, root, wait=3.0, log=log, unattended=False)
+
+        def done(res):
+            if isinstance(res, dict) and res.get("ok") and not res.get("errors"):
+                self.notices.show_notice(f"{e.name} now uses {want}", "info")
+            elif isinstance(res, dict):
+                self.warn("Could not move the level: " + "; ".join(res.get("errors") or [res.get("error", "")]))
+        self.jobs.run(f"Moving {level} in Unreal", work, on_done=done)
 
     def open_ue(self):
         if not self.project or not self.need_app("ue_editor_exe"):
@@ -579,8 +594,9 @@ class Actions:
                        for r in layout.DEFAULTS if old.get(r) != new.get(r)]
             intro = ("<b>Change the folder layout</b><br>" + "<br>".join("• " + c for c in changed) +
                      f"<br><br>{len(moves)} file(s) or folder(s) move as listed below. Links inside .blend files are "
-                     "fixed by Blender in the background.<br><br><b>Before you start:</b> close Blender, Painter and "
-                     "Unreal. Afterwards, check the result in to your version control so the team gets it.")
+                     "fixed by Blender in the background.<br><br><b>Before you start:</b> close Blender and "
+                     "Painter; keep Unreal open (its folders move next). Afterwards, check the result in to your "
+                     "version control so the team gets it.")
             if not MovesDialog(root, moves, intro, self).exec():
                 return
             have_blender = bool(self.settings["blender_exe"])
@@ -591,7 +607,93 @@ class Actions:
                 if not out["ok"]:
                     raise RuntimeError("; ".join(out["errors"][:3]))
                 return out
-            self.jobs.run("Changing folder layout", run, success_text="Folder layout changed.",
-                          on_done=lambda _r: (layout.forget_roots(), self.refresh()))
+            def after(_r):
+                layout.forget_roots()
+                self.refresh()
+                if ue_paths.uproject_for_root(root):     # Unreal follows Explorer
+                    self.check_structure("<b>The folder layout changed.</b> Fix moves the Unreal side to match.")
+            self.jobs.run("Changing folder layout", run, success_text="Folder layout changed.", on_done=after)
         self.jobs.run("Listing files to move", lambda _l, _c: relayout.plan(root, old, new), on_done=review,
                       quiet=True)
+
+    # ------------------------------------------------------------------ adopting an existing project
+    def setup_from_folder(self):
+        """Welcome > Set up from a folder: make a folder (e.g. a fresh version-control workspace) a GM's Screen project,
+        link its Unreal project, turn on what Unreal needs, install the integrations, then open Convert."""
+        from gms_core import convert
+        from ..core import integrations
+        from .adopt import find_uproject_choice
+        d = QFileDialog.getExistingDirectory(self, "Pick the project folder (for example your workspace)")
+        if not d:
+            return
+        root = layout.find_root(d) or d
+        if not os.path.isfile(project.config_path(root)):
+            name, ok = QInputDialog.getText(self, "Project name", "Name of the project (used for the Unreal folder "
+                                            "/Game/<Name>):", text=os.path.basename(os.path.normpath(root)))
+            if not ok or not name.strip():
+                return
+            project.create(root, name.strip())
+        up = ue_paths.uproject_for_root(root) or find_uproject_choice(self, root)
+        if not up:
+            if QMessageBox.question(self, "Unreal project", "No .uproject was found in this folder.\n\nPick the "
+                                    "Unreal project now? (You can also do it later in Settings > Project.)") \
+                    == QMessageBox.Yes:
+                up, _ = QFileDialog.getOpenFileName(self, "Unreal project", root, "Unreal project (*.uproject)")
+        settings = self.settings
+
+        def work(log, cancelled):
+            done = []
+            if up:
+                project.set_project_setting(root, "uproject", up)
+                changed = ue_paths.setup_ue_project(up, root, log=log)
+                done.append(f"Linked {os.path.basename(up)} and turned on Python + remote execution "
+                            f"({len(changed)} file(s) changed)")
+            if integrations.bundled_addons():
+                missing = [w for w, have, bundled in integrations.status() if bundled and have != bundled]
+                if missing:
+                    integrations.install_blender(log, settings_exe=settings["blender_exe"])
+                    integrations.install_painter(log)
+                    integrations.install_unreal(log)
+                    done.append("Installed the Blender add-on, Painter plugin and Unreal bridge")
+            return done
+
+        def finished(done):
+            self.open_project(root)
+            if done:
+                QMessageBox.information(self, "Project set up", "\n".join("• " + x for x in done) +
+                                        "\n\nIf Unreal is open, restart it so the Python plugins and the bridge "
+                                        "load. Then Convert moves your existing art and Unreal content into place.")
+            files = convert.unregistered_art(root)
+            if files or up:
+                self.convert_project()
+        self.jobs.run("Setting up the project", work, on_done=finished, quiet=True)
+
+    def auto_link_uproject(self):
+        """Opening a project with no Unreal project set: link the only .uproject in the project folder."""
+        from gms_core import convert
+        root = self.project.root
+        if ue_paths.uproject_for_root(root):
+            return
+        found = convert.find_uprojects(root)
+        if len(found) != 1:
+            return
+        project.set_project_setting(root, "uproject", found[0])
+        try:
+            ue_paths.setup_ue_project(found[0], root, log=lambda *_: None)
+        except (OSError, RuntimeError) as e:
+            self.warn(f"Could not set up {os.path.basename(found[0])}: {e}")
+            return
+        self.notices.show_notice(f"Linked the Unreal project {os.path.basename(found[0])} (Python and remote "
+                                 "execution turned on; restart Unreal if it is open).", "info")
+
+    def convert_project(self):
+        if not self.project:
+            return
+        from .adopt import ConvertDialog
+        ConvertDialog(self).exec()
+
+    def check_structure(self, intro=""):
+        if not self.project:
+            return
+        from .adopt import StructureDialog
+        StructureDialog(self, intro).exec()

@@ -14,6 +14,7 @@ import unreal
 from .gms_core import apps, layout, model, project, ue_paths, unreal as ue
 from .gms_core import levelsync as ls
 from .gms_core import ue_level
+from . import content
 from .gms_core.util import cache_dir, os_user, rel, write_json
 
 LOG = []
@@ -526,13 +527,19 @@ def edit_level_in_blender(select=None):
     env_dir = ue_paths.env_for_level(root, level)
     if not env_dir:
         name = re.sub(r"[^A-Za-z0-9_]", "_", level.rsplit("/", 1)[-1])
-        if not ask(f"This level is not a GM's Screen environment yet.\n\nCreate environment '{name}' for "
-                   f"{level} and open it in Blender?"):
-            return
         env_dir = model.env_dir_for(root, name)
+        want = ue_paths.env_level(root, env_dir)
+        if not ask(f"This level is not a GM's Screen environment yet.\n\nCreate environment '{name}', move the "
+                   f"level to {want} (everything that uses it keeps working) and open it in Blender?"):
+            return
         if not os.path.isdir(env_dir):
             model.create_env(root, name, user=os_user())
-        model.update_entity(env_dir, lambda d: d.__setitem__("ue_level", level))
+        res = content.move({"moves": [[level, want.rsplit("/", 1)[0], want.rsplit("/", 1)[1]]]})
+        if res.get("errors"):
+            message("Could not move the level: " + "; ".join(res["errors"]))
+            return
+        unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).load_level(want)
+        level = want
     try:
         unreal.EditorLoadingAndSavingUtils.save_current_level()
     except Exception:
@@ -1330,6 +1337,7 @@ FUNCS = {"level_state": level_state, "level_apply": level_apply, "level_verify":
          "assets_exist": assets_exist, "asset_changed_since_import": asset_changed_since_import,
          "library_manifest": library_manifest, "ping": lambda p: {"ok": True, "level": current_level(),
                                                                   "uproject": uproject()}}
+FUNCS.update(content.FUNCS)
 
 
 def remote(func, params_json):

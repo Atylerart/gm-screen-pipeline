@@ -116,3 +116,36 @@ def test_live_update_switch(win, monkeypatch):
     project.set_user_setting(live.SETTING, True)             # switched in Blender / Painter
     win._alive()
     assert win.live_box.isChecked()
+
+
+def test_convert_and_check_windows(win, monkeypatch):
+    """Convert lists loose files (Unreal closed), converts them; Check structure lists and fixes a misplaced mesh."""
+    from PySide6.QtWidgets import QApplication
+    from gmscreen.ui import adopt
+    app = QApplication.instance()
+    root = win.project.root
+    loose = os.path.join(root, "Old", "Props", "barrel_v2.blend")
+    os.makedirs(os.path.dirname(loose))
+    open(loose, "w").close()
+    monkeypatch.setattr(adopt, "scan_unreal", lambda root, log=print: None)
+    monkeypatch.setattr(adopt.TextDialog, "exec", lambda self: True)
+    dlg = adopt.ConvertDialog(win)
+    wait(app, lambda: dlg.rows)
+    assert [r["name"] for r in dlg.rows] == ["Barrel"] and "not open" in dlg.status.text()
+    dlg.apply()
+    wait(app, lambda: os.path.isfile(os.path.join(root, "Assets", "Prop", "Barrel", "MDL", "Barrel_MDL.blend")))
+    assert not os.path.exists(loose)
+    dlg.close()
+
+    crate = os.path.join(root, "Assets", "Prop", "Crate")
+    items = [{"path": "/Game/Props/SM_Crate", "name": "SM_Crate", "cls": "StaticMesh", "folder": "/Game/Props"}]
+    sent = []
+    monkeypatch.setattr(adopt, "scan_unreal", lambda root, log=print: [] if sent else items)
+    monkeypatch.setattr(adopt, "unreal_move", lambda root, payload, log=print: sent.append(payload) or {"errors": []})
+    sd = adopt.StructureDialog(win)
+    wait(app, lambda: sd.issues)
+    assert sd.issues[0]["code"] == "misplaced" and sd.issues[0]["entity"] == crate
+    sd.fix()
+    wait(app, lambda: sent)
+    assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Elixir/Assets/Prop/Crate", ""]]
+    sd.close()

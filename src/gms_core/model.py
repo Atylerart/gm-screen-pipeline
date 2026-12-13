@@ -8,7 +8,7 @@ asset.json (one per asset folder):
      "exports": {...}, "publish": {TASK: {...}}, "ue": {"mesh", "dir", "skeleton", "anim_dir", "anims"}}
 environment.json:
     {"schema": 1, "type": "environment", "name", "description", "created", "created_by", "updated",
-     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}, "ue_level": "" (= <content root>/Maps/<Env>),
+     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}, 
      "publish": {...}}
 Work files: one per task, no version number (<Asset>_MDL.blend, <Asset>.spp, <Env>_Blockout.blend).
 """
@@ -404,7 +404,6 @@ def new_env_json(name, user=None, description="", assignee=""):
         "schema": SCHEMA_VERSION, "type": "environment", "name": name, "description": description,
         "created": t, "created_by": user or os_user(), "updated": t,
         "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_TASK_IDS},
-        "ue_level": "",
     }
 
 

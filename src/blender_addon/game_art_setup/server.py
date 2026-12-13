@@ -13,7 +13,7 @@ from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 from .common import (COLL_LOW, LOW_SUFFIX, log, notify, props_dialog, root_layer_active, run_op,
                      same_file, set_task, update_entity, win_ctx)
-from .gms_core import apps, layout, model
+from .gms_core import apps, layout, model, ue_paths, unreal
 from .gms_core.util import now_iso, os_user, read_json
 from .scene import clear_startup_objects, export_collection_name, setup_model_scene
 
@@ -329,18 +329,24 @@ def adopt(c, name, cat_id, env, save_current=True):
     root = c["root"]
     mesh_type = "SKELETAL" if c.get("kind") == "skeletal" else "STATIC"
     asset_dir = model.create_asset(root, name, cat_id, mesh_type, env, 2048, os_user())
-    ue = {"mesh": c["ue_path"]}
+    # Unreal mirrors Explorer: the adopted mesh (and its skeleton / animations) move into the asset's folder
+    folder = ue_paths.ue_dir_for(root, asset_dir)
+    moves = [[c["ue_path"], folder, ""]]
+    ue = {}
     if c.get("skeleton"):
-        ue["skeleton"] = c["skeleton"]
+        moves.append([c["skeleton"], folder, ""])
+        ue["skeleton"] = folder + "/" + c["skeleton"].split(".")[0].rsplit("/", 1)[-1]
     if c.get("anims"):
         ue["anims"] = {}
-        ue["anim_dir"] = c["anims"][0]["ue_path"].rsplit("/", 1)[0]
+        ue["anim_dir"] = folder
+        moves += [[a["ue_path"], folder, ""] for a in c["anims"]]
 
     def fn(d):
         d["ue"] = ue
         d["adopted"] = {"from": c["ue_path"], "time": now_iso(), "by": os_user()}
-        d["engine_name"] = c["ue_path"].rsplit("/", 1)[-1]
+        d["engine_name"] = c["ue_path"].split(".")[0].rsplit("/", 1)[-1]
     update_entity(asset_dir, fn)
+    bpy.app.timers.register(lambda: _move_in_unreal(root, moves), first_interval=1.0)
     src_dir = os.path.join(model.ref_dir(asset_dir), "ue_source")
     os.makedirs(src_dir, exist_ok=True)
     for f in [c["fbx"]] + list(c.get("textures", [])):
@@ -357,6 +363,17 @@ def adopt(c, name, cat_id, env, save_current=True):
     after_load(lambda: _finish_adopt(job))
     bpy.ops.wm.read_homefile(use_empty=False)
     return asset_dir
+
+
+def _move_in_unreal(root, moves):
+    """After Unreal's request is answered: Unreal moves the adopted assets into the asset's folder."""
+    try:
+        res = unreal.bridge_call("content_move", {"moves": moves}, root, log=log, unattended=False)
+        for e in res.get("errors", []) or ([] if res.get("ok") else [res.get("error", "")]):
+            log(f"Unreal move: {e}")
+    except Exception as e:  # noqa: BLE001  (Unreal closed: Check structure in GM's Screen fixes it later)
+        log(f"Unreal move: {e}")
+    return None
 
 
 def _apply_import_transforms(objs):

@@ -12,8 +12,7 @@ from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntPropert
 from mathutils import Matrix, Quaternion, Vector
 
 from . import assets, server
-from .common import (current_env, log, notify, project_root, props_dialog, root_layer_active, run_op,
-                     update_entity, win_ctx)
+from .common import current_env, log, notify, project_root, props_dialog, root_layer_active, run_op, win_ctx
 from .gms_core import apps, live, model, project, publish, ue_paths, unreal
 from .gms_core import layout as glayout
 from .gms_core import levelsync as ls
@@ -794,14 +793,15 @@ def _level_choices(self, context):
               "send the layout into it")]
     if cur and cur != lvl and not cur.startswith("/Temp/"):
         items.append(("current", f"Use the level open in Unreal: {cur}",
-                      "Link this environment to the level you have open in Unreal now"))
-    items.append(("path", "Another level (type its path)", "Link this environment to an existing level, e.g. "
-                  "/Game/Elixir/Maps/Harbor"))
+                      "Unreal moves the level you have open now to this environment's level path (actors and "
+                      "references kept)"))
+    items.append(("path", "Another level (type its path)", "Unreal moves that level to this environment's level "
+                  "path (actors and references kept), e.g. /Game/Elixir/Maps/Harbor"))
     return items
 
 
 class GAS_OT_level_pick(bpy.types.Operator):
-    """This environment's Unreal level doesn't exist yet: create it, or link the environment to another level"""
+    """This environment's Unreal level doesn't exist yet: create it, or move an existing level into place"""
     bl_idname = "gameart.level_pick"
     bl_label = "Which Unreal level?"
 
@@ -819,7 +819,7 @@ class GAS_OT_level_pick(bpy.types.Operator):
         col.prop(self, "choice", expand=True)
         if self.choice == "path":
             col.prop(self, "path")
-        col.label(text="The choice is saved in the environment, so GM's Screen and Sync use the same level.")
+        col.label(text="Levels live in the environment's folder in Unreal, mirroring Explorer.")
 
     def execute(self, context):
         env_dir = _level_pick.get("env_dir")
@@ -837,8 +837,15 @@ class GAS_OT_level_pick(bpy.types.Operator):
         if not lvl.startswith("/"):
             self.report({"ERROR"}, "Type the level's Unreal path, starting with /Game/")
             return {"CANCELLED"}
-        update_entity(env_dir, lambda d: d.__setitem__("ue_level", lvl))
-        self.report({"INFO"}, f"This environment now uses {lvl}")
+        want = _level_pick.get("level", "")
+        root = project_root()
+        res = unreal.bridge_call("content_move", {"moves": [[lvl, want.rsplit("/", 1)[0], want.rsplit("/", 1)[1]]]},
+                                 root, log=log, wait=3.0, unattended=False)
+        errs = res.get("errors") or ([] if res.get("ok") else [res.get("error", "Unreal did not answer")])
+        if errs:
+            self.report({"ERROR"}, "Could not move the level: " + "; ".join(errs))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Moved {lvl} to {want}")
         return self._sync()
 
     def _sync(self):

@@ -14,8 +14,21 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Live update UE** switch (GM's Screen status bar and Tools menu, Blender's Unreal panel, Painter's File menu; one
   setting for all three). On: saves go straight to your open Unreal and your environment layouts show the latest
   work files. Off: Unreal and your layouts switch back to the publishes.
-- Set up Unreal project also makes the project's starter folders under the content root (Core, Maps, Materials,
-  Environments, Blueprints, UI, Audio, Effects; `project.json` "ue.starter_folders" changes the list).
+- **Unreal mirrors Explorer.** An asset's Unreal folder is the content root plus its folder path on disk
+  (`/Game/<Project>/Assets/<Category>/<Asset>`), an environment's level sits in its folder
+  (`/Game/<Project>/Environments/<Env>/<Env>`). Set up Unreal project makes the UE style guide top level under the
+  content root: Assets, Environments, Core, Blueprints, Materials, UI, Audio, Effects.
+- **Set up from a folder** (welcome screen): makes a folder such as a fresh workspace a project, finds and links its
+  .uproject, turns on Python and remote execution, installs the integrations, then opens Convert. Opening a project
+  with no Unreal project set links the only .uproject inside it.
+- **Convert existing files** (Tools): scans loose art on disk and the Unreal project, proposes assets, environments
+  and Blueprint folders in an editable table, then moves the files (Blender links fixed), moves the Unreal assets,
+  Blueprints and levels with Unreal's own move (references kept), cleans up redirectors and writes a report.
+- **Check structure** (Tools): lists every mismatch between Explorer and Unreal (misplaced assets and levels,
+  Unreal folders with no art, published assets missing in Unreal, leftover redirectors, loose files) and fixes them.
+  It opens by itself after a Folder Layout change so Unreal follows.
+- "Use an existing level" moves that level into the environment's folder; adopting an Unreal mesh in Blender moves
+  it into the new asset's folder.
 ### Changed
 - One shared package, `src/gms_core`, used by GM's Screen, the add-on, the Unreal bridge and the Painter plugin
   (copied in at build time by `tools/vendor.py`; there are no hand-kept copies any more).

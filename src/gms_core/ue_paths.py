@@ -1,14 +1,14 @@
 """Where pipeline assets and environment levels live in Unreal, and the link between the two projects.
 
-Defaults follow the UE style guide (one folder per asset, grouped by category, maps in one folder):
-    shared asset        <content root>/<Category>/<Asset>/SM_<Asset>, MI_<Set>, T_<Set>_<Map>
-    environment asset   <content root>/Environments/<Env>/<Asset>/...
+Unreal mirrors Explorer: an item's Unreal folder is the content root plus its folder path in the project.
+    asset               <content root>/Assets/<Category>/<Asset>/SM_<Asset>, MI_<Set>, T_<Set>_<Map>
+    environment         <content root>/Environments/<Env>/<Env>               (the level)
+    environment asset   <content root>/Environments/<Env>/Assets/<Asset>/...
     environment mesh    <content root>/Environments/<Env>/Layout/SM_<Env>_<Mesh>   (meshes made in a layout file)
-    level               <content root>/Maps/<Env>
-    content root        /Game/<ProjectName> (no spaces)
-The project can change these in project.json "ue": {"content_root", "asset_dir", "env_asset_dir", "maps_dir",
-"starter_folders"} (patterns with {root}, {category}, {env}, {asset}). A change applies to new imports only:
-assets already in Unreal are never moved.
+    content root        /Game/<ProjectName> (no spaces); project.json "ue.content_root" changes it
+Folder names come from the project's layout (Settings > Folder Layout), so renaming a folder there moves the Unreal
+side too (gms_core.structure). Anything in Unreal that isn't where this says is a mismatch: Tools > Check structure
+lists and fixes them.
 
 The Unreal project points at the pipeline project with <UE project>/GMScreen.json, and the pipeline project records
 the .uproject in project.json "ue.uproject_rel" (both shared with the team). Each user can also set the .uproject in
@@ -25,15 +25,10 @@ ASSET_TAG = "gms.asset"          # Unreal metadata: asset folder, relative to th
 ROOT_TAG = "gms.root"            # Unreal metadata: project name
 IMPORTED_TAG = "gms.imported"    # Unreal metadata: time of the last pipeline import (epoch seconds)
 
-DEFAULT_PATTERNS = {
-    "asset_dir": "{root}/{category}/{asset}",
-    "env_asset_dir": "{root}/Environments/{env}/{asset}",
-    "env_mesh_dir": "{root}/Environments/{env}/Layout",
-    "maps_dir": "{root}/Maps",
-}
-# Made under the content root by Settings > Project > Set up Unreal project (UE style guide top level; asset
-# category folders appear as assets are imported). project.json "ue.starter_folders" replaces the list.
-STARTER_FOLDERS = ["Core", "Maps", "Materials", "Environments", "Blueprints", "UI", "Audio", "Effects"]
+# Made under the content root when the Unreal project is set up (UE style guide top level): the mirrored Assets and
+# Environments folders (their names come from the layout) plus these. project.json "ue.starter_folders" replaces
+# the list.
+STARTER_FOLDERS = ["Core", "Blueprints", "Materials", "UI", "Audio", "Effects"]
 
 
 def ue_config(root):
@@ -45,8 +40,25 @@ def content_root(root):
     return cr.rstrip("/")
 
 
-def pattern(root, key):
-    return ue_config(root).get(key) or DEFAULT_PATTERNS[key]
+def ue_dir_for(root, folder):
+    """Unreal folder that mirrors a folder of the project: content root + its path in the project."""
+    r = os.path.relpath(os.path.normpath(folder), os.path.normpath(root)).replace("\\", "/")
+    if r in (".", ""):
+        return content_root(root)
+    if r.startswith(".."):
+        raise ValueError(f"{folder} is not inside the project {root}")
+    return content_root(root) + "/" + r
+
+
+def disk_for_ue_dir(root, ue_dir):
+    """Project folder that an Unreal folder under the content root mirrors, or "" when it is outside it."""
+    cr = content_root(root)
+    ue_dir = ue_dir.split(".")[0].rstrip("/")
+    if ue_dir == cr:
+        return os.path.normpath(root)
+    if not ue_dir.startswith(cr + "/"):
+        return ""
+    return os.path.normpath(os.path.join(root, ue_dir[len(cr) + 1:].replace("/", os.sep)))
 
 
 def master_material(root):
@@ -57,23 +69,11 @@ def master_material(root):
 # Assets
 # ---------------------------------------------------------------------------
 def asset_ue_dir(root, asset_dir, data=None):
-    data = data if data is not None else model.entity_data(asset_dir)
-    ue = data.get("ue") or {}
-    if ue.get("dir"):
-        return ue["dir"].rstrip("/")
-    if ue.get("mesh"):                       # adopted from Unreal: stays where it was
-        return ue["mesh"].rsplit("/", 1)[0]
-    name = data.get("name") or os.path.basename(asset_dir)
-    values = {"root": content_root(root), "category": data.get("category", "Prop"), "asset": name,
-              "env": data.get("environment", "")}
-    key = "env_asset_dir" if data.get("environment") else "asset_dir"
-    return pattern(root, key).format(**values).rstrip("/")
+    """The asset's Unreal folder: the mirror of its folder on disk."""
+    return ue_dir_for(root, asset_dir)
 
 
 def asset_engine_name(data):
-    ue = data.get("ue") or {}
-    if ue.get("mesh"):
-        return ue["mesh"].rsplit("/", 1)[-1]
     return data.get("engine_name") or model.engine_asset_name(data.get("name", ""), data.get("mesh_type", "static"))
 
 
@@ -121,17 +121,20 @@ def asset_for_ue_path(root, ue_path, tag=""):
 # ---------------------------------------------------------------------------
 # Environments
 # ---------------------------------------------------------------------------
-def default_level(root, env_name):
-    return pattern(root, "maps_dir").format(root=content_root(root), env=env_name).rstrip("/") + "/" + env_name
+def default_level(root, env):
+    """The environment's level: <env folder mirror>/<Env>. env: the environment folder or its name."""
+    env_dir = env if os.path.isabs(env) else model.env_dir_for(root, env)
+    return ue_dir_for(root, env_dir) + "/" + os.path.basename(os.path.normpath(env_dir))
 
 
 def env_level(root, env_dir):
-    data = model.entity_data(env_dir)
-    return data.get("ue_level") or default_level(root, model.entity_name(env_dir, data))
+    return default_level(root, env_dir)
 
 
-def env_mesh_dir(root, env_name):
-    return pattern(root, "env_mesh_dir").format(root=content_root(root), env=env_name).rstrip("/")
+def env_mesh_dir(root, env):
+    """Unreal folder for meshes made in an environment's layout file. env: folder or name."""
+    env_dir = env if os.path.isabs(env) else model.env_dir_for(root, env)
+    return ue_dir_for(root, layout.load(root).task_dir(env_dir, "LAYOUT"))
 
 
 def env_for_level(root, level_path):
@@ -265,11 +268,16 @@ def setup_ue_project(uproject, root, log=print):
     return changed
 
 
+def starter_folders(root):
+    lay = layout.load(root)
+    return [lay.assets, lay.environments] + list(ue_config(root).get("starter_folders") or STARTER_FOLDERS)
+
+
 def make_starter_folders(uproject, root):
     """Create the content root and its starter folders on disk (Unreal shows them). Returns the new names."""
     made = []
     base = ue_content_dir(uproject, content_root(root))
-    for name in ue_config(root).get("starter_folders") or STARTER_FOLDERS:
+    for name in starter_folders(root):
         d = os.path.join(base, name.replace("/", os.sep))
         if not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)

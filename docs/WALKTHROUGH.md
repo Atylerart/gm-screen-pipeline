@@ -70,7 +70,10 @@ the same Python. Each program imports it its own way: the app `from gms_core imp
 | `model` | Categories, tasks, statuses, where an asset's folders and work files are, creating assets / environments |
 | `publish` | The Publish button's work: export, validate, write `Publish/<TASK>` atomically, then update Unreal |
 | `live` | Live update UE: the switch, sending work output to your Unreal, switching back to the publishes |
-| `ue_paths` | Where assets and levels live in Unreal; linking the `.uproject`; Set up Unreal project |
+| `ue_paths` | Where assets and levels live in Unreal (Unreal mirrors Explorer: content root + disk path); linking the `.uproject`; Set up Unreal project |
+| `structure` | Check structure: every mismatch between Explorer and Unreal, and the Unreal moves that fix it |
+| `convert` | Convert existing files: scan loose art + Unreal content, plan rows, move files, Unreal moves, report |
+| `ue_level` | Runs **inside** Unreal: create a level (save first, template / blank / copy fallbacks, Unreal's reason) |
 | `unreal` | Talking to Unreal: remote execution, the command-line editor, imports, opening or creating levels |
 | `ue_import` | The script that runs **inside** Unreal to import a mesh, textures, materials and animations |
 | `apps` | Talking to Blender (command port, background jobs), Painter, Designer and GM's Screen |
@@ -173,7 +176,8 @@ See the table in section 2.
 | `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
 | `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
 | `ui/main_window.py` | The window: sidebar pages, opening a project, background reading, Show in GM's Screen |
-| `ui/actions.py` | What every button does: open task, Publish, Live update UE, create, delete, levels, settings, layout |
+| `ui/actions.py` | What every button does: open task, Publish, Live update UE, create, delete, levels, settings, layout, set up from a folder |
+| `ui/adopt.py` | The Convert and Check structure windows |
 | `ui/browser.py` | Assets / Environments grid and table, filters, bulk status / assign / delete |
 | `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, publish state), notes, info, activity |
 | `ui/dashboard.py` | Dashboard and the Activity page |
@@ -204,7 +208,8 @@ See the table in section 2.
 ### Unreal bridge (`src/unreal_bridge/`)
 `init_unreal.py` (Unreal runs it at start) loads `gms_bridge`: `menus.py` adds Edit in Blender / Edit Rig in Blender /
 Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in GM's Screen to the editor menus, `ops.py` does the work and answers remote calls
-(`ops.remote(name, params)`).
+(`ops.remote(name, params)`), `content.py` lists the Content and moves assets with Unreal's own rename (references
+kept), then fixes up and deletes the redirectors and removes empty folders.
 
 ### Painter plugin (`src/painter_plugin/pipeline_bridge.py`)
 Runs jobs (bake setup, open), exports textures on save to `.local/Textures`, pushes them while Live update UE is on,

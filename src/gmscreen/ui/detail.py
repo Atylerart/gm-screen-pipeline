@@ -271,7 +271,7 @@ class DetailPanel(QWidget):
         e = self.entity
         in_ue = e.task_app(k) == "unreal"
         if in_ue:
-            target = e.data.get("ue_level") or ue_paths.default_level(self.project.root, e.name)
+            target = ue_paths.env_level(self.project.root, e.dir)
             short = "Unreal level " + target
         else:
             target = e.work_file(k)
@@ -335,9 +335,7 @@ class DetailPanel(QWidget):
         menu.setToolTipsVisible(True)
         if in_ue:
             menu.addAction("Open level in Unreal", lambda: self.actions.open_task(self.entity, k))
-            menu.addAction("Use another level…", lambda: self.actions.choose_env_level(self.entity))
-            if (e.data.get("ue_level") or "").strip():
-                menu.addAction("Use the default level path", lambda: self.actions.reset_env_level(self.entity))
+            menu.addAction("Use an existing level…", lambda: self.actions.choose_env_level(self.entity))
             menu.addAction("Copy level path", lambda: QGuiApplication.clipboard().setText(target))
             return menu
         if k == "TEX":

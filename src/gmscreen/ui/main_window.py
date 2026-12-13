@@ -64,6 +64,10 @@ class Welcome(QWidget):
         row.addWidget(button("Open Project…", win.open_project_dialog, primary=True,
                              tip="Open a folder that is a GM's Screen project (has a .gmscreen folder)."))
         row.addWidget(button("New Project…", win.new_project, tip="Make a new project in a folder you pick."))
+        row.addWidget(button("Set up from a folder…", win.setup_from_folder,
+                             tip="Turn an existing folder (for example a workspace you just got from version "
+                                 "control) into a project: links its Unreal project, turns on what Unreal needs, "
+                                 "installs the add-ons, then Convert moves the existing art into place."))
         row.addStretch(1)
         lay.addLayout(row)
         self.recent_title = label("Recent projects (click to open)", "H2")
@@ -247,6 +251,12 @@ class MainWindow(QMainWindow, Actions):
         self.act_live.toggled.connect(self.set_live_update)
         tm.addAction(self.act_live)
         tm.addAction("Open Unreal project", self.open_ue)
+        a = tm.addAction("Check structure…", self.check_structure)
+        a.setToolTip("List everything where Unreal's folders don't match Explorer (misplaced assets, levels, "
+                     "leftover redirectors, loose files) and fix it.")
+        a = tm.addAction("Convert existing files…", self.convert_project)
+        a.setToolTip("Move art files and Unreal content that aren't in the pipeline yet into assets and "
+                     "environments (references kept).")
         tm.addSeparator()
         tm.addAction("Open project folder", lambda: self.project and open_path(self.project.root))
         self.folders_menu = tm.addMenu("Open folder")
@@ -409,6 +419,7 @@ class MainWindow(QMainWindow, Actions):
         if page != "dashboard":
             self.goto_page(page)
         self.notices.clear()
+        self.auto_link_uproject()
         QTimer.singleShot(1500, self.setup_check)
 
     def _fill_folders_menu(self):
