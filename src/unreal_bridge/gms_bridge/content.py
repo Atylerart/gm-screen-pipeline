@@ -129,6 +129,20 @@ def _redirectors(folders):
     return sorted(set(out))
 
 
+def _redirector(package):
+    """The redirector object itself (loading by path follows it to the moved asset instead)."""
+    name = package.rsplit("/", 1)[-1]
+    try:
+        unreal.load_package(package)
+    except Exception:
+        eal.load_asset(package)
+    try:
+        o = unreal.find_object(None, f"{package}.{name}")
+    except Exception:
+        o = None
+    return o if o is not None and isinstance(o, unreal.ObjectRedirector) else None
+
+
 def fixup_redirectors(p):
     """Point everything at the moved assets and delete the redirectors in p["folders"] (default /Game); then
     remove folders left empty. Returns {"fixed", "left", "removed_folders", "errors"}."""
@@ -136,7 +150,7 @@ def fixup_redirectors(p):
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     paths = _redirectors(folders)
     errors = []
-    objs = [o for o in (eal.load_asset(r) for r in paths) if o is not None]
+    objs = [o for o in (_redirector(r) for r in paths) if o is not None]
     if objs:
         try:
             tools.fixup_referencers(objs, False, unreal.RedirectFixupMode.DELETE_FIXED_UP_REDIRECTORS)
