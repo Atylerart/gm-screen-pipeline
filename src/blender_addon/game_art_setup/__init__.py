@@ -36,7 +36,23 @@ def _modules():
     return [importlib.import_module(f".{m}", __package__) for m in _MODULES]
 
 
+def _safe_std():
+    """Blender started without a console (by another program, detached) can have unusable stdout / stderr: every
+    print() then raises OSError [Errno 22], including the one at the start of Blender's own FBX export. Point them
+    at the null device when they don't work."""
+    import os
+    import sys
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        try:
+            stream.write("")
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
 def register():
+    _safe_std()
     import bpy
     for mod in _modules():
         for c in getattr(mod, "classes", ()):

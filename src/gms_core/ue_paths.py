@@ -5,7 +5,7 @@ Unreal mirrors Explorer: an item's Unreal folder is the content root plus its fo
     environment         <content root>/Environments/<Env>/<Env>               (the level)
     environment asset   <content root>/Environments/<Env>/Assets/<Asset>/...
     environment mesh    <content root>/Environments/<Env>/Layout/SM_<Env>_<Mesh>   (meshes made in a layout file)
-    content root        /Game/<ProjectName> (no spaces); project.json "ue.content_root" changes it
+    content root        /Game (Content itself); project.json "ue.content_root" can make it a sub-folder
 Folder names come from the project's layout (Settings > Folder Layout), so renaming a folder there moves the Unreal
 side too (gms_core.structure). Anything in Unreal that isn't where this says is a mismatch: Tools > Check structure
 lists and fixes them.
@@ -36,8 +36,10 @@ def ue_config(root):
 
 
 def content_root(root):
-    cr = ue_config(root).get("content_root") or "/Game/" + project.name(root).replace(" ", "")
-    return cr.rstrip("/")
+    """Unreal folder the project's structure starts in: /Game (Content) itself, so Content mirrors the project
+    folder. project.json "ue.content_root" can move it into a sub-folder (e.g. /Game/MyGame)."""
+    cr = (ue_config(root).get("content_root") or "/Game").rstrip("/")
+    return cr if cr.startswith("/Game") else "/Game"
 
 
 def ue_dir_for(root, folder):
@@ -191,7 +193,9 @@ def root_for_uproject(uproject):
 def ue_content_dir(uproject, ue_path):
     """Disk folder of a /Game/... path."""
     rel_path = ue_path.strip("/")
-    if rel_path.startswith("Game/"):
+    if rel_path == "Game":
+        rel_path = ""
+    elif rel_path.startswith("Game/"):
         rel_path = rel_path[5:]
     return os.path.join(os.path.dirname(uproject), "Content", rel_path.replace("/", os.sep))
 

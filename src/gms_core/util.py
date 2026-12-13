@@ -159,11 +159,14 @@ def no_window_flags():
 
 
 def detached_kwargs():
-    """Popen arguments for a program that outlives the one starting it."""
+    """Popen arguments for a program that outlives the one starting it. Its standard streams go to the null device:
+    a detached program started by a window app (no console) otherwise gets invalid ones, and its first print()
+    fails with OSError [Errno 22] (Blender's FBX exporter prints, so Sync Level / Send to Unreal broke)."""
+    std = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if IS_WIN:
         return {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
-                "close_fds": True, "stdin": subprocess.DEVNULL}
-    return {"start_new_session": True, "close_fds": True, "stdin": subprocess.DEVNULL}
+                "close_fds": True, **std}
+    return {"start_new_session": True, "close_fds": True, **std}
 
 
 def app_binary(path):

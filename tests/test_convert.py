@@ -24,13 +24,13 @@ UE = [
     _ue("/Game/OldStuff/Barrel/MI_Barrel", "MaterialInstanceConstant"),
     _ue("/Game/OldStuff/Barrel/T_Barrel_BC", "Texture2D"),
     _ue("/Game/Blueprints/BP_Explosive", "Blueprint", deps=["/Game/OldStuff/Barrel/Barrel_mesh"]),
-    _ue("/Game/Blueprints/BP_MyGameMode", "Blueprint", deps=[]),
+    _ue("/Game/Logic/BP_MyGameMode", "Blueprint", deps=[]),
     _ue("/Game/Widgets/WBP_Menu", "WidgetBlueprint", deps=[]),
     _ue("/Game/Maps/Forest", "World"),
     _ue("/Game/Megascans/Rocks/SM_StoreRock", "StaticMesh"),
     _ue("/Game/Megascans/Rocks/T_Moss_BC", "Texture2D"),
     _ue("/Game/Props/SM_Lantern", "StaticMesh"),
-    _ue("/Game/Audio/Music/Theme", "SoundWave"),
+    _ue("/Game/Sounds/Music/Theme", "SoundWave"),
     _ue("/Game/Mats/M_Master", "Material"),
     _ue("/Game/Data/DT_Items", "DataTable"),
     _ue("/Game/Developers/me/SM_Test", "StaticMesh"),
@@ -74,7 +74,7 @@ def test_convert_plan_and_apply(proj):
     assert not by[("asset", "StoreRock")]["include"]          # in a store pack: not ticked
     assert by[("asset", "Lantern")]["include"]                # only in Unreal, the project's own: ticked
     assert by[("files", "Old Art")]["include"] and {f["src"] for f in by[("files", "Old Art")]["files"]} == {lonely, doc}
-    assert by[("unreal", "/Game/Audio")]["include"] and not by[("unreal", "/Game/Megascans")]["include"]
+    assert by[("unreal", "/Game/Sounds")]["include"] and not by[("unreal", "/Game/Megascans")]["include"]
     bps = {r["name"]: r["dest"] for r in rows if r["kind"] == "blueprint"}
     assert bps == {"BP_MyGameMode": "Core", "WBP_Menu": "UI"}
     assert not any(r["name"] == "Test" for r in rows)         # Developers folders are skipped
@@ -97,16 +97,16 @@ def test_convert_plan_and_apply(proj):
 
     ue = convert.ue_payload(root, rows)
     moves = {m[0]: (m[1], m[2]) for m in ue["moves"]}
-    assert moves["/Game/OldStuff/Barrel/Barrel_mesh"] == ("/Game/Elixir/Assets/Prop/Barrel", "SM_Barrel")
-    assert moves["/Game/Blueprints/BP_Explosive"] == ("/Game/Elixir/Assets/Prop/Barrel", "")
-    assert moves["/Game/Maps/Forest"] == ("/Game/Elixir/Environments/Forest", "Forest")
-    assert moves["/Game/Blueprints/BP_MyGameMode"] == ("/Game/Elixir/Core", "")
+    assert moves["/Game/OldStuff/Barrel/Barrel_mesh"] == ("/Game/Assets/Prop/Barrel", "SM_Barrel")
+    assert moves["/Game/Blueprints/BP_Explosive"] == ("/Game/Assets/Prop/Barrel", "")
+    assert moves["/Game/Maps/Forest"] == ("/Game/Environments/Forest", "Forest")
+    assert moves["/Game/Logic/BP_MyGameMode"] == ("/Game/Core", "")
     assert "/Game/Megascans/Rocks/SM_StoreRock" not in moves
-    assert moves["/Game/Audio/Music/Theme"] == ("/Game/Elixir/Audio/Music", "")
-    assert moves["/Game/Mats/M_Master"] == ("/Game/Elixir/Materials", "")
-    assert moves["/Game/Data/DT_Items"] == ("/Game/Elixir/Core", "")
-    assert "/Game/Elixir/Core" in ue["keep"]
-    assert ue["tags"]["/Game/Elixir/Assets/Prop/Barrel/SM_Barrel"]["gms.asset"] == "Assets/Prop/Barrel"
+    assert moves["/Game/Sounds/Music/Theme"] == ("/Game/Audio/Music", "")
+    assert moves["/Game/Mats/M_Master"] == ("/Game/Materials", "")
+    assert moves["/Game/Data/DT_Items"] == ("/Game/Core", "")
+    assert "/Game/Core" in ue["keep"]
+    assert ue["tags"]["/Game/Assets/Prop/Barrel/SM_Barrel"]["gms.asset"] == "Assets/Prop/Barrel"
     report = convert.write_report(root, rows, disk, {"moved": [], "errors": []})
     assert os.path.isfile(report)
 
@@ -118,19 +118,19 @@ def test_check_structure(proj):
         _ue("/Game/Props/SM_Crate", "StaticMesh"),                 # misplaced
         _ue(crate_ue + "/MI_Crate", "MaterialInstanceConstant"),   # fine
         _ue("/Game/Maps/Harbor", "World"),                         # level in the wrong place
-        _ue("/Game/Elixir/Assets/Prop/Ghost/SM_Ghost", "StaticMesh"),   # no folder on disk
+        _ue("/Game/Assets/Prop/Ghost/SM_Ghost", "StaticMesh"),   # no folder on disk
         _ue("/Game/Old/SM_Moved", "ObjectRedirector"),
     ]
     issues = {i["code"]: i for i in structure.check(root, items, disk_files=["x.blend"])}
     assert issues["misplaced"]["moves"] == [["/Game/Props/SM_Crate", crate_ue, ""]]
-    assert issues["level"]["moves"] == [["/Game/Maps/Harbor", "/Game/Elixir/Environments/Harbor", "Harbor"]]
+    assert issues["level"]["moves"] == [["/Game/Maps/Harbor", "/Game/Environments/Harbor", "Harbor"]]
     assert issues["orphan"]["action"] == "convert"
     assert issues["redirectors"]["fixup"] == ["/Game/Old"]
     assert issues["unregistered"]["action"] == "convert"
     pay = structure.fix_payload(issues.values())
     assert len(pay["moves"]) == 2 and pay["fix_folders"] == ["/Game/Old"]
     # all in place: nothing to report
-    ok = [_ue(crate_ue + "/SM_Crate", "StaticMesh"), _ue("/Game/Elixir/Environments/Harbor/Harbor", "World")]
+    ok = [_ue(crate_ue + "/SM_Crate", "StaticMesh"), _ue("/Game/Environments/Harbor/Harbor", "World")]
     assert structure.check(root, ok) == []
 
 

@@ -78,22 +78,22 @@ def test_create_level_falls_back(monkeypatch):
     T = "/Engine/Maps/Templates/Template_Default"
     ue, calls = _fake_unreal({T}, template_ok=False, new_ok=True, dirty=True)
     m = _ue_level(monkeypatch, ue)
-    res = m.create_level("/Game/Elixir/Maps/Forest")
+    res = m.create_level("/Game/Maps/Forest")
     assert res["ok"] and res["created"] and res["method"] == "new"
     assert calls == ["save", "template", "new"]      # unsaved work saved before switching levels
 
     ue, calls = _fake_unreal({T}, copy_ok=True)
     m = _ue_level(monkeypatch, ue)
-    assert m.create_level("/Game/Elixir/Maps/Forest")["method"] == "copy"
+    assert m.create_level("/Game/Maps/Forest")["method"] == "copy"
 
     ue, calls = _fake_unreal({T})
     m = _ue_level(monkeypatch, ue)
-    res = m.create_level("/Game/Elixir/Maps/Forest")
+    res = m.create_level("/Game/Maps/Forest")
     assert not res["ok"] and "Output Log" in res["error"] and calls == ["template", "new", "copy"]
 
     ue, calls = _fake_unreal({T}, dirty=True, save_ok=False)
     m = _ue_level(monkeypatch, ue)
-    assert "Cancelled" in m.create_level("/Game/Elixir/Maps/Forest")["error"] and calls == ["save"]
+    assert "Cancelled" in m.create_level("/Game/Maps/Forest")["error"] and calls == ["save"]
 
 
 def test_create_level_rejects_bad_paths(monkeypatch):

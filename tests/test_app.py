@@ -147,5 +147,5 @@ def test_convert_and_check_windows(win, monkeypatch):
     assert sd.issues[0]["code"] == "misplaced" and sd.issues[0]["entity"] == crate
     sd.fix()
     wait(app, lambda: sent)
-    assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Elixir/Assets/Prop/Crate", ""]]
+    assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Assets/Prop/Crate", ""]]
     sd.close()

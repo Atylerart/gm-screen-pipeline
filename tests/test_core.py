@@ -168,13 +168,13 @@ def test_push_work_quiet_without_editor(proj, monkeypatch):
 # ---------------------------------------------------------------------------- Unreal paths
 def test_ue_paths(proj, tmp_path):
     root = proj["root"]
-    assert ue_paths.content_root(root) == "/Game/Elixir"
+    assert ue_paths.content_root(root) == "/Game"
     # Unreal mirrors Explorer
-    assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Elixir/Assets/Prop/Crate/SM_Crate"
-    assert ue_paths.default_level(root, "Harbor") == "/Game/Elixir/Environments/Harbor/Harbor"
-    assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Elixir/Environments/Harbor/Layout"
-    assert ue_paths.asset_for_ue_path(root, "/Game/Elixir/Assets/Prop/Crate/SM_Crate") == proj["crate"]
-    assert ue_paths.disk_for_ue_dir(root, "/Game/Elixir/Assets/Prop/Crate") == os.path.normpath(proj["crate"])
+    assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Assets/Prop/Crate/SM_Crate"
+    assert ue_paths.default_level(root, "Harbor") == "/Game/Environments/Harbor/Harbor"
+    assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Environments/Harbor/Layout"
+    assert ue_paths.asset_for_ue_path(root, "/Game/Assets/Prop/Crate/SM_Crate") == proj["crate"]
+    assert ue_paths.disk_for_ue_dir(root, "/Game/Assets/Prop/Crate") == os.path.normpath(proj["crate"])
     up = tmp_path / "Game" / "Game.uproject"
     up.parent.mkdir()
     up.write_text(json.dumps({"FileVersion": 3, "Plugins": []}))
@@ -183,7 +183,7 @@ def test_ue_paths(proj, tmp_path):
     assert {p["Name"] for p in data["Plugins"]} == {"PythonScriptPlugin", "EditorScriptingUtilities"}
     assert ue_paths.remote_execution_on(str(up)) and len(changed) == 3
     for f in ("Assets", "Environments", "Core", "Blueprints", "UI"):
-        assert os.path.isdir(up.parent / "Content" / "Elixir" / f)
+        assert os.path.isdir(up.parent / "Content" / f)
     assert ue_paths.uproject_for_root(root) == os.path.normpath(str(up))
     assert ue_paths.root_for_uproject(str(up)) == os.path.normpath(root)
 
