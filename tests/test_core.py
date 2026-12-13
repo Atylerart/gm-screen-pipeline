@@ -212,3 +212,17 @@ def test_levelsync_axes_units_and_round_trip():
 def test_levelsync_merge():
     c = ls.merge({"items": {}}, {"items": {"a": {"name": "Rock"}}}, {"items": {}})
     assert len(c) == 1 and c[0]["op"] == "add" and c[0]["to"] == "ue" and not c[0]["conflict"]
+
+
+def test_setup_removes_empty_stray_folders(proj, tmp_path):
+    root = proj["root"]
+    up = tmp_path / "U" / "U.uproject"
+    up.parent.mkdir()
+    up.write_text(json.dumps({"FileVersion": 3, "Plugins": []}))
+    content = up.parent / "Content"
+    (content / "Elixir-Elixir" / "Assets").mkdir(parents=True)        # made by an earlier setup: empty
+    (content / "Props").mkdir()
+    (content / "Props" / "SM_Rock.uasset").write_text("x")            # holds an asset: kept (Convert sorts it)
+    ue_paths.setup_ue_project(str(up), root, log=lambda *_: None)
+    assert not (content / "Elixir-Elixir").exists() and (content / "Props" / "SM_Rock.uasset").exists()
+    assert (content / "Assets").is_dir() and (content / "Environments").is_dir()

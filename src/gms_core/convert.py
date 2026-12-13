@@ -580,7 +580,7 @@ def ue_payload(root, rows):
                 tags[folder + "/" + new_name] = {"gms.asset": rel(d, root).replace("\\", "/"),
                                                  "gms.root": project.name(root)}
     folders = [cr + "/" + f for f in ue_paths.starter_folders(root)]
-    return {"moves": moves, "tags": tags, "folders": folders, "keep": [cr] + folders}
+    return {"moves": moves, "tags": tags, "folders": folders, "keep": [cr] + folders, "sweep": True}
 
 
 # ---------------------------------------------------------------------------

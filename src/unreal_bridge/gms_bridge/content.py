@@ -111,6 +111,14 @@ def move(p):
             errors.append(f"{d[0]}: was not moved")
     unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
     fix = fixup_redirectors({"folders": sorted(sources | set(p.get("fix_folders", []))), "keep": p.get("keep", [])})
+    if p.get("sweep"):          # every other folder under /Game that holds no assets (old structure leftovers)
+        try:
+            tops = [str(s) for s in (_registry().get_sub_paths("/Game", False) or [])]
+        except Exception:
+            tops = []
+        for f in tops:
+            if f.rstrip("/") not in (p.get("keep") or []) and not f.startswith("/Game/__"):
+                fix.setdefault("removed_folders", []).extend(remove_empty_folders(f, p.get("keep") or []))
     return {"moved": moved, "errors": errors + fix.get("errors", []), "redirectors_left": fix.get("left", 0),
             "removed_folders": fix.get("removed_folders", [])}
 

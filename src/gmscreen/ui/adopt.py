@@ -42,6 +42,7 @@ def unreal_move(root, payload, log=print):
         cr = ue_paths.content_root(root)
         keep = payload.get("keep") or [cr] + [cr + "/" + f for f in ue_paths.starter_folders(root)]
         res = unreal.bridge_call("content_move", {"moves": payload.get("moves", []), "keep": keep,
+                                                  "sweep": bool(payload.get("sweep")),
                                                   "fix_folders": payload.get("fix_folders", [])},
                                  root, wait=3.0, log=log, unattended=False)
         if not res.get("ok"):

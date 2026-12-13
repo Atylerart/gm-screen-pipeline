@@ -16,6 +16,7 @@ GM's Screen > Settings > Project (per computer).
 """
 import json
 import os
+import shutil
 
 from . import layout, model, project
 from .util import IS_WIN, norm, read_json, write_json
@@ -269,7 +270,44 @@ def setup_ue_project(uproject, root, log=print):
     made = make_starter_folders(uproject, root)
     if made:
         log(f"Made {len(made)} folder(s) under {content_root(root)}: " + ", ".join(made))
+    gone = remove_empty_content_folders(uproject, root)
+    if gone:
+        log("Removed empty folder(s) from Content: " + ", ".join(gone))
     return changed
+
+
+def remove_empty_content_folders(uproject, root):
+    """Folders in Content that hold no files at all (at any depth), other than the pipeline's own: leftovers such
+    as a project folder an earlier setup made. Returns the /Game paths removed."""
+    content = os.path.join(os.path.dirname(uproject), "Content")
+    cr_dir = ue_content_dir(uproject, content_root(root))
+    keep = {os.path.normcase(os.path.normpath(os.path.join(cr_dir, n))) for n in starter_folders(root)}
+    keep.add(os.path.normcase(os.path.normpath(cr_dir)))
+    gone = []
+    if not os.path.isdir(content):
+        return gone
+    for name in sorted(os.listdir(content)):
+        d = os.path.join(content, name)
+        if not os.path.isdir(d) or name.startswith("__") or _has_kept(d, keep) or _has_files(d):
+            continue
+        try:
+            shutil.rmtree(d)
+            gone.append("/Game/" + name)
+        except OSError:
+            pass
+    return gone
+
+
+def _has_files(d):
+    for _dp, _dn, fn in os.walk(d):
+        if fn:
+            return True
+    return False
+
+
+def _has_kept(d, keep):
+    k = os.path.normcase(os.path.normpath(d))
+    return any(x == k or x.startswith(k + os.sep) for x in keep)
 
 
 def starter_folders(root):
