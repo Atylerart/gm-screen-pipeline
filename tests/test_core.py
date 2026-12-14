@@ -381,3 +381,18 @@ def test_write_json_over_read_only(tmp_path):
     os.chmod(f, stat.S_IREAD)
     util.make_writable(str(d))
     f.write_text("y")
+
+
+def test_failed_unreal_import_is_retried(proj, monkeypatch):
+    """A publish whose Unreal import failed is remembered on this PC and imported later (at Unreal's start)."""
+    root, crate = proj["root"], proj["crate"]
+    monkeypatch.setattr(publish, "_pending_file", lambda: os.path.join(root, "..", "pending.json"))
+    publish.set_pending(root, crate, "mesh", True)
+    publish.set_pending(root, crate, "textures", True)
+    assert sorted(p for _d, p in publish.pending_imports(root)) == ["mesh", "textures"]
+    monkeypatch.setattr(publish, "import_params", lambda *a: {"mesh": "x.fbx", "textures": {}, "anims": [],
+                                                             "dest": "/Game/Props/Crate"})
+    calls = []
+    n = publish.import_pending(root, log=lambda *_: None, run_code=lambda code: calls.append(code) or {"ok": True})
+    assert n == 1 and len(calls) == 1                  # one mesh import brings the textures too
+    assert publish.pending_imports(root) == []

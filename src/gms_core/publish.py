@@ -34,7 +34,7 @@ import shutil
 import threading
 
 from . import apps, layout, model, project, unreal
-from .util import make_writable, now_iso, rel
+from .util import cache_dir, make_writable, norm, now_iso, read_json, rel, write_json
 
 PARTS = ("mesh", "textures", "anims")
 PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"}
@@ -513,8 +513,78 @@ def update_unreal(root, asset_dir, part, log=print, offline=True):
     except Exception as e:  # noqa: BLE001
         res = {"ok": False, "error": str(e)}
     if not res.get("ok"):
-        msg = f"Unreal update failed: {res.get('error', 'no answer')}"
+        set_pending(root, asset_dir, part, True)
+        msg = (f"Unreal update failed: {res.get('error', 'no answer')}. The publish is saved; Unreal gets it "
+               "automatically the next time it opens this project.")
         log(f"{name}: {msg}")
         return {"ok": False, "message": msg}
+    set_pending(root, asset_dir, part, False)
     log(f"{name}: imported into Unreal ({params['dest']})")
     return {"ok": True, "message": f"Imported into Unreal ({params['dest']})."}
+
+
+# Publishes Unreal didn't get (the import failed): kept on this PC and imported when Unreal next opens the project
+# (the Unreal bridge calls import_pending at editor start).
+def _pending_file():
+    return cache_dir("ue_pending.json")
+
+
+def pending_imports(root):
+    """[(asset_dir, part)] still to import into this PC's Unreal for the project."""
+    data = read_json(_pending_file(), {}) or {}
+    out = []
+    for key, parts in (data.get(norm(root)) or {}).items():
+        d = os.path.join(root, key.replace("/", os.sep))
+        if os.path.isdir(d):
+            out += [(d, p) for p in parts if p in PARTS]
+    return out
+
+
+def set_pending(root, asset_dir, part, pending):
+    """Remember (or forget) that Unreal didn't get the part's publish. A mesh import brings the textures too."""
+    try:
+        path = _pending_file()
+        data = read_json(path, {}) or {}
+        proj = data.setdefault(norm(root), {})
+        key = rel(asset_dir, root)
+        parts = set(proj.get(key, []))
+        if pending:
+            parts.add(part)
+        else:
+            parts -= {part, "textures"} if part == "mesh" else {part}
+        if parts:
+            proj[key] = sorted(parts)
+        else:
+            proj.pop(key, None)
+        if not proj:
+            data.pop(norm(root), None)
+        write_json(path, data)
+    except OSError:
+        pass
+
+
+def import_pending(root, log=print, run_code=None):
+    """Import the publishes Unreal didn't get. run_code(code) -> result dict runs the import code; inside Unreal the
+    bridge passes one that runs it in place (default: through update_unreal). Returns how many were imported."""
+    done = 0
+    for asset_dir, part in pending_imports(root):
+        now = pending_imports(root)
+        if (asset_dir, part) not in now or (part == "textures" and (asset_dir, "mesh") in now):
+            continue                                  # done already, or the mesh import brings them
+        if run_code is None:
+            ok = update_unreal(root, asset_dir, part, log=log).get("ok")
+        else:
+            params = import_params(root, asset_dir, part)
+            if not (params["mesh"] or params["textures"] or params["anims"]):
+                set_pending(root, asset_dir, part, False)
+                continue
+            res = run_code(unreal.import_code(params)) or {}
+            for m in res.get("log", []) or []:
+                log(m)
+            ok = bool(res.get("ok"))
+            if ok:
+                model.record_export(asset_dir, "ue", {"path": params["dest"], "time": now_iso()})
+            set_pending(root, asset_dir, part, not ok)
+        done += bool(ok)
+        log(f"{model.entity_name(asset_dir)}: {'imported into Unreal' if ok else 'Unreal import failed again'}")
+    return done
