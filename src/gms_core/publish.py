@@ -432,18 +432,69 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
     return result
 
 
-def update_library(root, asset_dir, log=print):
-    """Refresh the asset's Blender asset library entry (placeholder or finished mesh, thumbnail) in its model file,
-    in background Blender. The library is the project folder itself, so this is all a publish has to do there."""
-    src = model.existing_work_file(asset_dir, "MDL")
-    if not src or not os.path.isfile(src):
-        return False
+def library_file(asset_dir, data=None):
+    """The work file that holds the asset's Blender library entry: the Texturing file once it exists and the
+    finished mesh is published (the mesh with its materials and textures), else the model file (the blockout
+    placeholder, or the bare mesh before texturing)."""
+    data = data if data is not None else model.entity_data(asset_dir)
+    tex = model.tex_file(asset_dir)
+    rec = record(asset_dir, "mesh", data)
+    if os.path.isfile(tex) and rec and not rec.get("placeholder"):
+        return tex
+    return model.asset_file(asset_dir)
+
+
+def library_candidates(asset_dir):
+    """Work files that may hold the entry (the model and Texturing files that exist)."""
+    return [f for f in (model.asset_file(asset_dir), model.tex_file(asset_dir)) if os.path.isfile(f)]
+
+
+def fresh_parts(asset_dir, data=None):
+    """Parts whose publish still matches its work files."""
+    return [p for p in PARTS if status(asset_dir, p, data) in ("current", "placeholder")]
+
+
+def refresh_fingerprints(asset_dir, parts):
+    """After the pipeline itself re-saved a work file (its library entry), the publishes that matched before match
+    again, so the dot doesn't turn orange for a change nobody made."""
+    if not parts:
+        return
+
+    def upd(d):
+        for p in parts:
+            rec = (d.get("publish") or {}).get(p)
+            if not rec:
+                continue
+            if rec.get("source") and rec.get("fingerprint"):
+                rec["fingerprint"] = fingerprint(os.path.join(asset_dir, rec["source"].replace("/", os.sep)))
+            for r, fp in list((rec.get("inputs") or {}).items()):
+                if fp:
+                    rec["inputs"][r] = fingerprint(os.path.join(asset_dir, r.replace("/", os.sep)))
+    model.update_entity(asset_dir, upd)
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def update_library(root, asset_dir, log=print, skip=()):
+    """Refresh the asset's Blender asset library entry (placeholder, bare or textured mesh, thumbnail) in its
+    library file, and remove a stale entry from the other work file, in background Blender. skip: files the caller
+    updates itself (the one open in Blender). The library is the project folder itself, so this is all a publish
+    has to do there."""
+    target = library_file(asset_dir)
+    files = [f for f in [target] + [f for f in library_candidates(asset_dir) if not _same(f, target)]
+             if os.path.isfile(f) and not any(_same(f, s) for s in skip)]
+    if not files:
+        return bool(skip)
+    fresh = fresh_parts(asset_dir)
     try:
-        res, tail = apps.run_blender_job({"op": "library_entry", "root": root, "asset_dir": asset_dir}, src,
-                                         timeout=600)
+        res, tail = apps.run_blender_job({"op": "library_entry", "root": root, "asset_dir": asset_dir,
+                                          "clear": files[1:]}, files[0], timeout=600)
     except Exception as e:  # noqa: BLE001
         log(f"Blender asset library not updated: {e}")
         return False
+    refresh_fingerprints(asset_dir, fresh)
     if not res or not res.get("ok", True):
         log("Blender asset library not updated: " + ((res or {}).get("error") or " | ".join(tail[-3:])))
         return False

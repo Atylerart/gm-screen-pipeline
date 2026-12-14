@@ -1,12 +1,18 @@
 """The project's Blender asset library is the project folder itself, which mirrors Unreal's Content folder.
 
-Each mesh asset's model file (<Asset>.blend) holds its library entry: a collection named after the asset (not in any
-scene; SM_<Asset> / SK_<Asset>, or the bare name for older assets) that holds the Blockout while Unreal has the placeholder, and the EXPORT_ collection once the finished mesh
-is published. Layouts link that collection (from the Asset Browser or Link Asset), so placed copies follow the
-publish. The entry's catalog is the asset's folder (Props/Furniture/Crate), the same path as in Unreal.
+Each mesh asset has one library entry: a collection named after the asset (not in any scene; SM_<Asset> /
+SK_<Asset>, or the bare name for older assets). It lives in the asset's library file (gms_core.publish.library_file):
+- the model file (<Asset>.blend) while Unreal has the placeholder (the entry holds the Blockout) or the finished mesh
+  has no Texturing file yet (the EXPORT_ collection);
+- the Texturing file (<Asset>_Tex.blend) once it exists and the finished mesh is published: the entry holds the
+  Texturing file's override of the model, so it carries the asset's materials and textures.
+Layouts link that collection (from the Asset Browser or Link Asset), so placed copies follow the publish; a layout
+that still links the entry from the other file is switched over when it opens (linking.refresh_entries). The
+entry's catalog is the asset's folder (Props/Furniture/Crate), the same path as in Unreal.
 
 The entry is made with the asset, refreshed by every mesh publish (gms_core.publish.update_library runs the
-library_entry job) and kept in step whenever the model file is saved."""
+library_entry job) and kept in step whenever the model or Texturing file is saved; the file that is not the library
+file loses its entry, so the Asset Browser never shows the asset twice."""
 import os
 import uuid
 
@@ -123,11 +129,34 @@ def entry_source(asset_dir, data):
     return exp, False
 
 
+def _same(a, b):
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def is_library_file(asset_dir, data=None):
+    """True when the open file is the one that should hold the asset's entry."""
+    return bool(bpy.data.filepath) and _same(bpy.data.filepath, publish.library_file(asset_dir, data))
+
+
+def clear_entries(keep=None):
+    """Remove the library mark from entries in the open file (all, or all but keep). Returns how many."""
+    n = 0
+    for c in bpy.data.collections:
+        if c is not keep and c.library is None and c.get(ENTRY_PROP) and c.asset_data is not None:
+            c.asset_clear()
+            n += 1
+    return n
+
+
 def update_entry(root, asset_dir, preview=False):
-    """Make or refresh the asset's library entry in the open model file. preview: also make its thumbnail.
-    Returns (entry collection or None, placeholder). Marks the file changed; the caller saves."""
+    """Make or refresh the asset's library entry in the open model or Texturing file; in the one that is not the
+    library file, remove it. preview: also make its thumbnail. Returns (entry collection or None, placeholder).
+    Marks the file changed; the caller saves."""
     data = model.entity_data(asset_dir)
     if not is_mesh_asset(asset_dir, data):
+        return None, False
+    if not is_library_file(asset_dir, data):
+        clear_entries()
         return None, False
     child, placeholder = entry_source(asset_dir, data)
     name = entry_name(asset_dir, data)
@@ -149,8 +178,10 @@ def update_entry(root, asset_dir, preview=False):
             entry.asset_mark()
         ad = entry.asset_data
         ad.catalog_id = ensure_catalog(root, rel(asset_dir, root))
+        textured = _same(bpy.data.filepath, model.tex_file(asset_dir))
         ad.description = ("Placeholder (blockout): replaced by the finished mesh when it is published"
-                          if placeholder else f"{name}: the published mesh")
+                          if placeholder else f"{name}: the published mesh"
+                          + (" with its materials" if textured else " (not textured yet)"))
         for t in list(ad.tags):
             if t.name == PLACEHOLDER_TAG and not placeholder:
                 ad.tags.remove(t)
@@ -158,22 +189,36 @@ def update_entry(root, asset_dir, preview=False):
             ad.tags.new(PLACEHOLDER_TAG)
         if preview:
             make_preview(entry)
-    for c in bpy.data.collections:                    # an entry left over from a rename
-        if c is not entry and c.library is None and c.get(ENTRY_PROP) and c.asset_data is not None:
-            c.asset_clear()
+    clear_entries(keep=entry)                         # an entry left over from a rename
     return entry, placeholder
 
 
-def has_entry(asset_dir):
-    """True when the asset's model file on disk holds its library entry (an asset-marked collection)."""
-    src = model.existing_work_file(asset_dir, "MDL")
-    if not src:
+def entry_in(path, asset_dir):
+    """True when the .blend on disk holds the asset's library entry (an asset-marked collection)."""
+    if not path or not os.path.isfile(path):
         return False
+    if bpy.data.filepath and _same(path, bpy.data.filepath):        # the open file: as it is in memory
+        c = _local(entry_name(asset_dir))
+        return c is not None and c.asset_data is not None
     try:
-        with bpy.data.libraries.load(src, link=True, assets_only=True) as (data_from, _data_to):
+        with bpy.data.libraries.load(path, link=True, assets_only=True) as (data_from, _data_to):
             return entry_name(asset_dir) in data_from.collections
     except (OSError, RuntimeError):
         return False
+
+
+def has_entry(asset_dir):
+    """True when the asset's library file on disk holds its entry."""
+    return entry_in(publish.library_file(asset_dir), asset_dir)
+
+
+def needs_update(asset_dir, skip=()):
+    """The library file lacks the entry, or the other work file still has one."""
+    lib = publish.library_file(asset_dir)
+    if not any(_same(lib, s) for s in skip) and not entry_in(lib, asset_dir):
+        return True
+    return any(entry_in(f, asset_dir) for f in publish.library_candidates(asset_dir)
+               if not _same(f, lib) and not any(_same(f, s) for s in skip))
 
 
 def make_preview(entry):
@@ -281,16 +326,17 @@ def render_preview(coll, png):
 # Keeping entries in step
 # ---------------------------------------------------------------------------
 def _open_model_asset():
-    """The asset whose model file is open, or ""."""
-    if not bpy.data.filepath:
+    """The asset whose model or Texturing file is open, or ""."""
+    if not bpy.data.filepath or not bpy.data.filepath.lower().endswith(".blend"):
         return ""
     d, tasks = model.file_tasks(bpy.data.filepath)
-    return d if tasks == ["MDL"] else ""
+    return d if tasks in (["MDL"], ["TEX"]) else ""
 
 
 @persistent
 def on_save_pre(*_a):
-    """Saving a model file keeps its entry in step with the publish record (and gives it a thumbnail once)."""
+    """Saving a model or Texturing file keeps the entry in step with the publish record (and gives it a thumbnail
+    once)."""
     asset_dir = _open_model_asset()
     root = project_root() if asset_dir else ""
     if not root:
@@ -307,8 +353,9 @@ _healed = set()
 
 
 def heal(root):
-    """Once per project and session: mesh assets whose model file has no library entry on disk get one (background
-    Blender; the open model file is updated here and saved, when it has no unsaved changes of its own)."""
+    """Once per project and session: mesh assets whose library file has no entry on disk, or whose other work file
+    still has one, are fixed (background Blender; the open model / Texturing file is updated here and saved, when it
+    has no unsaved changes of its own)."""
     if root in _healed:
         return
     _healed.add(root)
@@ -317,16 +364,23 @@ def heal(root):
     for d in model.iter_assets(root):
         if not is_mesh_asset(d) or not model.existing_work_file(d, "MDL"):
             continue
-        if open_asset and os.path.normcase(d) == os.path.normcase(open_asset):
+        skip = ()
+        if open_asset and _same(d, open_asset):
+            skip = (bpy.data.filepath,)
             dirty = bpy.data.is_dirty
-            if update_entry(root, d)[0] is not None and not dirty:
+            fresh = publish.fresh_parts(d)
+            had = any(c.get(ENTRY_PROP) and c.asset_data is not None for c in bpy.data.collections
+                      if c.library is None)
+            entry = update_entry(root, d)[0]
+            if (entry is not None) != had and not dirty:      # only when the entry was added or removed
                 bpy.ops.wm.save_mainfile()
-        elif not has_entry(d):
-            todo.append(d)
+                publish.refresh_fingerprints(d, fresh)
+        if needs_update(d, skip):
+            todo.append((d, skip))
     if todo:
-        log(f"Asset library: adding {len(todo)} asset(s) in the background")
-        run_async(lambda: sum(bool(publish.update_library(root, d, log)) for d in todo),
-                  lambda n, err: log(f"Asset library: {n} of {len(todo)} added" if err is None else str(err)))
+        log(f"Asset library: updating {len(todo)} asset(s) in the background")
+        run_async(lambda: sum(bool(publish.update_library(root, d, log, skip)) for d, skip in todo),
+                  lambda n, err: log(f"Asset library: {n} of {len(todo)} updated" if err is None else str(err)))
 
 
 @persistent

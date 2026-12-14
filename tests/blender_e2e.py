@@ -14,7 +14,7 @@ import bpy  # noqa: E402
 import game_art_setup as gas  # noqa: E402
 
 gas.register()
-from game_art_setup import common, jobs, scene  # noqa: E402
+from game_art_setup import common, jobs, linking, scene  # noqa: E402
 from game_art_setup import publish as apub  # noqa: E402
 from game_art_setup.gms_core import model, project, publish  # noqa: E402
 
@@ -184,6 +184,39 @@ assert list(m["trims"]) == ["M_Wood"] and m["inputs"] == [model.asset_file(ad)],
 r = publish.publish(root, ad, "mesh", "with materials", "me", exporter=lambda *a: m, update_ue=False, log=print)
 assert r["ok"] and publish.status(ad, "mesh") == "current", r
 assert publish.record(ad, "mesh")["source"] == "Crate_Tex.blend"
+
+# The finished, textured mesh: the library entry moves to the Texturing file (with its materials); a layout that
+# linked the model file's entry switches over; the model file loses its entry (no duplicate in the Asset Browser)
+assert os.path.normcase(publish.library_file(ad)) == os.path.normcase(model.tex_file(ad))
+fresh = publish.fresh_parts(ad)
+entry, ph = library.update_entry(root, ad, preview=True)
+assert entry is not None and not ph and [c.name for c in entry.children] == ["EXPORT_SM_Crate"]
+assert entry.children[0].override_library is not None and entry.asset_data is not None
+bpy.ops.wm.save_mainfile()
+publish.refresh_fingerprints(ad, fresh)                     # saved by the pipeline itself: still "current"
+assert publish.status(ad, "mesh") == "current"
+assert library.entry_in(model.tex_file(ad), ad) and library.entry_in(model.asset_file(ad), ad)
+assert library.needs_update(ad)
+bpy.ops.wm.read_homefile(use_empty=True)
+with bpy.data.libraries.load(model.asset_file(ad), link=True) as (_f, _t):
+    _t.collections = ["SM_Crate"]
+placed = bpy.data.objects.new("placed", None)
+placed.instance_type, placed.instance_collection = "COLLECTION", _t.collections[0]
+bpy.context.scene.collection.objects.link(placed)
+assert linking.refresh_entries() == 1
+assert os.path.normcase(bpy.path.abspath(placed.instance_collection.library.filepath)) == \
+    os.path.normcase(model.tex_file(ad))
+mats = [s.material.name for o in placed.instance_collection.all_objects if o.type == "MESH" for s in o.material_slots]
+assert "M_Crate" in mats, mats
+fresh = publish.fresh_parts(ad)
+bpy.ops.wm.open_mainfile(filepath=model.asset_file(ad))
+assert library.update_entry(root, ad) == (None, False)
+assert bpy.data.collections["SM_Crate"].asset_data is None
+bpy.ops.wm.save_mainfile()
+publish.refresh_fingerprints(ad, fresh)
+assert not library.needs_update(ad) and publish.status(ad, "mesh") == "current"
+bpy.ops.wm.open_mainfile(filepath=model.tex_file(ad))
+tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "SM_Crate"]
 os.utime(model.asset_file(ad), None)                                    # the model is saved again (same bytes)
 assert publish.status(ad, "mesh") == "current"
 with open(model.asset_file(ad), "ab") as f:                             # ... and now really changed

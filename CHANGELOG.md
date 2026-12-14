@@ -9,6 +9,11 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Textured assets in the Blender asset library**: once an asset has a Texturing file and its finished mesh is
+  published, its library entry lives in `<Asset>_Tex.blend` (the mesh with its materials and textures) instead of
+  the model file. The model file's entry is removed so the asset shows once, layouts that placed the bare model
+  switch to the textured one when they open, and the pipeline's own save of the entry no longer turns the publish
+  dot orange.
 - **Industry names** (Allar / Epic style) for assets and environments made from now on: materials `M_<Asset>`
   (`M_<Asset>_<Part>`), Low meshes `SM_<Asset>` (`SK_` for characters; several: `SM_<Asset>_<Part>`), High meshes
   `SM_<Asset>_high`, collision `UCX_<mesh>_##` follows its mesh, the rig's armature `root`, library entries

@@ -258,7 +258,8 @@ class GAS_OT_publish(bpy.types.Operator):
         comment, user = self.comment, user_name(root)
         task = model.file_tasks(bpy.data.filepath)[1][0]
         label = f"{model.entity_name(asset_dir)} " + " and ".join(publish.PART_LABEL[p].lower() for p in parts)
-        here = _is_model_file(asset_dir) and "mesh" in parts      # the library entry lives in this open file
+        open_file = bpy.data.filepath
+        here = "mesh" in parts and task in ("MDL", "TEX")     # this open file may hold the library entry
 
         def work():
             return publish.publish_task(root, asset_dir, task, comment, user,
@@ -275,17 +276,27 @@ class GAS_OT_publish(bpy.types.Operator):
                 notify(f"{label}: not published.\n" + "\n".join(res.get("errors") or [res.get("message", "")]),
                        "ERROR")
             else:
-                if here and _is_model_file(asset_dir):
-                    from .library import make_preview, update_entry
-                    entry, _p = update_entry(root, asset_dir)
-                    if entry is not None:
-                        make_preview(entry)
-                    bpy.ops.wm.save_mainfile()
+                if here and bpy.data.filepath == open_file:
+                    _library_after_publish(root, asset_dir, open_file)
                 lines = [f"{label}: {res['message']}"] + ([res["unreal"]] if res.get("unreal") else [])
                 notify("\n".join(lines), "INFO" if not res.get("warnings") else "ERROR")
         run_async(work, done)
         self.report({"INFO"}, f"Publishing {label}…")
         return {"FINISHED"}
+
+
+def _library_after_publish(root, asset_dir, open_file):
+    """The library entry after a mesh publish: refreshed (or removed) in the open file here, the other work file
+    in background Blender."""
+    from .library import make_preview, needs_update, update_entry
+    fresh = publish.fresh_parts(asset_dir)
+    entry, _p = update_entry(root, asset_dir)
+    if entry is not None:
+        make_preview(entry)
+    bpy.ops.wm.save_mainfile()
+    publish.refresh_fingerprints(asset_dir, fresh)
+    if needs_update(asset_dir, skip=(open_file,)):
+        run_async(lambda: publish.update_library(root, asset_dir, log, skip=(open_file,)), lambda _r, _e: None)
 
 
 def publishing(asset_dir, part):

@@ -18,8 +18,8 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty
 
 from .common import (COLL_HIGH, COLL_REF, current_asset, current_entity, current_task, forget_current, log,
-                     project_root, props_dialog, set_task)
-from .gms_core import model, ue_paths
+                     project_root, props_dialog, run_async, set_task)
+from .gms_core import model, publish, ue_paths
 from .gms_core.util import rel
 from .scene import (build_materials_for_asset, ensure_collection, ensure_material, export_collection_name,
                     layer_collection, set_units, set_view_transform, tidy_fake_users)
@@ -440,6 +440,11 @@ def finish_tex_file(job):
     save_slot_map(job["entity_dir"], bpy.context.scene)
     set_task(job["entity_dir"], "TEX", "wip", job["target"])
     forget_current()
+    root = project_root()
+    if root and not bpy.app.background and \
+            os.path.normcase(publish.library_file(job["entity_dir"])) == os.path.normcase(job["target"]):
+        d, target = job["entity_dir"], job["target"]     # the textured entry is here now: the model's goes
+        run_async(lambda: publish.update_library(root, d, log, skip=(target,)), lambda _r, _e: None)
     log(f"{os.path.basename(job['target'])}: linked the model" + (f"; trim sheets: {len(trims)} slot(s)"
                                                                  if trims else ""))
     if trims and not bpy.app.background:

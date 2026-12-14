@@ -101,12 +101,22 @@ def send_to_painter(cmd):
 
 
 def library_entry(cmd):
-    """Refresh the open model file's asset library entry (and thumbnail), then save the file."""
-    from .library import update_entry
-    entry, placeholder = update_entry(cmd["root"], cmd["asset_dir"], preview=True)
-    if entry is not None or bpy.data.is_dirty:
-        bpy.ops.wm.save_mainfile()
-    return {"entry": entry.name if entry is not None else "", "placeholder": placeholder}
+    """Refresh the asset library entry (and thumbnail) in the open model / Texturing file and save it (in the file
+    that is not the library file this removes the entry). cmd["clear"]: other work files of the asset; any that
+    still holds an entry is opened, cleared and saved."""
+    from .library import entry_in, update_entry
+    root, asset_dir = cmd["root"], cmd["asset_dir"]
+    entry, placeholder = update_entry(root, asset_dir, preview=True)
+    bpy.ops.wm.save_mainfile()
+    out = {"entry": entry.name if entry is not None else "", "placeholder": placeholder,
+           "file": bpy.data.filepath, "cleared": []}
+    for f in cmd.get("clear") or []:
+        if entry_in(f, asset_dir):
+            bpy.ops.wm.open_mainfile(filepath=f)
+            update_entry(root, asset_dir)
+            bpy.ops.wm.save_mainfile()
+            out["cleared"].append(f)
+    return out
 
 
 def remap_paths(cmd):

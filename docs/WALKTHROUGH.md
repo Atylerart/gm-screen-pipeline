@@ -247,7 +247,7 @@ See the table in section 2.
 | `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
 | `levelsync_ops.py` | Sync Level: diff with the step's sublevel, review list, apply both ways |
 | `levelsync_scene.py` | Sync Level, Blender side: reading the step file into items and applying changes to it |
-| `library.py` | The project's Blender asset library: the project folder, one entry per mesh asset in its model file (made with the asset, refreshed by Publish and on save) |
+| `library.py` | The project's Blender asset library: the project folder, one entry per mesh asset, in its model file until the textured mesh is published, then in its Texturing file (made with the asset, refreshed by Publish and on save) |
 | `ui_presets.py` | Per-task editor layouts (Layout: the Asset Browser instead of the Timeline), applied the first time a task file opens |
 | `jobs.py` | Background jobs for GM's Screen (`GMS_BLENDER_JOB`) |
 | `panels.py` | The sidebar panels and preferences |
