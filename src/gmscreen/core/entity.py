@@ -224,6 +224,8 @@ class Entity:
         def sub(*names):
             path, ents = self.dir, entries
             for n in names:
+                if n in (".", ""):                     # a file directly in the entity folder (<Asset>.blend)
+                    continue
                 en = ents.folder(n) if ents else None
                 if en is None:
                     return os.path.join(self.dir, *names), None

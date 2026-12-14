@@ -176,3 +176,21 @@ def test_open_unreal_button(win, proj, monkeypatch):
     monkeypatch.setattr(unreal, "run_in_editor", lambda *a, **k: (True, ["ok"]))
     win.ue_button.click()
     assert launched == [up]
+
+
+def test_scan_finds_files_in_the_asset_folder(tmp_path):
+    """The background scan finds work files that sit directly in the asset folder (<Asset>.blend) and in subfolders."""
+    from gms_core import project
+    from gmscreen.core.entity import Entity
+    root = str(tmp_path / "P")
+    project.create(root, "P")
+    ad = model.create_asset(root, "Crate", "Prop", "STATIC", user="me")
+    for f in (model.asset_file(ad), model.anim_file(ad)):
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        open(f, "w").close()
+    e = Entity(root, ad, model.entity_data(ad), "asset")
+    e.scan_files()
+    e.scanned = True
+    assert e.work_file("MDL") == model.asset_file(ad)
+    assert e.work_file("ANIM") == model.anim_file(ad)
+    assert e.work_file("TEX") == ""
