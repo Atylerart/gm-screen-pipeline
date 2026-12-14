@@ -236,8 +236,9 @@ class NewProjectDialog(QDialog):
         else:
             notes.append("Pick a folder. It is created if it does not exist yet.")
         lay = layout.DEFAULTS
-        notes.append(f"Creates {lay['assets']}, {lay['environments']}, {lay['project_ref']}, {lay['documents']}, "
-                     f"{lay['story']} and a .gmscreen folder (the tracker's data).")
+        notes.append(f"Creates {lay['characters']}, {lay['props']}, {lay['materials']} and {lay['environments']}, "
+                     "and a .gmscreen folder (the tracker's data). "
+                     f"{lay['project_ref']}, {lay['documents']} and {lay['story']} are made when first used.")
         self.note.setText("\n\n".join(notes))
         self.bb.button(QDialogButtonBox.Ok).setEnabled(bool(d))
 

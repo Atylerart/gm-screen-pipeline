@@ -136,3 +136,17 @@ def test_convert_and_check_windows(win, monkeypatch):
     wait(app, lambda: sent)
     assert sent[0]["moves"] == [["/Game/Props/SM_Crate", "/Game/Elixir/Props/Prop/Crate", ""]]
     sd.close()
+
+
+def test_dialogs_open(win, tmp_path):
+    """Every dialog builds without errors (new project, asset, environment, settings incl. Folder Layout)."""
+    from gmscreen.ui.dialogs import NewAssetDialog, NewEnvDialog, NewProjectDialog
+    from gmscreen.ui.settings_dialog import SettingsDialog
+    np = NewProjectDialog(win)
+    np.folder.setText(str(tmp_path / "Fresh"))
+    assert "Props" in np.note.text()
+    for dlg in (np, NewAssetDialog(win.project, win), NewEnvDialog(win.project, win),
+                SettingsDialog(win.settings, win.project, win)):
+        dlg.show()
+        _app().processEvents()
+        dlg.close()
