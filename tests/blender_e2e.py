@@ -156,12 +156,21 @@ assert common.current_task() == "TEX"
 tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "Crate_low"]
 assert tob and tob[0].override_library is not None, texturing.tex_objects(bpy.context.scene)
 slots = tob[0].material_slots
-assert [s.link for s in slots] == ["OBJECT", "OBJECT"]
+assert [s.link for s in slots] == ["OBJECT", "DATA"]          # the trim slot keeps the model's link
 assert slots[0].material.library is None and slots[0].material.name == "Crate"       # this file's own material
 assert texturing.trim_dir_of(slots[1].material) == wood                              # the trim stays linked
 assert model.entity_data(ad)["tex_slots"]["Crate_low"][1]["material"] == "Wood"
 wire_bc(slots[0].material, png(os.path.join(work, "crate_paint.png"), value=0.25))   # an image made in Blender
 bpy.ops.wm.save_mainfile()
+assert not slots[0].material.use_fake_user                                          # used, so no fake user
+bpy.ops.wm.open_mainfile(filepath=model.tex_file(ad))                               # still assigned after reopening
+common.forget_current()
+tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "Crate_low"]
+slots = tob[0].material_slots
+assert slots[0].material.name == "Crate" and slots[0].material.library is None and \
+    not slots[0].material.use_fake_user and slots[0].material.users == 1, slots[0].material.users
+assert slots[1].material is not None and texturing.trim_dir_of(slots[1].material) == wood, \
+    (slots[1].material, [(m.name, m.library) for m in bpy.data.materials])
 assert apub.current_parts() == (ad, ["mesh", "textures"])
 tex_out = os.path.join(work, "tex_export")
 t = apub.export_open_file(ad, "textures", tex_out)

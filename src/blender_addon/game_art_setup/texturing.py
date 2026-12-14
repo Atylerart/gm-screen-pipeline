@@ -22,7 +22,7 @@ from .common import (COLL_HIGH, COLL_REF, current_asset, current_entity, current
 from .gms_core import model, ue_paths
 from .gms_core.util import rel
 from .scene import (build_materials_for_asset, ensure_collection, ensure_material, export_collection_name,
-                    layer_collection, set_units, set_view_transform)
+                    layer_collection, set_units, set_view_transform, tidy_fake_users)
 
 CHECKER = "GMS_UVChecker"
 CHECKER_PROP = "gms_checker_before"     # object -> the slot materials the checker replaced
@@ -322,11 +322,11 @@ def _link_model(asset_dir, data, name):
                 continue
             for slot in ob.material_slots:
                 mat = slot.material
+                if trim_dir_of(mat):                 # the model's own link to the trim sheet: nothing to override
+                    trims.append((ob.name, mat.name))    # (an override pointing at it would not survive a reload)
+                    continue
                 slot.link = "OBJECT"
-                if trim_dir_of(mat):
-                    slot.material = mat
-                    trims.append((ob.name, mat.name))
-                elif mat is None or mat.name == CHECKER:
+                if mat is None or mat.name == CHECKER:
                     slot.material = ensure_material(name)
                 else:
                     slot.material = ensure_material(mat.name)
@@ -449,9 +449,16 @@ def finish_tex_file(job):
 @bpy.app.handlers.persistent
 def on_save_pre(*_args):
     """Model file: a Low mesh without a material gets the asset's own material, so the Texturing file and Painter
-    have a slot named after the asset (never Painter's "DefaultMaterial")."""
-    if not bpy.data.filepath or current_task() != "MDL":
-        return
+    have a slot named after the asset (never Painter's "DefaultMaterial"). Every asset file: materials in use lose
+    the fake user they were made with."""
+    task = current_task() if bpy.data.filepath else ""
+    if task == "MDL":
+        _model_materials()
+    if task in ("MDL", "TEX", "RIG"):
+        tidy_fake_users()
+
+
+def _model_materials():
     asset_dir, data = current_asset()
     exp = next((c for c in bpy.data.collections if c.name.startswith("EXPORT_") and c.library is None), None)
     if not asset_dir or exp is None:

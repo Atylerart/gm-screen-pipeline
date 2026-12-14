@@ -102,12 +102,21 @@ def configure_exporter(coll, asset_engine_name, out_dir_rel=EXPORT_DIR_REL):
 
 
 def ensure_material(name):
-    """This file's own material of that name (never a linked one: a model's or a trim sheet's), made if needed."""
+    """This file's own material of that name (never a linked one: a model's or a trim sheet's), made if needed.
+    A new one is kept by a fake user until a mesh uses it (tidy_fake_users takes it off then)."""
     mat = next((m for m in bpy.data.materials if m.name == name and m.library is None), None)
     if mat is None:
         mat = bpy.data.materials.new(name)
         mat.use_fake_user = True
     return mat
+
+
+def tidy_fake_users():
+    """Fake users only on this file's materials that nothing uses yet (so they are saved); a material a mesh uses
+    doesn't need one. Called before each save of a pipeline file."""
+    for m in bpy.data.materials:
+        if m.library is None and m.use_fake_user and m.users > 1:
+            m.use_fake_user = False
 
 
 def add_scale_reference(ref_coll):
