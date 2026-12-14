@@ -59,14 +59,14 @@ def draw_publish(layout):
 
 def draw_env(layout, env_dir, data, task):
     tb = layout.box()
-    tb.label(text="Tasks", icon="CHECKBOX_HLT")
+    tb.label(text="Tasks", icon="PRESET")
     col = tb.column(align=True)
+    here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
     for tid, label, _code, app in model.ENV_TASKS:
-        if tid == task:
-            continue
         st = ((data.get("tasks") or {}).get(tid) or {}).get("status")
         r = col.row(align=True)
-        r.label(text=label, icon="BLENDER" if app == "blender" else "WORLD_DATA")
+        r.label(text=label + ("" if app == "blender" else "  (Unreal)"),
+                icon="RADIOBUT_ON" if tid in here else "RADIOBUT_OFF")
         r.operator_menu_enum("gameart.set_status", "status", text=status_label(st)).task = tid
     tb.label(text="Blockout and Layout both happen in this file.", icon="INFO")
     tb.label(text="Set Dressing, Lighting and Polish are done in Unreal.")
@@ -77,18 +77,18 @@ def draw_env(layout, env_dir, data, task):
 
 def draw_asset(layout, context, asset_dir, data, task):
     tb = layout.box()
-    tb.label(text="Other tasks", icon="CHECKBOX_HLT")
+    tb.label(text="Tasks", icon="PRESET")
     col = tb.column(align=True)
     here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
     for t in model.tasks_for(data.get("category", ""), data.get("mesh_type", "static")):
-        if t == task:
-            continue
         r = col.row(align=True)
-        r.label(text=model.TASK_LABELS.get(t, t) + (" (this file)" if t in here else ""))
+        r.label(text=model.TASK_LABELS.get(t, t), icon="RADIOBUT_ON" if t in here else "RADIOBUT_OFF")
         r.operator_menu_enum("gameart.set_status", "status",
                              text=status_label(((data.get("tasks") or {}).get(t) or {}).get("status"))).task = t
         sub = r.row(align=True)
-        if t == "TEX":
+        if t in here:
+            sub.label(text="open now")
+        elif t == "TEX":
             sub.enabled = "MDL" in here
             sub.operator("gameart.send_to_painter", text="Painter", icon="BRUSH_DATA")
         elif t not in here:
