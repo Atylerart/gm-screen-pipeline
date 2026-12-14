@@ -24,19 +24,8 @@ def _row(rid, title, ok, level, detail, fix="", fix_text="Fix"):
             "fix_text": fix_text}
 
 
-def name_confirmed(store):
-    return bool((store.users.get(store.user_id) or {}).get("name_confirmed"))
-
-
 def run(settings, store):
     rows = []
-    if store is not None:
-        u = store.users.get(store.user_id) or {}
-        ok = name_confirmed(store)
-        rows.append(_row("name", "Your name", ok, "required",
-                         f"Shown to the team on statuses, notes and publishes. Now: {u.get('name') or '?'}" if ok
-                         else "Tell the team who you are (shown on statuses, notes and assignments).",
-                         "name", "Set my name"))
     for key, name, level, why in APPS:
         path = settings[key] or ""
         ok = bool(path) and os.path.exists(path)

@@ -24,14 +24,12 @@ class ProjectActions:
             if not isinstance(rows, list) or project is not self.project:
                 return
             bad = setupcheck.problems(rows)
-            need_name = any(r["id"] == "name" and not r["ok"] for r in rows)
-            unattended = os.environ.get("GMS_SELFTEST") or os.environ.get("GMS_NO_SETUP_CHECK")
             if dialog is not None:                # an open setup check window: update it in place
                 try:
                     dialog.set_rows(rows)
                 except RuntimeError:              # closed meanwhile
                     pass
-            elif show or (need_name and not unattended and auto_open):
+            elif show:
                 from .setup_dialog import SetupCheckDialog
                 SetupCheckDialog(self, rows).exec()
                 self.setup_check(auto_open=False)
@@ -47,20 +45,8 @@ class ProjectActions:
 
     def setup_fix(self, fix, parent=None):
         """Run one Fix from the setup check (parent: the setup check window, so dialogs open on top of it)."""
-        p = self.project
         par = parent or self
-        if fix == "name" and p:
-            u = p.users.get(p.user_id) or {}
-            name, ok = QInputDialog.getText(
-                par, "Your name", "Your name as the team should see it (on statuses, notes, assignments):",
-                text=u.get("name", ""))
-            if ok and name.strip():
-                u["name"] = name.strip()
-                u["name_confirmed"] = True
-                u["initials"] = "".join(x[0] for x in name.split()[:2]).upper() or u.get("initials", "")
-                p.save_users()
-                self.refresh()
-        elif fix.startswith("settings:"):
+        if fix.startswith("settings:"):
             self.open_settings(focus=fix.split(":", 1)[1], parent=par)
         elif fix == "install":
             from .first_run import install_all

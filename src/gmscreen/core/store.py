@@ -22,7 +22,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from gms_core import layout, model, project
-from gms_core.util import now_iso, os_user, rel
+from gms_core.util import now_iso, os_display_name, os_user, rel
 
 from .listing import Listing, list_dir, read_json_entry
 from .entity import Entity
@@ -159,14 +159,20 @@ class Store(TrackerMixin):
 
     def ensure_current_user(self):
         """Pick or create this computer's user (OS login name)."""
-        if self.user_id in self.users:
-            return self.user_id
         login = os_user().lower()
-        for uid, u in self.users.items():
-            if uid == login or u.get("os_login", "").lower() == login:
-                self.user_id = uid
-                return uid
-        self.user_id = self.add_user(os_user(), user_id=re.sub(r"[^a-z0-9_]", "", login) or "user")
+        if self.user_id not in self.users:
+            self.user_id = next((uid for uid, u in self.users.items()
+                                 if uid == login or u.get("os_login", "").lower() == login), "")
+        if self.user_id:
+            u = self.users[self.user_id]
+            if not u.get("name_confirmed") and u.get("name", "").lower() in (login, self.user_id):
+                full = os_display_name()        # a name still equal to the login: use the account's full name
+                if full.lower() != login:
+                    u["name"] = full
+                    u["initials"] = "".join(x[0] for x in full.split()[:2]).upper() or u.get("initials", "")
+                    self.save_users()
+            return self.user_id
+        self.user_id = self.add_user(os_display_name(), user_id=re.sub(r"[^a-z0-9_]", "", login) or "user")
         self.users[self.user_id]["os_login"] = login
         self.save_users()
         return self.user_id

@@ -27,3 +27,8 @@ Installers and zips are never committed (`.gitignore` blocks them).
 
 ## Commit messages
 Short imperative summary line (`Fix layout sync with unit scale 0.01`), blank line, then why if it is not obvious.
+
+## Fast testing on Windows (no installer)
+`tools\dev\dev_update.bat`: pulls the branch, builds GM's Screen from `src/` into `.dev\app`, installs the Blender
+add-on, Painter plugin and Unreal bridge from it, and starts GM's Screen with its console showing errors. Needs Git
+and Python 3.13 (python.org, with the `py` launcher). The first run makes `.venv`.

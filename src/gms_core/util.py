@@ -30,6 +30,26 @@ def os_user():
     return os.environ.get("USERNAME") or os.environ.get("USER") or "user"
 
 
+def os_display_name():
+    """The person's full name from the OS account (Windows: the account's display name, e.g. "Austin Tyler"; Mac /
+    Linux: the passwd full name), else the login name."""
+    try:
+        if IS_WIN:
+            import ctypes
+            size = ctypes.c_ulong(256)
+            buf = ctypes.create_unicode_buffer(size.value)
+            if ctypes.windll.secur32.GetUserNameExW(3, buf, ctypes.byref(size)) and buf.value.strip():  # NameDisplay
+                return buf.value.strip()
+        else:
+            import pwd
+            full = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+            if full:
+                return full
+    except Exception:  # noqa: BLE001  (domain lookups can fail offline)
+        pass
+    return os_user()
+
+
 def natural_key(text):
     """Sort key so 'Blender 5.10' comes after 'Blender 5.9'."""
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
