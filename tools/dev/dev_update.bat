@@ -14,7 +14,8 @@ git log -1 --format="   now at %%h  %%s"
 
 if not exist "%PY%" (
   echo == 2/5 Making the Python environment ^(first time only, takes a minute^)
-  py -3.13 -m venv .venv || goto :fail
+  rem any Python 3.10 - 3.15 works (Qt's wheels cover them all); 3.13 is what the installer ships
+  py -3.13 -m venv .venv 2>nul || py -3 -m venv .venv 2>nul || python -m venv .venv || goto :fail
 ) else (
   echo == 2/5 Python environment is ready
 )
