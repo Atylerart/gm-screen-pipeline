@@ -195,7 +195,7 @@ def uproject_for_root(root):
         p = os.path.normpath(os.path.join(root, rel_path))
         if os.path.isfile(p):
             return p
-    return up or ""
+    return ""
 
 
 def root_for_uproject(uproject):

@@ -198,20 +198,30 @@ def _key(root):
     return os.path.normpath(root)
 
 
+def _merged(projects, root):
+    """Every entry for root (paths compare without capitals), merged: the entry saved under root's exact
+    key wins, so an old duplicate (D:\\Projects\\Test vs TEST) can't override current values."""
+    exact = _key(root)
+    merged = {}
+    for r, d in projects.items():
+        if r != exact and norm(r) == norm(root):
+            merged.update(d or {})
+    merged.update(projects.get(exact) or {})
+    return merged
+
+
 def project_settings(root):
     """This user's settings for one project: {"user_id", "uproject"}."""
-    projects = user_settings().get("projects") or {}
-    for r, d in projects.items():
-        if norm(r) == norm(root):
-            return d or {}
-    return {}
+    return _merged(user_settings().get("projects") or {}, root)
 
 
 def set_project_setting(root, key, value):
     s = user_settings()
     projects = s.setdefault("projects", {})
+    merged = _merged(projects, root)
     for r in list(projects):
-        if norm(r) == norm(root) and r != _key(root):
-            projects[_key(root)] = projects.pop(r)
-    projects.setdefault(_key(root), {})[key] = value
+        if norm(r) == norm(root):
+            del projects[r]
+    merged[key] = value
+    projects[_key(root)] = merged
     write_json(settings_path(), s)

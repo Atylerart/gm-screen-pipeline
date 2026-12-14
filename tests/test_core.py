@@ -335,3 +335,30 @@ def test_setup_writes_read_only_files(proj, tmp_path):
     ue_paths.setup_ue_project(str(up), proj["root"], log=lambda *_: None)
     assert "PythonScriptPlugin" in up.read_text()
     assert (tmp_path / "UE" / ue_paths.UE_LINK_FILE).is_file()
+
+
+def test_stale_duplicate_project_entry_does_not_win(tmp_path, monkeypatch):
+    """settings.json with D:/Projects/Test (old, missing .uproject) and D:/Projects/TEST (current):
+    the exact entry wins, and a write merges them keeping the current values."""
+    import os
+    from gms_core import project, util
+    monkeypatch.setattr(project, "norm", lambda p: os.path.normpath(p).lower())   # Windows-style match
+    root = tmp_path / "TEST"
+    root.mkdir()
+    exact = os.path.normpath(str(root))
+    stale = os.path.join(str(tmp_path), "Test")
+    util.write_json(project.settings_path(), {"projects": {
+        stale: {"uproject": "D:/gone/Elixir.uproject", "user_id": "old"},
+        exact: {"uproject": "D:/Projects/TEST/TEST/TEST.uproject"}}})
+    got = project.project_settings(str(root))
+    assert got["uproject"].endswith("TEST.uproject") and got["user_id"] == "old"
+    project.set_project_setting(str(root), "x", 1)
+    projects = util.read_json(project.settings_path())["projects"]
+    assert list(projects) == [exact]
+    assert projects[exact]["uproject"].endswith("TEST.uproject") and projects[exact]["x"] == 1
+
+
+def test_uproject_for_root_ignores_missing_setting(tmp_path):
+    from gms_core import project, ue_paths
+    project.set_project_setting(str(tmp_path), "uproject", str(tmp_path / "missing.uproject"))
+    assert ue_paths.uproject_for_root(str(tmp_path)) == ""
