@@ -1,0 +1,274 @@
+"""One asset or environment in memory (its asset.json / environment.json, task files and publish state)."""
+import os
+
+from gms_core import layout, model, publish
+from gms_core.util import read_json, rel
+
+from .listing import Listing, file_stamp, list_dir
+
+
+# ---------------------------------------------------------------------------
+# Entity: an asset or an environment
+# ---------------------------------------------------------------------------
+class Entity:
+    def __init__(self, root, folder, data, kind, mtime=None):
+        self.root = root
+        self.dir = folder
+        self.data = data
+        self.type = kind                       # "asset" | "environment"
+        self.key = rel(folder, root)           # e.g. Props/Prop/Crate
+        self.name = data.get("name") or os.path.basename(folder)
+        self.json_path = os.path.join(folder, model.ASSET_JSON if kind == "asset" else model.ENV_JSON)
+        if mtime is None:
+            st = file_stamp(self.json_path)
+            mtime = st[0] if st else 0
+        self.mtime = mtime
+        self.scanned = False                   # True: the file lists come from scan_files()
+        self._work = {}                        # task -> work file path (existing only)
+        self._files = {}                       # path -> (mtime, size)
+        self._custom_thumb = None
+        self._ref_image = None
+        self._tex_sets = None
+        self._thumbs = None
+        self._pub = None                       # part -> publish status ("" -> the whole asset)
+
+    def reload_json(self):
+        data = read_json(self.json_path)
+        if isinstance(data, dict):
+            self.data = data
+            self.name = data.get("name") or os.path.basename(self.dir)
+            self._thumbs = None
+            self._pub = None
+        return self
+
+    def mark_new(self):
+        self.scanned = True
+        self._tex_sets = {}
+        self._thumbs = None
+        self._pub = {}
+
+    # --- fields
+    @property
+    def category(self):
+        return self.data.get("category", "") if self.type == "asset" else "Environment"
+
+    @property
+    def environment(self):
+        return self.data.get("environment", "") if self.type == "asset" else self.name
+
+    @property
+    def mesh_type(self):
+        return self.data.get("mesh_type", "static")
+
+    @property
+    def description(self):
+        return self.data.get("description", "")
+
+    @property
+    def tags(self):
+        return self.data.get("tags", [])
+
+    @property
+    def priority(self):
+        """low | medium | high | urgent, or "" (none)."""
+        return self.data.get("priority", "")
+
+    @property
+    def milestone(self):
+        return self.data.get("milestone", "")
+
+    @property
+    def updated(self):
+        return self.data.get("updated", "")
+
+    def tasks(self):
+        """Ordered [(task_id, dict)]."""
+        t = self.data.get("tasks", {})
+        known = model.ENV_TASK_IDS if self.type == "environment" else model.ASSET_TASKS
+        order = [k for k in known if k in t] + [k for k in t if k not in known]
+        return [(k, t[k]) for k in order]
+
+    def task(self, task_id):
+        return dict(self.tasks()).get(task_id)
+
+    def status(self):
+        return model.rollup_status([t.get("status", "not_started") for _, t in self.tasks()])
+
+    def assignees(self):
+        return sorted({t.get("assignee") for _, t in self.tasks() if t.get("assignee")})
+
+    def has_model(self):
+        return self.type == "asset" and model.category(self.category)[4]
+
+    def type_label(self):
+        return "Environment" if self.type != "asset" else model.category(self.category)[1]
+
+    def task_label(self, task_id):
+        if self.type == "environment":
+            return model.env_task(task_id)[1]
+        return model.TASK_LABELS.get(task_id, task_id)
+
+    def task_code(self, task_id):
+        if self.type == "environment":
+            return model.env_task(task_id)[2]
+        return model.TASK_CODES.get(task_id, task_id)
+
+    def task_app(self, task_id):
+        """blender | painter | unreal | files. Environment tasks are "blender" (each also opens its sublevel)."""
+        return model.TASK_APPS.get(task_id, "blender")
+
+    def publish_status(self, task_id=""):
+        """none | placeholder | current | changed for a task's part (task_id) or the whole asset ("" for
+        environments and Unreal tasks). Read on the scan thread (it may hash the source file)."""
+        if self.type != "asset":
+            return ""
+        if self._pub is None:
+            self._read_publish()
+        if not task_id:
+            return self._pub.get("", "")
+        return self._pub.get(publish.part_of(task_id), "")
+
+    def publish_tip(self, task_id):
+        part = publish.part_of(task_id)
+        return publish.status_tip(self.dir, part, self.data) if part and self.type == "asset" else ""
+
+    def _read_publish(self):
+        pub = {}
+        if self.type == "asset":
+            for t, _ in self.tasks():
+                part = publish.part_of(t)
+                if part and part not in pub:
+                    pub[part] = publish.status(self.dir, part, self.data)
+            pub[""] = publish.combine(list(pub.values()))
+        self._pub = pub
+
+    # --- files
+    def work_file(self, task_id):
+        """The task's work file if it exists, else ""."""
+        if self.scanned:
+            return self._work.get(task_id, "")
+        return model.existing_work_file(self.dir, task_id)
+
+    def designer_graph(self):
+        return model.latest_sbs(self.dir) if self.type == "asset" else ""
+
+    def file_info(self, path):
+        info = self._files.get(path)
+        if info is None and not self.scanned:
+            info = file_stamp(path)
+        return info
+
+    def texture_sets(self):
+        """{set: {map: path}}: this person's Painter exports."""
+        if self._tex_sets is None:
+            return model.texture_sets(self.dir) if self.type == "asset" else {}
+        return self._tex_sets
+
+    def _first_ref_image(self):
+        if self.scanned:
+            return self._ref_image
+        ref = model.ref_dir(self.dir)
+        if os.path.isdir(ref):
+            for f in sorted(os.listdir(ref)):
+                if f.lower().endswith(model.IMAGE_EXT) and not f.lower().endswith(".exr"):
+                    path = os.path.join(ref, f)
+                    return path, file_stamp(path)
+        return None
+
+    def _custom(self):
+        if self.scanned:
+            return self._custom_thumb
+        t = os.path.join(self.dir, model.THUMBNAIL_FILE)
+        st = file_stamp(t)
+        return (t, st) if st else None
+
+    def _src(self, kind, path):
+        st = self.file_info(path)
+        return (kind, path, st) if st else None
+
+    def thumbnail_sources(self):
+        """Candidate images, best first, as (kind, path, (mtime, size)): thumbnail.png, the work file's preview,
+        the BC texture, the first reference image."""
+        if self._thumbs is not None:
+            return self._thumbs
+        out = []
+        c = self._custom()
+        if c:
+            out.append(("image",) + c)
+        for task in (("MDL", "RIG", "ANIM") if self.type == "asset" else tuple(reversed(model.ENV_TASK_IDS))):
+            f = self.work_file(task)
+            if f:
+                out.append(self._src("blend", f))
+                break
+        for s in self.texture_sets().values():
+            if "BC" in s:
+                out.append(self._src("image", s["BC"]))
+                break
+        r = self._first_ref_image()
+        if r and r[1]:
+            out.append(("image",) + r)
+        out = [x for x in out if x]
+        if self.scanned:
+            self._thumbs = out
+        return out
+
+    def scan_files(self, lister=list_dir, entries=None):
+        """Work files, textures, refs and the thumbnail, one listing per folder (scan thread)."""
+        entries = entries if entries is not None else (lister(self.dir) or Listing())
+        self._work, self._files = {}, {}
+        lay = layout.for_path(self.dir)
+        t = entries.file(model.THUMBNAIL_FILE)
+        self._custom_thumb = (os.path.join(self.dir, t.name), (t.mtime, t.size)) if t else None
+        listed = {}
+
+        def sub(*names):
+            path, ents = self.dir, entries
+            for n in names:
+                en = ents.folder(n) if ents else None
+                if en is None:
+                    return os.path.join(self.dir, *names), None
+                path = os.path.join(path, en.name)
+                if path not in listed:
+                    listed[path] = lister(path)
+                ents = listed[path]
+            return path, ents
+
+        def files(folder, ents, test):
+            out = []
+            for en in (ents or {}).values():
+                if not en.is_dir and test(en.name):
+                    p = os.path.join(folder, en.name)
+                    self._files[p] = (en.mtime, en.size)
+                    out.append((en.name, p))
+            return out
+
+        tasks = model.ENV_TASK_IDS if self.type == "environment" else model.ASSET_TASKS
+        for task in tasks:
+            target = model.work_file(self.dir, task)
+            if not target:
+                continue
+            folder, ents = sub(*rel(os.path.dirname(target), self.dir).split("/"))
+            hit = ents.file(os.path.basename(target)) if ents else None
+            if hit:
+                p = os.path.join(folder, hit.name)
+                self._files[p] = (hit.mtime, hit.size)
+                self._work[task] = p
+        if self.type == "asset":
+            efolder, eents = sub(layout.LOCAL_DIR, layout.TEXTURES_SUBDIR) if entries.folder(layout.LOCAL_DIR) \
+                else (None, None)
+            sets = {}
+            for name, p in sorted(files(efolder, eents, lambda n: bool(model.TEX_FILE_RE.match(n)))):
+                m = model.TEX_FILE_RE.match(name)
+                sets.setdefault(m.group("set"), {})[m.group("map").upper()] = p
+            self._tex_sets = sets
+        else:
+            self._tex_sets = {}
+        rfolder, rents = sub(lay.ref)
+        refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(model.IMAGE_EXT)
+                            and not n.lower().endswith(".exr")))
+        self._ref_image = (refs[0][1], self._files[refs[0][1]]) if refs else None
+        self._read_publish()
+        self.scanned = True
+        self._thumbs = None
+        self.thumbnail_sources()
+        return self

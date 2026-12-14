@@ -43,9 +43,11 @@ ROLES = [
     ("export",        "Export",         "What Unreal imports (written by Publish)", "entity"),
     ("animations",    "Animations",     "Animation files of an asset", "entity"),
     ("asset_file",    "{asset}",        "Asset Blender file ({asset}; .blend is added)", "file"),
+    ("sculpt_file",   "{asset}_Sculpt", "Sculpt file ({asset}; .blend is added)", "file"),
     ("rig_file",      "{asset}_Rig",    "Rig file of a skeletal asset ({asset}; .blend is added)", "file"),
     ("anim_file",     "{asset}_Anim",   "Animation file name ({asset}; .blend is added)", "file"),
-    ("env_file",      "{env}",          "Environment Blender file ({env}; .blend is added)", "file"),
+    ("env_file",      "{env}_{step}",   "Environment step file ({env}, {step}: Blockout, Layout, Dressing, Lighting, "
+                                        "Polish; .blend is added)", "file"),
     ("painter_file",  "{asset}",        "Painter project name ({asset}; .spp is added)", "file"),
     ("asset_library", ".pipeline/BlenderAssetLibrary.blend", "Blender asset library file (generated)", "path"),
 ]
@@ -54,7 +56,8 @@ ROLE_KIND = {r[0]: r[3] for r in ROLES}
 ROLE_HELP = {r[0]: r[2] for r in ROLES}
 PROJECT_FOLDER_ROLES = ("project_ref", "documents", "story")
 ENTITY_ROOT_ROLES = ("characters", "props", "materials", "environments")
-_FILE_NEEDS = {"asset_file": ("{asset}",), "rig_file": ("{asset}",), "anim_file": ("{asset}",), "env_file": ("{env}",),
+_FILE_NEEDS = {"asset_file": ("{asset}",), "sculpt_file": ("{asset}",), "rig_file": ("{asset}",),
+               "anim_file": ("{asset}",), "env_file": ("{env}", "{step}"),
                "painter_file": ("{asset}",)}
 
 # Fixed names (not part of the editable layout)
@@ -84,9 +87,9 @@ def validate(names):
                 if n not in v:
                     errs.append(f"{what}: must contain {n}.")
             try:
-                v.format(asset="A", env="E")
+                v.format(asset="A", env="E", step="S")
             except (KeyError, IndexError, ValueError):
-                errs.append(f"{what}: only {{asset}} and {{env}} can be used in braces.")
+                errs.append(f"{what}: only {{asset}}, {{env}} and {{step}} can be used in braces.")
         if kind == "path" and not v.lower().endswith(".blend"):
             errs.append(f"{what}: must end in .blend.")
     tops = [str(names.get(r, "")).strip().lower() for r, k in ROLE_KIND.items() if k == "top"]
@@ -150,8 +153,14 @@ class Layout:
     def anim_file(self, asset):
         return self.names["anim_file"].format(asset=asset)
 
-    def env_file(self, env):
-        return self.names["env_file"].format(env=env)
+    def env_file(self, env, step="Blockout"):
+        t = self.names["env_file"]
+        if "{step}" not in t:            # a name without the step would give every step the same file
+            t += "_{step}"
+        return t.format(env=env, step=step)
+
+    def sculpt_file(self, asset):
+        return self.names["sculpt_file"].format(asset=asset)
 
     def painter_file(self, asset):
         return self.names["painter_file"].format(asset=asset)

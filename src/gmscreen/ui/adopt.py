@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QLabel, QListWidget, QListWidgetItem, QPlainTextEdit, QSplitter, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
-from gms_core import convert, model, structure, ue_paths, unreal
+from gms_core import convert, convert_apply, model, structure, ue_paths, unreal
 from gms_core.util import open_path, rel
 
 from ..core import jobs
@@ -210,12 +210,12 @@ class ConvertDialog(QDialog):
     # ------------------------------------------------------------------ preview / apply
     def _plan_text(self):
         lines = []
-        for r, pairs in convert.preview(self.root, self.rows):
+        for r, pairs in convert_apply.preview(self.root, self.rows):
             where = "sorted by type" if r["kind"] == "files" else rel(convert.entity_dir(self.root, r), self.root)
             lines.append(f"{r['kind'].capitalize()} {r['name']}  ->  {where}")
             lines += [f"    {rel(a, self.root)}  ->  {rel(b, self.root)}" for a, b in pairs]
         if self.ue_items is not None:
-            pay = convert.ue_payload(self.root, self.rows)
+            pay = convert_apply.ue_payload(self.root, self.rows)
             if pay["moves"]:
                 lines += ["", "Unreal:"] + [f"    {m[0]}  ->  {m[1]}/{m[2] or m[0].rsplit('/', 1)[-1]}"
                                             for m in pay["moves"]]
@@ -239,17 +239,17 @@ class ConvertDialog(QDialog):
         self.go.setEnabled(False)
 
         def work(log, cancelled):
-            disk = convert.apply_disk(root, rows, log, cancelled)
+            disk = convert_apply.apply_disk(root, rows, log, cancelled)
             remap = None
-            job = convert.remap_job(root, disk["moves"])
+            job = convert_apply.remap_job(root, disk["moves"])
             if job and have_blender:
                 log("Fixing links inside .blend files…")
                 try:
                     remap = jobs.remap_paths(job, log, cancelled)
                 except Exception as e:  # noqa: BLE001
                     remap = {"ok": False, "error": str(e)}
-            ue = unreal_move(root, convert.ue_payload(root, rows), log) if ue_on else None
-            report = convert.write_report(root, rows, disk, ue, remap)
+            ue = unreal_move(root, convert_apply.ue_payload(root, rows), log) if ue_on else None
+            report = convert_apply.write_report(root, rows, disk, ue, remap)
             return {"report": report, "errors": disk["errors"] + ((ue or {}).get("errors") or [])}
 
         def done(res):

@@ -419,21 +419,23 @@ def summary(change):
 # ---------------------------------------------------------------------------
 # Files
 # ---------------------------------------------------------------------------
-def sync_path(env_dir):
-    return os.path.join(env_dir, ".pipeline", SYNC_FILE)
+def sync_path(env_dir, task=""):
+    """<Env>/.pipeline/level_sync[_<TASK>].json: the last synced state of one step file <-> its sublevel."""
+    name = SYNC_FILE if not task else SYNC_FILE.replace(".json", f"_{task}.json")
+    return os.path.join(env_dir, ".pipeline", name)
 
 
-def load_base(env_dir):
+def load_base(env_dir, task=""):
     try:
-        with open(sync_path(env_dir), "r", encoding="utf-8") as f:
+        with open(sync_path(env_dir, task), "r", encoding="utf-8") as f:
             data = json.load(f)
         return data if isinstance(data, dict) else {"items": {}}
     except (OSError, ValueError):
         return {"items": {}}
 
 
-def save_base(env_dir, base, level="", blend=""):
-    path = sync_path(env_dir)
+def save_base(env_dir, base, level="", blend="", task=""):
+    path = sync_path(env_dir, task)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     data = dict(base)
     data["level"] = level

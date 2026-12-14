@@ -37,11 +37,13 @@ def test_new_project_folders(proj):
         assert os.path.isdir(os.path.join(proj["crate"], sub)), sub
     assert not os.path.exists(os.path.join(proj["crate"], "MDL"))
     data = model.entity_data(proj["crate"])
-    assert data["engine_name"] == "SM_Crate" and list(data["tasks"]) == ["MDL", "TEX"]
+    assert data["engine_name"] == "SM_Crate" and list(data["tasks"]) == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
     assert model.asset_file(proj["crate"]) == os.path.join(proj["crate"], "Crate.blend")
     assert model.work_file(proj["crate"], "TEX") == os.path.join(proj["crate"], "Crate.spp")
-    assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor.blend")
-    assert model.work_file(proj["harbor"], "LAYOUT") == model.work_file(proj["harbor"], "BLOCKOUT")
+    assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor_Blockout.blend")
+    assert model.work_file(proj["harbor"], "LAYOUT") == os.path.join(proj["harbor"], "Harbor_Layout.blend")
+    assert model.file_tasks(model.env_file(proj["harbor"], "DRESSING"))[1] == ["DRESSING"]   # one file per step
+    assert model.work_file(proj["crate"], "CONCEPT") == "" and model.work_file(proj["crate"], "IMPLEMENT") == ""
     assert model.task_of_path(model.asset_file(proj["crate"])) == (proj["crate"], "MDL")
     assert model.task_of_path(os.path.join(proj["crate"], "Export", "SM_Crate.fbx")) == (proj["crate"], "")
     assert sorted(model.iter_assets(root)) == sorted([proj["crate"], proj["lamp"]])
@@ -64,8 +66,10 @@ def test_character_and_material_folders(proj):
 def test_names_and_categories():
     assert model.validate_name("Crate_01") == ""
     assert model.validate_name("1Crate") and model.validate_name("") and model.validate_name("Cr ate")
-    assert model.tasks_for("Character", "SKELETAL") == ["MDL", "TEX", "RIG", "ANIM"]
-    assert model.tasks_for("Prop", "SKELETAL") == ["MDL", "TEX", "RIG", "ANIM"]
+    assert model.tasks_for("Character", "SKELETAL") == ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM",
+                                                        "IMPLEMENT"]
+    assert model.tasks_for("Prop", "SKELETAL") == ["CONCEPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
+    assert model.tasks_for("Prop", "STATIC") == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
     assert model.engine_asset_name("Hero", "skeletal") == "SK_Hero"
 
 
@@ -96,7 +100,7 @@ def test_layout_change_moves_files(proj):
     open(model.asset_file(crate), "wb").write(b"x")
     open(model.env_file(proj["harbor"]), "wb").write(b"x")
     old = layout.read_names(root)
-    new = dict(old, props="Library", asset_file="{asset}_Model", export="ForUnreal", env_file="{env}_Level")
+    new = dict(old, props="Library", asset_file="{asset}_Model", export="ForUnreal", env_file="{env}_Level_{step}")
     moves = relayout.plan(root, old, new)
     assert any(m["dst"].endswith("Library") for m in moves)
     res = relayout.apply(root, old, new, moves, log=lambda *_: None)
@@ -105,7 +109,7 @@ def test_layout_change_moves_files(proj):
     moved = os.path.join(root, "Library", "Prop", "Crate")
     assert os.path.isfile(os.path.join(moved, "Crate_Model.blend"))
     assert os.path.isdir(os.path.join(moved, "ForUnreal"))
-    assert os.path.isfile(os.path.join(proj["harbor"], "Harbor_Level.blend"))
+    assert os.path.isfile(os.path.join(proj["harbor"], "Harbor_Level_Blockout.blend"))
     assert os.path.isdir(os.path.join(proj["lamp"], "ForUnreal"))
     assert layout.read_names(root)["props"] == "Library"
     assert layout.previous(root)[-1]["props"] == "Props"
@@ -205,6 +209,12 @@ def test_ue_paths(proj, tmp_path):
     assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Elixir/Props/Prop/Crate/SM_Crate"
     assert ue_paths.default_level(root, "Harbor") == "/Game/Elixir/Maps/Harbor/Harbor"
     assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Elixir/Environments/Harbor/Blockout"
+    # every environment step has its own sublevel under the main level
+    assert ue_paths.env_sublevel(root, proj["harbor"], "DRESSING") == "/Game/Elixir/Maps/Harbor/Harbor_Dressing"
+    assert len(ue_paths.env_sublevels(root, proj["harbor"])) == 5
+    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/Harbor_Lighting") == (proj["harbor"], "LIGHTING")
+    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/Harbor.Harbor") == (proj["harbor"], "")
+    assert ue_paths.env_for_level(root, "/Game/Other") == ("", "")
     assert ue_paths.asset_for_ue_path(root, "/Game/Elixir/Props/Prop/Crate/SM_Crate") == proj["crate"]
     assert ue_paths.disk_for_ue_dir(root, "/Game/Elixir/Props/Prop/Crate") == os.path.normpath(proj["crate"])
     up = tmp_path / "Game" / "MyGame.uproject"

@@ -120,3 +120,93 @@ def create_level(level, template=BASIC_TEMPLATE, partitioned=False, save_first=T
     else:
         err += " Look in Unreal's Output Log (Window > Output Log) for lines with 'NewLevel' or 'LevelEditorSubsystem'."
     return {"ok": False, "created": False, "error": err, "details": details}
+
+
+# ---------------------------------------------------------------------------
+# Step sublevels: every environment task has its own sublevel, always loaded into the main level
+# ---------------------------------------------------------------------------
+def package_of(obj):
+    """/Game/... package of a level or of an actor's level ("/Game/M/E_Blockout.E_Blockout:PersistentLevel.X")."""
+    try:
+        return obj.get_path_name().split(".")[0]
+    except Exception:
+        return ""
+
+
+def _world():
+    return unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+
+
+def loaded_levels():
+    """{package: ULevel} of the main level and every sublevel loaded in the editor world."""
+    out = {}
+    try:
+        for lvl in unreal.EditorLevelUtils.get_levels(_world()):
+            out[package_of(lvl)] = lvl
+    except Exception as e:  # noqa: BLE001
+        unreal.log_warning(f"[GM's Screen] listing levels: {e}")
+    return out
+
+
+def ensure_sublevels(subs):
+    """Add each /Game/... sublevel to the open (main) level, making the ones that don't exist yet.
+    Returns {"ok", "added": [...], "made": [...], "error"?}."""
+    eal = unreal.EditorAssetLibrary
+    world = _world()
+    have = loaded_levels()
+    added, made, errors = [], [], []
+    streaming = getattr(unreal, "LevelStreamingAlwaysLoaded", None)
+    for sub in subs:
+        if sub in have:
+            continue
+        problem = path_problem(sub)
+        if problem:
+            errors.append(problem)
+            continue
+        try:
+            if eal.does_asset_exist(sub):
+                unreal.EditorLevelUtils.add_level_to_world(world, sub, streaming)
+                added.append(sub)
+            else:
+                unreal.EditorLevelUtils.create_new_streaming_level(streaming, sub, False)
+                made.append(sub)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{sub}: {e}")
+    if made or added:
+        try:
+            unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+        except Exception as e:  # noqa: BLE001
+            unreal.log_warning(f"[GM's Screen] saving sublevels: {e}")
+    return {"ok": not errors, "added": added, "made": made, "error": "; ".join(errors)}
+
+
+def make_current(sub):
+    """New actors go into this sublevel (Unreal's 'current level'). Returns True when it is current."""
+    lvl = loaded_levels().get(sub)
+    if lvl is None:
+        return False
+    try:
+        unreal.EditorLevelUtils.make_level_current(lvl)
+        return True
+    except Exception:
+        pass
+    try:
+        les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+        return bool(les.set_current_level_by_name(sub.rsplit("/", 1)[-1]))
+    except Exception as e:  # noqa: BLE001
+        unreal.log_warning(f"[GM's Screen] current level {sub}: {e}")
+        return False
+
+
+def actors_in(sub, actors):
+    """The actors that live in one sublevel."""
+    return [a for a in actors if package_of(a) == sub]
+
+
+def current_sublevel():
+    """Package of Unreal's current level (where new actors go): a step sublevel, or the main level."""
+    try:
+        les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+        return package_of(les.get_current_level())
+    except Exception:
+        return ""

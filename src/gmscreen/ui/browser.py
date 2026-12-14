@@ -10,16 +10,17 @@ from gms_core import model as pc
 from gms_core import publish
 from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
 
-ASSET_COLS = ["Name", "Status", "Unreal", "Category", "Environment", "MDL", "TEX", "RIG", "ANIM", "Assignees",
-              "Updated"]
+ASSET_TASK_COLS = {pc.TASK_CODES[t]: t for t in pc.ASSET_TASKS}     # column (short code) -> task id
+ASSET_COLS = ["Name", "Status", "Unreal", "Category", "Environment"] + list(ASSET_TASK_COLS) + \
+    ["Priority", "Milestone", "Assignees", "Updated"]
 PUB_SHORT = {"none": "Not published", "placeholder": "Placeholder", "current": "Up to date", "changed": "Changed"}
 PUB_COLOR = {PUB_SHORT[k]: publish.STATE_COLOR[k] for k in PUB_SHORT}
 PUB_TIP = ("<b>Unreal</b>: what the asset's Export folder (what Unreal imports) holds.<br>" + "<br>".join(
     f"<span style='color:{publish.STATE_COLOR[k]}'>●</span> {PUB_SHORT[k]}: {publish.STATE_LABEL[k]}"
     for k in publish.STATES))
 ENV_TASK_COLS = {t[2]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
-ENV_COLS = ["Name", "Status"] + [t[2] for t in pc.ENV_TASKS] + ["Assignees", "Own assets", "Updated"]
-ASSET_TASK_COLS = {c: c for c in pc.ASSET_TASKS}
+ENV_COLS = ["Name", "Status"] + [t[2] for t in pc.ENV_TASKS] + ["Priority", "Milestone", "Assignees", "Own assets",
+                                                                   "Updated"]
 TASK_COLS = set(ASSET_TASK_COLS) | set(ENV_TASK_COLS)
 COLS = {"asset": ASSET_COLS, "env": ENV_COLS}
 LABEL_TO_STATUS = {v: k for k, v in pc.STATUS_LABEL.items()}
@@ -53,10 +54,7 @@ class EntityModel(QAbstractTableModel):
         if orientation == Qt.Horizontal and role == Qt.DisplayRole:
             return self.cols[section]
         if orientation == Qt.Horizontal and role == Qt.ToolTipRole and self.cols[section] in self.task_cols:
-            tid = self.task_cols[self.cols[section]]
-            if self.mode == "env":
-                return pc.env_task(tid)[1]
-            return pc.TASK_LABELS.get(tid, tid)
+            return pc.TASK_LABELS.get(self.task_cols[self.cols[section]], "")
         return None
 
     def _name_tip(self, e):
@@ -119,6 +117,13 @@ class EntityModel(QAbstractTableModel):
                     who = self.project.user_name(t.get("assignee", "")) or "nobody yet"
                     return status_tip(s, e.task_label(tid)) + f"<br>Assigned to: {who}"
                 return pc.STATUS_LABEL.get(s, s)
+            if col == "Priority":
+                p = e.priority
+                if role == SortRole:
+                    return pc.PRIORITIES.index(p) if p in pc.PRIORITIES else -1
+                return pc.PRIORITY_LABEL.get(p, "")
+            if col == "Milestone":
+                return e.milestone
             if col == "Assignees":
                 return self._users(e)
             if col == "Own assets":

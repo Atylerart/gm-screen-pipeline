@@ -8,7 +8,10 @@ Modules:
     common     the open file's project / asset / task, messages, threads
     scene      collections, units, exporter, reference images, materials
     export     Unreal FBX exports (mesh, one file per action)
-    assets     New Asset / New Environment, task files, Link Asset, status
+    assets     New Asset / New Environment, refs, status (refcopy: copying reference images)
+    linking    Link Asset (place assets in an environment step file)
+    steps      task files (open or make), Next / Previous step, environment step guides
+    rig        rig files: Update Mesh from Model
     painter    Send to Painter, materials from Painter's textures, live textures
     publish    the Publish button (Export folder + Unreal, placeholders) and its status
     server     command port for Unreal and GM's Screen; Bring into Library
@@ -27,7 +30,7 @@ bl_info = {
     "category": "Pipeline",
 }
 
-_MODULES = ("assets", "export", "painter", "publish", "server", "levelsync_ops", "library", "panels")
+_MODULES = ("refcopy", "assets", "linking", "steps", "rig", "export", "painter", "publish", "server", "levelsync_ops", "library", "panels")
 
 
 def _modules():

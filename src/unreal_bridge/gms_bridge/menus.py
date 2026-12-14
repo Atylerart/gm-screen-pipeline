@@ -1,7 +1,7 @@
 """Editor menus (ToolMenus). Content Browser asset menus are per class: ContentBrowser.AssetContextMenu.<Class>."""
 import unreal
 
-from . import ops
+from . import edit as ops
 
 OWNER = "GMScreenBridge"
 SECTION = "GMScreen"

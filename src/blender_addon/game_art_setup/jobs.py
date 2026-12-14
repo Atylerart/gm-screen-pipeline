@@ -4,7 +4,7 @@
 
 Ops:
     build_asset_scene  {asset_dir, out_file, approx_height}   new <Asset>.blend from the startup scene
-    build_env_scene    {env_dir, out_file}                    new <Env>.blend
+    build_env_scene    {env_dir, task, out_file}              new <Env>_<Step>.blend (earlier steps as guides)
     publish_export     {root, entity_dir, part, out_dir}      the open asset file's mesh / animations into Export
     send_to_painter    {}                                     the open Modeling file's bake meshes, then Painter
     build_library      {root}                                 the project's Blender asset library
@@ -51,6 +51,10 @@ def build_env_scene(cmd):
     env_dir, out = cmd["env_dir"], cmd["out_file"]
     clear_startup_objects(bpy.context.scene)
     notes = setup_env_scene(bpy.context, model.entity_name(env_dir))
+    from .steps import link_step_guides
+    linked = link_step_guides(env_dir, cmd.get("task", "BLOCKOUT"))
+    if linked:
+        notes.append("guides: " + ", ".join(model.ENV_STEP[t] for t in linked))
     os.makedirs(os.path.dirname(out), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)
     return {"file": out, "notes": notes}

@@ -12,7 +12,7 @@ from .common import log, notify, project_root, run_async
 from .gms_core import apps, layout, model, project, unreal
 from .gms_core import levelsync as ls
 from .gms_core.util import read_json
-from .levelsync_ops import PART_PROP, UE_MESH_PREFIX, cache_dir, link_asset_collection, ue_mesh_data
+from .levelsync_scene import PART_PROP, UE_MESH_PREFIX, cache_dir, link_asset_collection, ue_mesh_data
 
 
 def library_file(root):

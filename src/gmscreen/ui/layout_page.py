@@ -22,7 +22,7 @@ def preview(names):
     try:
         af = n["asset_file"].format(asset="Crate") + ".blend"
         anim = n["anim_file"].format(asset="Hero") + ".blend"
-        ef = n["env_file"].format(env="Harbor") + ".blend"
+        ef = n["env_file"].format(env="Harbor", step="Blockout") + ".blend"
         spp = n["painter_file"].format(asset="Crate") + ".spp"
     except (KeyError, IndexError, ValueError):
         return "(fix the file names first)"

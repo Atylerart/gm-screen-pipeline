@@ -139,7 +139,18 @@ def default_level(root, env):
 
 
 def env_level(root, env_dir):
+    """The environment's main (persistent) level; each task's sublevel streams into it."""
     return default_level(root, env_dir)
+
+
+def env_sublevel(root, env_dir, task):
+    """<content root>/Maps/<Env>/<Env>_<Step>: the Unreal side of <Env>_<Step>.blend."""
+    main = env_level(root, env_dir)
+    return f"{main}_{model.ENV_STEP.get(task, task)}"
+
+
+def env_sublevels(root, env_dir):
+    return {t: env_sublevel(root, env_dir, t) for t in model.ENV_TASK_IDS}
 
 
 def env_mesh_dir(root, env):
@@ -149,18 +160,24 @@ def env_mesh_dir(root, env):
 
 
 def env_for_level(root, level_path):
-    """Environment folder whose level is level_path, or ""."""
+    """(environment folder, task) whose main level ("" task) or sublevel is level_path; ("", "") if none."""
     want = level_path.split(".")[0]
     for d in model.iter_envs(root):
         if env_level(root, d).split(".")[0] == want:
-            return d
-    return ""
+            return d, ""
+        for t, sub in env_sublevels(root, d).items():
+            if sub == want:
+                return d, t
+    return "", ""
 
 
-def env_layout_file(env_dir):
-    """The Blender file that mirrors the level (<Env>.blend), or "" when it doesn't exist yet."""
-    f = model.env_file(env_dir)
-    return f if os.path.isfile(f) else ""
+def env_layout_file(env_dir, task=""):
+    """The step's Blender file (task ""; the latest step that has one), or "" when none exists yet."""
+    if task:
+        f = model.env_file(env_dir, task)
+        return f if os.path.isfile(f) else ""
+    have = [model.env_file(env_dir, t) for t in model.ENV_TASK_IDS if os.path.isfile(model.env_file(env_dir, t))]
+    return have[-1] if have else ""
 
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import os
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QGuiApplication, QImage
-from PySide6.QtWidgets import (QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QTabWidget, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -13,6 +13,9 @@ from gms_core import publish, ue_paths
 from gms_core.util import open_path
 from ..core.store import ISSUE_STATUS_LABEL
 from .widgets import ChoiceCombo, Pill, button, label, status_choices, status_tip, user_choices
+
+
+PRIORITY_COLOR = {"urgent": "#ef4444", "high": "#f97316", "medium": "#eab308", "low": "#3b82f6"}
 
 
 def fmt_time(iso):
@@ -172,11 +175,20 @@ class DetailPanel(QWidget):
         self.desc.setFixedHeight(90)
         self.tags = QLineEdit(placeholderText="comma separated")
         self.tags.setToolTip("Words to find this item by in the search box, separated by commas.")
+        self.priority = ChoiceCombo([(p, pc.PRIORITY_LABEL[p], PRIORITY_COLOR[p]) for p in reversed(pc.PRIORITIES)],
+                                    allow_any="No priority")
+        self.priority.setToolTip("How urgent this item is. Sort or filter the table by it.")
+        self.milestone = QComboBox()
+        self.milestone.setEditable(True)
+        self.milestone.setToolTip("The milestone this item is due for (e.g. Alpha, Vertical Slice). Type a new one "
+                                  "or pick one the project already uses.")
         self.files = label("", "Muted", wrap=True)
         self.files.setTextInteractionFlags(Qt.TextSelectableByMouse)
         form.addRow("Description", self.desc)
         form.addRow("Tags", self.tags)
-        form.addRow("", button("Save", self._save_info, tip="Save the description and tags."))
+        form.addRow("Priority", self.priority)
+        form.addRow("Milestone", self.milestone)
+        form.addRow("", button("Save", self._save_info, tip="Save the description, tags, priority and milestone."))
         form.addRow("Files", self.files)
         self.tabs.addTab(iw, "Info")
         self.activity = QTreeWidget()
@@ -243,7 +255,7 @@ class DetailPanel(QWidget):
         else:
             n = sum(1 for a in project.assets.values() if a.data.get("environment") == e.name)
             bits = ["Environment", f"{n} environment asset{'s' if n != 1 else ''}"]
-            missing = not any(e.work_file(t) for t in pc.ENV_BLENDER_TASKS)
+            missing = not any(e.work_file(t) for t in pc.ENV_TASK_IDS)
             self.b_scene.setText("Create Blender File")
         self.b_scene.setVisible(bool(missing))
         self.meta.setText("  ·  ".join(b for b in bits if b) + f"\n{e.key}\nCreated {fmt_time(e.data.get('created'))}"
@@ -253,6 +265,10 @@ class DetailPanel(QWidget):
         self.notes.load(project, e.key, [k for k, _ in e.tasks()])
         self.desc.setPlainText(e.description)
         self.tags.setText(", ".join(e.tags))
+        self.priority.set_value(e.priority)
+        self.milestone.clear()
+        self.milestone.addItems([""] + project.milestones())
+        self.milestone.setCurrentText(e.milestone)
         self._fill_files()
         self._fill_activity()
 
@@ -263,19 +279,54 @@ class DetailPanel(QWidget):
             if w:
                 w.setParent(None)
                 w.deleteLater()
+        self.tasks_lay.addWidget(self._step_bar())
         for k, t in self.entity.tasks():
             self.tasks_lay.addWidget(self._task_row(k, t))
         self.tasks_lay.addStretch(1)
 
+    def _step_bar(self):
+        """Current step (the first task not approved or omitted) with Previous step / Next step."""
+        e = self.entity
+        order = pc.steps(e.dir, e.data)
+        cur = next((k for k in order if (e.task(k) or {}).get("status") not in ("approved", "omitted")),
+                   order[-1] if order else "")
+        w = QWidget()
+        r = QHBoxLayout(w)
+        r.setContentsMargins(0, 0, 0, 0)
+        prev, nxt = pc.next_step(e.dir, cur, -1, e.data), pc.next_step(e.dir, cur, 1, e.data)
+        bp = button("◀ " + (e.task_label(prev) if prev else "Previous step"),
+                    lambda: self.actions.open_task(self.entity, prev),
+                    tip="Open the step before the current one in its app (omitted tasks are skipped).")
+        bp.setEnabled(bool(prev))
+        cur_l = label(f"Current step: <b>{e.task_label(cur)}</b>" if cur else "", wrap=False)
+        cur_l.setToolTip("The first task that isn't approved yet.")
+        bc = button("Open", lambda: self.actions.open_task(self.entity, cur), tip="Open the current step in its app.")
+        bc.setEnabled(bool(cur))
+        bn = button((e.task_label(nxt) if nxt else "Next step") + " ▶",
+                    lambda: self.actions.open_task(self.entity, nxt),
+                    tip="Open the step after the current one in its app (its file is made first if needed).")
+        bn.setEnabled(bool(nxt))
+        r.addWidget(bp)
+        r.addWidget(cur_l, 1, Qt.AlignCenter)
+        r.addWidget(bc)
+        r.addWidget(bn)
+        return w
+
     def _task_row(self, k, t):
         e = self.entity
-        in_ue = e.task_app(k) == "unreal"
+        app = e.task_app(k)
+        in_ue = app == "unreal"
         if in_ue:
-            target = ue_paths.env_level(self.project.root, e.dir)
-            short = "Unreal level " + target
+            target = ue_paths.ue_dir_for(self.project.root, e.dir)
+            short = "in Unreal: " + target
+        elif app == "files":
+            target = pc.ref_dir(e.dir)
+            short = os.path.basename(target) + " folder"
         else:
             target = e.work_file(k)
             short = os.path.basename(target) if target else "no work file yet"
+            if e.type == "environment" and k in pc.ENV_TASK_IDS:
+                short += "  ·  sublevel " + ue_paths.env_sublevel(self.project.root, e.dir, k).rsplit("/", 1)[-1]
         name = label(f"<b>{e.task_code(k)}</b>&nbsp; {e.task_label(k)}"
                      f"&nbsp;&nbsp;<span style='color:#71717a'>{short}</span>", wrap=True)
         name.setToolTip(target or "No work file yet: Open creates it.")
@@ -290,8 +341,9 @@ class DetailPanel(QWidget):
         us.picked.connect(lambda v, k=k: self.actions.set_assignee([self.entity], k, v))
         open_btn = QPushButton("Open")
         open_btn.setObjectName("Primary")
-        open_btn.setToolTip("Open the environment's level in Unreal." if in_ue else
-                            "Open the work file in its app (it is made first if there is none yet).")
+        open_btn.setToolTip({"unreal": "Show the asset's folder in Unreal (starts Unreal if it is closed).",
+                             "files": "Open the Ref folder (concept art and reference images)."}.get(
+            app, "Open the work file in its app (it is made first if there is none yet)."))
         open_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k))
         ctl = QHBoxLayout()
         ctl.setSpacing(6)
@@ -300,6 +352,13 @@ class DetailPanel(QWidget):
         btns = QHBoxLayout()            # own row, so nothing is cut off in a narrow panel
         btns.setSpacing(6)
         btns.addWidget(open_btn)
+        if e.type == "environment" and k in pc.ENV_TASK_IDS:
+            open_btn.setText("Open in Blender")
+            ue_btn = QPushButton("Open in Unreal")
+            ue_btn.setToolTip("Open the environment's level in Unreal with every step; this step's sublevel is the "
+                              "current one (new actors go into it).")
+            ue_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k, "unreal"))
+            btns.addWidget(ue_btn)
         publishes = e.type == "asset" and k in pc.UE_TASKS
         if publishes:
             pub = QPushButton("Publish")
@@ -336,10 +395,29 @@ class DetailPanel(QWidget):
         e = self.entity
         menu = QMenu(parent)
         menu.setToolTipsVisible(True)
+        prev, nxt = pc.next_step(e.dir, k, -1, e.data), pc.next_step(e.dir, k, 1, e.data)
+        if prev:
+            menu.addAction(f"Previous step: {e.task_label(prev)}", lambda: self.actions.open_task(self.entity, prev))
+        if nxt:
+            menu.addAction(f"Next step: {e.task_label(nxt)}", lambda: self.actions.open_task(self.entity, nxt))
+        if prev or nxt:
+            menu.addSeparator()
         if in_ue:
-            menu.addAction("Open level in Unreal", lambda: self.actions.open_task(self.entity, k))
+            menu.addAction("Show in Unreal", lambda: self.actions.open_task(self.entity, k))
+            menu.addAction("Copy Unreal folder path", lambda: QGuiApplication.clipboard().setText(target))
+            return menu
+        if e.type == "environment":
+            sub = ue_paths.env_sublevel(self.project.root, e.dir, k)
+            menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
+            a = menu.addAction("Open in Unreal (this step's sublevel)",
+                               lambda: self.actions.open_task(self.entity, k, "unreal"))
+            a.setToolTip("Opens the environment's level with every step; this step's sublevel is the current one.")
             menu.addAction("Use an existing level…", lambda: self.actions.choose_env_level(self.entity))
-            menu.addAction("Copy level path", lambda: QGuiApplication.clipboard().setText(target))
+            menu.addAction("Copy sublevel path", lambda: QGuiApplication.clipboard().setText(sub))
+            menu.addAction("Open folder", lambda: self._open_dir(self.entity.dir))
+            return menu
+        if e.task_app(k) == "files":
+            menu.addAction("Open Ref folder", lambda: self._open_dir(target))
             return menu
         if k == "TEX":
             menu.addAction("Open in Painter", lambda: self.actions.open_task(self.entity, k, "painter"))
@@ -370,7 +448,7 @@ class DetailPanel(QWidget):
         e = self.entity
         lines = []
         for k, _t in e.tasks():
-            if e.task_app(k) != "unreal" and e.work_file(k):
+            if e.task_app(k) not in ("unreal", "files") and e.work_file(k):
                 lines.append(f"{e.task_label(k)}: {os.path.basename(e.work_file(k))}")
         sets = e.texture_sets() if e.type == "asset" else {}
         if sets:
@@ -388,7 +466,9 @@ class DetailPanel(QWidget):
 
     def _save_info(self):
         tags = [t.strip() for t in self.tags.text().split(",") if t.strip()]
-        self.actions.set_fields(self.entity, description=self.desc.toPlainText().strip(), tags=tags)
+        self.actions.set_fields(self.entity, description=self.desc.toPlainText().strip(), tags=tags,
+                                priority=self.priority.value() or None,
+                                milestone=self.milestone.currentText().strip() or None)
 
     def _thumb_menu(self, pos):
         if not self.entity:

@@ -140,12 +140,33 @@ assert any(m.type == "ARMATURE" for m in body.modifiers)
 assert len([o for o in bpy.data.objects if o.name.startswith("Hero_body")]) == 1
 assert abs(max(v.co.z for v in body.data.vertices) - 1.2) < 1e-3
 
+# 5. environment steps: each has its own file and sublevel; a later step links the earlier ones in as guides
+from game_art_setup import levelsync_scene  # noqa: E402
+bpy.ops.wm.open_mainfile(filepath=lay)
+common.forget_current()
+blk = add_cube("Harbor_ground", scene.ENV_COLLECTIONS[0], size=10)
+bpy.ops.wm.save_mainfile()
+assert common.current_task() == "BLOCKOUT"
+assert bpy.ops.gameart.step(direction=1) == {"FINISHED"}             # Next step: Layout
+layout_file = model.env_file(ed, "LAYOUT")
+assert os.path.normcase(bpy.data.filepath) == os.path.normcase(layout_file), bpy.data.filepath
+assert layout_file.endswith("Harbor_Layout.blend")
+common.forget_current()
+assert common.current_task() == "LAYOUT"
+assert "GUIDE_Blockout" in bpy.data.collections, list(bpy.data.collections)
+guide_obs = [o for o in bpy.data.objects if o.name == "Harbor_ground"]
+assert guide_obs and guide_obs[0].library is not None                # linked, read-only
+assert "Harbor_ground" not in [o.name for o in levelsync_scene.level_objects(bpy.context.scene)[0]]
+assert bpy.ops.gameart.step(direction=-1) == {"FINISHED"}            # Previous step: back to Blockout
+assert os.path.normcase(bpy.data.filepath) == os.path.normcase(lay)
+assert model.next_step(ed, "BLOCKOUT", -1) == "" and model.next_step(ed, "POLISH", 1) == ""
+
 # every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)
 import re  # noqa: E402
 from game_art_setup import panels  # noqa: E402
 icons = {e.identifier for e in bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items}
 addon_dir = os.path.dirname(gas.__file__)
-used = set(panels.STATE_ICON.values())
+used = set(panels.STATE_ICON.values()) | set(panels.GO_ICON.values())
 for f in os.listdir(addon_dir):
     if f.endswith(".py"):
         used |= set(re.findall(r'icon=["\']([A-Z0-9_]+)["\']', open(os.path.join(addon_dir, f), encoding="utf-8").read()))

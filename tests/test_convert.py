@@ -1,7 +1,7 @@
 """Convert (adopt an existing project) and Check structure, with a stand-in list of Unreal content."""
 import os
 
-from gms_core import convert, model, structure, ue_paths
+from gms_core import convert, convert_apply, model, structure, ue_paths
 
 
 def _touch(path, text="x"):
@@ -80,22 +80,22 @@ def test_convert_plan_and_apply(proj):
     assert not any(r["name"] == "Test" for r in rows)         # Developers folders are skipped
     assert convert.validate(rows) == []
 
-    disk = convert.apply_disk(root, rows, log=lambda *_: None)
+    disk = convert_apply.apply_disk(root, rows, log=lambda *_: None)
     assert not disk["errors"]
     bdir = os.path.join(root, "Props", "Prop", "Barrel")
     assert os.path.isfile(os.path.join(bdir, "Barrel.blend"))
     assert os.path.isfile(os.path.join(bdir, "Barrel.spp"))
     assert os.path.isfile(os.path.join(bdir, "Textures", "T_Barrel_BC.png"))
     fdir = os.path.join(root, "Environments", "Forest")
-    assert os.path.isfile(os.path.join(fdir, "Forest.blend"))
+    assert os.path.isfile(os.path.join(fdir, "Forest_Blockout.blend"))
     assert model.entity_data(bdir)["tasks"]["MDL"]["status"] == "in_progress"
     assert os.path.isfile(os.path.join(root, "Ref", "Old Art", "random_photo.png"))
     assert os.path.isfile(os.path.join(root, "Documents", "Old Art", "notes", "plan.docx"))
     assert not os.path.exists(old)                            # the old structure is gone
-    job = convert.remap_job(root, disk["moves"])
+    job = convert_apply.remap_job(root, disk["moves"])
     assert [os.path.join(bdir, "Barrel.blend"), blend] in job["files"]
 
-    ue = convert.ue_payload(root, rows)
+    ue = convert_apply.ue_payload(root, rows)
     moves = {m[0]: (m[1], m[2]) for m in ue["moves"]}
     assert moves["/Game/OldStuff/Barrel/Barrel_mesh"] == ("/Game/Elixir/Props/Prop/Barrel", "SM_Barrel")
     assert moves["/Game/Blueprints/BP_Explosive"] == ("/Game/Elixir/Props/Prop/Barrel", "")
@@ -107,7 +107,7 @@ def test_convert_plan_and_apply(proj):
     assert moves["/Game/Data/DT_Items"] == ("/Game/Elixir/Data", "")
     assert "/Game/Elixir/Core" in ue["keep"]
     assert ue["tags"]["/Game/Elixir/Props/Prop/Barrel/SM_Barrel"]["gms.asset"] == "Props/Prop/Barrel"
-    report = convert.write_report(root, rows, disk, {"moved": [], "errors": []})
+    report = convert_apply.write_report(root, rows, disk, {"moved": [], "errors": []})
     assert os.path.isfile(report)
 
 

@@ -30,7 +30,7 @@ def test_store_tracker(proj):
     assert "status" in acts and "assign" in acts and "note" in acts
     env = st.entity("Environments/Harbor")
     assert env.task_code("BLOCKOUT") == "BLK" and env.task_label("DRESSING") == "Set Dressing"
-    assert env.task_app("LIGHTING") == "unreal"
+    assert env.task_app("LIGHTING") == "blender"
     assert st.delete_entities([crate.key], log=lambda *_: None) == [crate.key]
     assert not os.path.exists(crate.dir)
     assert os.listdir(os.path.join(proj["root"], ".local", "Deleted"))[0].startswith("Crate_")
@@ -76,7 +76,10 @@ def test_window_pages_and_task_panel(win, proj, tmp_path):
     assert win.assets.current().name == "Crate"
     panel = win.asset_detail
     texts = [b.text() for b in panel.tasks_w.findChildren(type(panel.b_folder))]
-    assert texts.count("Publish") == 2 and texts.count("Open") == 2
+    crate = win.project.entity("Props/Prop/Crate")
+    assert [k for k, _ in crate.tasks()] == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
+    assert texts.count("Publish") == 2 and texts.count("Open") == 5        # 4 tasks + the current step
+    assert "Modeling ▶" in texts and "◀ Previous step" in texts           # Concept is the current step
     win.goto_entity("Environments/Harbor")
     _app().processEvents()
     texts = [b.text() for b in win.env_detail.tasks_w.findChildren(type(panel.b_folder))]

@@ -112,3 +112,45 @@ def test_level_code_is_valid_python():
     code = gue.level_code("/Game/P/Maps/Forest", "basic")
     compile(code, "level_code", "exec")
     assert "def create_level" in code and "GMS_UE_RESULT" in code
+
+
+def test_level_state_reads_only_the_steps_sublevel(tmp_path, monkeypatch):
+    """Sync Level for a step: every step sublevel is added, the step's one made current, and only its actors are
+    read (the other steps' actors are left alone)."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import vendor
+    ue_dir = os.path.join(vendor.build_integrations(str(tmp_path / "integrations")), "unreal")
+    ue = mock.MagicMock()
+    monkeypatch.setitem(sys.modules, "unreal", ue)
+    monkeypatch.syspath_prepend(ue_dir)
+    for name in [m for m in sys.modules if m == "gms_bridge" or m.startswith("gms_bridge.")]:
+        monkeypatch.delitem(sys.modules, name)
+    levels = importlib.import_module("gms_bridge.levels")
+    root = str(tmp_path / "P")
+    from gms_core import model, project      # the vendored copy is the same code
+    project.create(root, "P")
+    env = model.create_env(root, "Harbor", user="me")
+    main = "/Game/P/Maps/Harbor/Harbor"
+    monkeypatch.setattr(levels, "current_level", lambda: main)
+    calls = {}
+    monkeypatch.setattr(levels.ue_level, "ensure_sublevels", lambda subs: calls.setdefault("subs", subs) and
+                        {"ok": True, "made": subs})
+    monkeypatch.setattr(levels.ue_level, "make_current", lambda sub: calls.setdefault("current", sub) or True)
+
+    def actor(name, level):
+        a = mock.MagicMock()
+        a.get_path_name.return_value = f"{level}.{level.rsplit('/', 1)[-1]}:PersistentLevel.{name}"
+        a.get_actor_label.return_value = name
+        a.tags = []
+        a.get_class.return_value.get_name.return_value = "StaticMeshActor"
+        return a
+    actors = [actor("Rock", main + "_Blockout"), actor("Tree", main + "_Layout"), actor("Sun", main)]
+    eas = ue.get_editor_subsystem.return_value
+    eas.get_all_level_actors.return_value = actors
+    monkeypatch.setattr(levels, "actor_item", lambda r, a, e, ids: {"id": ids[a.get_path_name()],
+                                                                    "name": a.get_actor_label(), "type": "empty"})
+    res = levels.level_state({"root": root, "env_dir": env, "task": "LAYOUT"})
+    assert res["ok"], res
+    assert res["sub"] == main + "_Layout" and calls["current"] == main + "_Layout"
+    assert len(calls["subs"]) == 5 and main + "_Polish" in calls["subs"]
+    assert [i["name"] for i in res["items"].values()] == ["Tree"]

@@ -65,6 +65,8 @@ def plan(root, old, new):
                new["anim_file"].format(asset=name) + ".blend", "animation file name")
         rename(d, old["asset_file"].format(asset=name) + ".blend", new["asset_file"].format(asset=name) + ".blend",
                "Blender file name")
+        for role, why in (("sculpt_file", "sculpt file name"), ("rig_file", "rig file name")):
+            rename(d, old[role].format(asset=name) + ".blend", new[role].format(asset=name) + ".blend", why)
         rename(d, old["painter_file"].format(asset=name) + ".spp", new["painter_file"].format(asset=name) + ".spp",
                "Painter project name")
         for role, why in (("ref", "reference folder"), ("export", "Export folder"),
@@ -73,8 +75,9 @@ def plan(root, old, new):
     for kind, d, name in ents:
         if kind != "environment":
             continue
-        rename(d, old["env_file"].format(env=name) + ".blend", new["env_file"].format(env=name) + ".blend",
-               "Blender file name")
+        for step in model.ENV_STEP.values():
+            rename(d, old["env_file"].format(env=name, step=step) + ".blend",
+                   new["env_file"].format(env=name, step=step) + ".blend", f"{step} file name")
         rename(d, old["ref"], new["ref"], "reference folder")
         rename(d, old["export"], new["export"], "Export folder")
     lib_old = os.path.join(root, *old["asset_library"].split("/"))

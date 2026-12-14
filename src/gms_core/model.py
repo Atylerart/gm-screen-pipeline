@@ -29,46 +29,59 @@ THUMBNAIL_FILE = "thumbnail.png"
 # ---------------------------------------------------------------------------
 # Tasks
 # ---------------------------------------------------------------------------
-ASSET_TASKS = ["MDL", "TEX", "RIG", "ANIM"]
-# Environment tasks in pipeline order: (id, label, short code, app). Blockout and Layout are Blender files; Set
-# Dressing, Lighting and Polish happen in the environment's Unreal level.
+# Asset tasks in pipeline order (the asset type decides which it has, see CATEGORIES):
+#   CONCEPT    reference and concept images in Ref/ (no work file)
+#   SCULPT     <Asset>_Sculpt.blend (characters and hero assets)
+#   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
+#   TEX        <Asset>.spp (Painter) / Designer graph (materials)
+#   RIG        <Asset>_Rig.blend (skeletal)
+#   ANIM       Animations/<Asset>_Anim.blend (skeletal)
+#   IMPLEMENT  in Unreal: materials, Blueprint, collision, LODs (the asset's Unreal folder)
+ASSET_TASKS = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
+# Environment tasks in pipeline order: (id, label, short code, file suffix). Every step has its own Blender file
+# (<Env>_<Suffix>.blend) and its own Unreal sublevel (<Env>_<Suffix>) under the environment's main level; each pair
+# is synced both ways (Sync Level).
 ENV_TASKS = [
-    ("BLOCKOUT", "Blockout",     "BLK", "blender"),
-    ("LAYOUT",   "Layout",       "LAY", "blender"),
-    ("DRESSING", "Set Dressing", "DRS", "unreal"),
-    ("LIGHTING", "Lighting",     "LGT", "unreal"),
-    ("POLISH",   "Polish",       "POL", "unreal"),
+    ("BLOCKOUT", "Blockout",     "BLK", "Blockout"),
+    ("LAYOUT",   "Layout",       "LAY", "Layout"),
+    ("DRESSING", "Set Dressing", "DRS", "Dressing"),
+    ("LIGHTING", "Lighting",     "LGT", "Lighting"),
+    ("POLISH",   "Polish",       "POL", "Polish"),
 ]
 ENV_TASK_IDS = [t[0] for t in ENV_TASKS]
-ENV_BLENDER_TASKS = [t[0] for t in ENV_TASKS if t[3] == "blender"]
-ENV_UNREAL_TASKS = [t[0] for t in ENV_TASKS if t[3] == "unreal"]
+ENV_STEP = {t[0]: t[3] for t in ENV_TASKS}
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
-TASK_LABELS = {"MDL": "Modeling", "TEX": "Texturing", "RIG": "Rigging", "ANIM": "Animation"}
+TASK_LABELS = {"CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing",
+               "RIG": "Rigging", "ANIM": "Animation", "IMPLEMENT": "Implementation"}
 TASK_LABELS.update({t[0]: t[1] for t in ENV_TASKS})
-TASK_CODES = {"MDL": "MDL", "TEX": "TEX", "RIG": "RIG", "ANIM": "ANM"}
+TASK_CODES = {"CONCEPT": "CPT", "SCULPT": "SCL", "MDL": "MDL", "TEX": "TEX", "RIG": "RIG", "ANIM": "ANM",
+              "IMPLEMENT": "IMP"}
 TASK_CODES.update({t[0]: t[2] for t in ENV_TASKS})
-TASK_APPS = {"MDL": "blender", "TEX": "painter", "RIG": "blender", "ANIM": "blender"}
-TASK_APPS.update({t[0]: t[3] for t in ENV_TASKS})
+TASK_APPS = {"CONCEPT": "files", "SCULPT": "blender", "MDL": "blender", "TEX": "painter", "RIG": "blender",
+             "ANIM": "blender", "IMPLEMENT": "unreal"}
+TASK_APPS.update({t[0]: "blender" for t in ENV_TASKS})
 UE_TASKS = ("MDL", "RIG", "ANIM", "TEX")       # asset tasks whose Publish exports to Unreal
+PRIORITIES = ["low", "medium", "high", "urgent"]
+PRIORITY_LABEL = {"low": "Low", "medium": "Medium", "high": "High", "urgent": "Urgent"}
 
 # ---------------------------------------------------------------------------
 # Categories: (id, label, default mesh type, tasks, has a model file). Characters go in Characters/<Asset>,
 # Material and Decal in Materials/<Asset>, everything else in Props/<Category>/<Asset>.
 # ---------------------------------------------------------------------------
 CATEGORIES = [
-    ("Character",    "Character",    "SKELETAL", ["MDL", "TEX", "RIG", "ANIM"], True),
-    ("Weapon",       "Weapon",       "STATIC",   ["MDL", "TEX"],               True),
-    ("Vehicle",      "Vehicle",      "STATIC",   ["MDL", "TEX"],               True),
-    ("Prop",         "Prop",         "STATIC",   ["MDL", "TEX"],               True),
-    ("Foliage",      "Foliage",      "STATIC",   ["MDL", "TEX"],               True),
-    ("Rock",         "Rock",         "STATIC",   ["MDL", "TEX"],               True),
-    ("Architecture", "Architecture", "STATIC",   ["MDL", "TEX"],               True),
-    ("ModularKit",   "Modular Kit",  "STATIC",   ["MDL", "TEX"],               True),
-    ("Terrain",      "Terrain",      "STATIC",   ["MDL", "TEX"],               True),
-    ("Decal",        "Decal",        "STATIC",   ["TEX"],                      False),
-    ("Material",     "Material",     "STATIC",   ["TEX"],                      False),
-    ("VFXMesh",      "VFX Mesh",     "STATIC",   ["MDL", "TEX"],               True),
-    ("Lighting",     "Lighting",     "STATIC",   [],                           False),
+    ("Character",    "Character",    "SKELETAL", ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"], True),
+    ("Weapon",       "Weapon",       "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Vehicle",      "Vehicle",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Prop",         "Prop",         "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Foliage",      "Foliage",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Rock",         "Rock",         "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Architecture", "Architecture", "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("ModularKit",   "Modular Kit",  "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Terrain",      "Terrain",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Decal",        "Decal",        "STATIC",   ["CONCEPT", "TEX", "IMPLEMENT"],        False),
+    ("Material",     "Material",     "STATIC",   ["CONCEPT", "TEX", "IMPLEMENT"],        False),
+    ("VFXMesh",      "VFX Mesh",     "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Lighting",     "Lighting",     "STATIC",   ["CONCEPT", "IMPLEMENT"],               False),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
 CATEGORY_TOP = {"Character": "characters", "Material": "materials", "Decal": "materials"}   # else "props"
@@ -129,11 +142,42 @@ def engine_asset_name(name, mesh_type):
     return ("SK_" if str(mesh_type).upper() == "SKELETAL" else "SM_") + name
 
 
-def tasks_for(cat_id, mesh_type):
+def tasks_for(cat_id, mesh_type, sculpt=None):
+    """The asset type's tasks in pipeline order. Skeletal meshes get Rigging and Animation; sculpt=True / False
+    adds / removes Sculpting (default: characters sculpt)."""
     tasks = list(category(cat_id)[3])
     if str(mesh_type).upper() == "SKELETAL":
         tasks += [t for t in ("RIG", "ANIM") if t not in tasks]
-    return tasks
+    if sculpt is True and "MDL" in tasks and "SCULPT" not in tasks:
+        tasks.append("SCULPT")
+    if sculpt is False and "SCULPT" in tasks:
+        tasks.remove("SCULPT")
+    return sorted(tasks, key=ASSET_TASKS.index)
+
+
+def steps(entity_dir, data=None):
+    """The entity's tasks in pipeline order (what Next step / Previous step walk through)."""
+    data = data if data is not None else entity_data(entity_dir)
+    if entity_kind(entity_dir) == "environment":
+        return list(ENV_TASK_IDS)
+    have = list((data.get("tasks") or {}).keys()) or tasks_for(data.get("category", "Prop"),
+                                                               data.get("mesh_type", "static"))
+    return sorted([t for t in have if t in ASSET_TASKS], key=ASSET_TASKS.index)
+
+
+def next_step(entity_dir, task, direction=1, data=None):
+    """The task after (direction 1) or before (-1) task, skipping omitted ones; "" at either end."""
+    data = data if data is not None else entity_data(entity_dir)
+    order = steps(entity_dir, data)
+    if task not in order:
+        return ""
+    st = data.get("tasks") or {}
+    i = order.index(task) + direction
+    while 0 <= i < len(order):
+        if (st.get(order[i]) or {}).get("status") != "omitted":
+            return order[i]
+        i += direction
+    return ""
 
 
 def env_task(task_id):
@@ -230,11 +274,13 @@ def file_tasks(path):
     kind = entity_kind(ed)
     p = os.path.normcase(os.path.normpath(path))
     if kind == "environment":
-        return (ed, list(ENV_BLENDER_TASKS)) if p == os.path.normcase(env_file(ed)) else (ed, [])
+        return ed, [t for t in ENV_TASK_IDS if p == os.path.normcase(env_file(ed, t))]
     if p == os.path.normcase(asset_file(ed)):
         return ed, ["MDL"]
     if p == os.path.normcase(rig_file(ed)):
         return ed, ["RIG"]
+    if p == os.path.normcase(sculpt_file(ed)):
+        return ed, ["SCULPT"]
     if p == os.path.normcase(painter_project(ed)):
         return ed, ["TEX"]
     if p == os.path.normcase(anim_file(ed)):
@@ -342,10 +388,16 @@ def anim_file(asset_dir, name=None):
     return os.path.join(asset_dir, lay.animations, lay.anim_file(name) + ".blend")
 
 
-def env_file(env_dir, name=None):
-    """<Env>.blend: an environment's Blockout and Layout."""
+def env_file(env_dir, task="BLOCKOUT", name=None):
+    """<Env>_<Step>.blend: one Blender file per environment task (it mirrors the step's Unreal sublevel)."""
     name = name or entity_name(env_dir)
-    return os.path.join(env_dir, layout.for_path(env_dir).env_file(name) + ".blend")
+    return os.path.join(env_dir, layout.for_path(env_dir).env_file(name, ENV_STEP.get(task, task)) + ".blend")
+
+
+def sculpt_file(asset_dir, name=None):
+    """<Asset>_Sculpt.blend: high-res sculpt (characters, hero assets); Modeling bakes from it."""
+    name = name or entity_name(asset_dir)
+    return os.path.join(asset_dir, layout.for_path(asset_dir).sculpt_file(name) + ".blend")
 
 
 def painter_project(asset_dir, name=None):
@@ -356,13 +408,15 @@ def painter_project(asset_dir, name=None):
 def work_file(entity_dir, task):
     """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks."""
     if entity_kind(entity_dir) == "environment":
-        return env_file(entity_dir) if task in ENV_BLENDER_TASKS else ""
+        return env_file(entity_dir, task) if task in ENV_TASK_IDS else ""
     if task == "TEX":
         return painter_project(entity_dir)
     if task == "ANIM":
         return anim_file(entity_dir)
     if task == "RIG":
         return rig_file(entity_dir)
+    if task == "SCULPT":
+        return sculpt_file(entity_dir)
     if task == "MDL":
         return asset_file(entity_dir)
     return ""

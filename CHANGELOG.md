@@ -10,7 +10,7 @@ and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, 
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
 - **Industry-standard folders.** `Characters/<Asset>`, `Props/<Category>/<Asset>`, `Materials/<Asset>`,
-  `Environments/<Env>` (its own assets inside). One `<Asset>.blend` for Modeling and Rigging (collections Blockout,
+  `Environments/<Env>` (its own assets inside). One `<Asset>.blend` for Modeling (collections Blockout,
   High, Low, Collision), `<Asset>.spp` for Texturing, `Animations/<Asset>_Anim.blend`, and `Export/` for what Unreal
   imports. No version numbers in names: version control keeps the history.
 - **Publish button** in GM's Screen (each task), Blender (GM's Screen panel) and Painter (File > GM's Screen: Publish
@@ -19,6 +19,17 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Placeholders.** While an asset's Low collection is empty, Publish sends its Blockout meshes to Unreal under the
   final name (`SM_<Asset>`). Publishing the finished mesh later replaces it in place, so every level keeps its
   placements. A warning says when the final mesh is much bigger or smaller than the placeholder.
+- **Tasks by asset type, in pipeline order**: Concept (the Ref folder), Sculpting (characters,
+  `<Asset>_Sculpt.blend`), Modeling, Texturing, Rigging, Animation, Implementation (opens the asset's folder in
+  Unreal). Every asset and environment has a **Priority** and a **Milestone** (Info tab; table columns).
+- **Previous step / Next step** in Blender (Pipeline panel) and GM's Screen (top of the Tasks tab, and each task's
+  More menu): saves, then opens or makes that step's file in its app. Omitted tasks are skipped. The Blender panel
+  lists every task of the asset type with a button that opens it.
+- **One file and one sublevel per environment step.** Blockout, Layout, Set Dressing, Lighting and Polish each have
+  `<Env>_<Step>.blend` and an Unreal sublevel `<Env>_<Step>` under the main level `<Env>`. Sync Level sends a step
+  file to its own sublevel and brings that sublevel's changes back, so a step never overwrites another. A new step
+  file shows the earlier steps as read-only `GUIDE_<Step>` collections (linked, so they stay current). Every step
+  opens in Blender or in Unreal (with that step's sublevel current).
 - **Characters keep the rig in its own file.** `<Asset>.blend` is the model only; Rigging makes `<Asset>_Rig.blend`
   with a copy of the Low mesh, and Animation links the rig from it. Before there is a rig, Publish sends the model as
   a static `SM_<Asset>` placeholder; the rig file publishes `SK_<Asset>` with its skeleton. Update Mesh from Model
@@ -46,6 +57,9 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - "Use an existing level" moves that level into the environment's folder; adopting an Unreal mesh in Blender moves
   it into the new asset's folder.
 ### Changed
+- Code split by concern: the Unreal bridge (`common`, `edit`, `actors`, `levels`, `library`), the Blender add-on
+  (`steps`, `rig`, `linking`, `refcopy`, `levelsync_scene`), GM's Screen (`open_actions`, `project_actions`,
+  `entity`, `tracker`) and `gms_core.convert_apply`.
 - One shared package, `src/gms_core`, used by GM's Screen, the add-on, the Unreal bridge and the Painter plugin
   (copied in at build time by `tools/vendor.py`; there are no hand-kept copies any more).
 - Code layout: `src/gmscreen` (app), `src/blender_addon`, `src/unreal_bridge`, `src/painter_plugin`, `installer/`.

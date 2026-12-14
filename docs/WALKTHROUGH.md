@@ -27,7 +27,8 @@ Project root/
   .pipeline/BlenderAssetLibrary.blend                               generated
   Ref/  Documents/  Story/                                          project-wide folders (made when first used)
   Characters/<Asset>/  Props/<Category>/<Asset>/  Materials/<Asset>/
-      asset.json                tasks, statuses, assignees, and the last publish of each part (mesh, textures, anims)
+      asset.json                tasks, statuses, assignees, priority, milestone, the last publish of each part
+      <Asset>_Sculpt.blend      Sculpting (characters): the high-res sculpt Modeling bakes from
       <Asset>.blend             Modeling only (collections Blockout, High, EXPORT_SM_<Asset>/Low, Collision)
       <Asset>_Rig.blend         Rigging (skeletal assets): armature + a skinned copy of the model's Low mesh
       <Asset>.spp               Texturing
@@ -35,11 +36,20 @@ Project root/
       Ref/                      reference images
       Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
       .local/Textures/  .local/Bake/                                 this person's Painter output, not shared
-  Environments/<Env>/environment.json  <Env>.blend (Blockout + Layout)  <Asset>/  Ref/  .pipeline/level_sync.json
+  Environments/<Env>/environment.json  <Asset>/  Ref/
+      <Env>_Blockout.blend  <Env>_Layout.blend  <Env>_Dressing.blend  <Env>_Lighting.blend  <Env>_Polish.blend
+                                one file per step; each links the earlier steps in as read-only GUIDE_<Step>
+      .pipeline/level_sync_<TASK>.json                                last sync of each step file with its sublevel
 ```
 
 Unreal mirrors this under the content root `/Game/<uproject name>`: `/Game/Elixir/Props/Prop/Crate/SM_Crate`.
-Levels are the exception: `/Game/Elixir/Maps/<Env>/<Env>`. There are no version numbers in file names; version
+Levels are the exception: `/Game/Elixir/Maps/<Env>/<Env>` is the environment's main level, and each step has a
+sublevel next to it (`<Env>_Blockout`, `<Env>_Layout`, `<Env>_Dressing`, `<Env>_Lighting`, `<Env>_Polish`, always
+loaded). Sync Level pairs `<Env>_<Step>.blend` with `<Env>_<Step>` both ways and only touches that sublevel's actors.
+
+Tasks, in pipeline order (the asset type decides which it has; `gms_core/model.py` CATEGORIES): Concept (the Ref
+folder), Sculpting (characters), Modeling, Texturing, Rigging and Animation (skeletal), Implementation (in Unreal).
+Previous step / Next step in Blender and GM's Screen walk this order, skipping omitted tasks (`model.next_step`). There are no version numbers in file names; version
 control keeps the history, and checking `Export/` in is what shares a publish.
 
 Four programs work on it, and GM's Screen ships the other three:
@@ -187,7 +197,9 @@ See the table in section 2.
 | File | What it does |
 |---|---|
 | `gm_screen.py` | Entry point: logging, crash and freeze logs, Windows handle fix, `GMS_SELFTEST` for CI |
-| `core/store.py` | The project in memory: scan snapshot, entities, task writes, notes, activity, issues, delete |
+| `core/store.py` | The project in memory: scan snapshot, task writes, create, delete |
+| `core/entity.py` | One asset or environment in memory: fields, tasks, work files, publish state |
+| `core/tracker.py` | Notes, activity and Dev Tracker issues (mixed into Store) |
 | `core/listing.py` | One directory listing per folder for fast scans on slow drives |
 | `core/settings.py` | This computer's `settings.json`; saving merges only changed keys (keeps the plugins' keys) |
 | `core/integrations.py` | Install / update / remove the add-on, Painter plugin and Unreal bridge (also the installer's CLI) |
@@ -195,7 +207,9 @@ See the table in section 2.
 | `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
 | `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
 | `ui/main_window.py` | The window: sidebar pages, opening a project, background reading, Show in GM's Screen |
-| `ui/actions.py` | What every button does: open task, Publish, create, delete, levels, settings, layout, set up from a folder |
+| `ui/actions.py` | Tracker changes, Publish, create, delete (the window inherits it and the two below) |
+| `ui/open_actions.py` | Opening a task in its app, Previous / Next step, first Blender files, levels and sublevels |
+| `ui/project_actions.py` | Setup check, settings, folder layout changes, set up from a folder, Convert |
 | `ui/adopt.py` | The Convert and Check structure windows |
 | `ui/browser.py` | Assets / Environments grid and table, filters, bulk status / assign / delete |
 | `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, status dot), notes, info, activity |
@@ -213,20 +227,27 @@ See the table in section 2.
 | `__init__.py` | `bl_info`, registers the modules below |
 | `common.py` | The open file's project / asset / environment / task, messages, helpers |
 | `scene.py` | Collections, units, preview look, exporter, scale reference, reference images, environment scenes |
-| `assets.py` | New Asset / Environment, environment and animation files, link assets into a layout, status |
+| `assets.py` | New Asset / Environment, refs, status |
+| `refcopy.py` | Copying reference images in the background |
+| `steps.py` | Task files (open or make: sculpt, rig, animation, environment steps with guides), Previous / Next step |
+| `rig.py` | Update Mesh from Model (rig file) |
+| `linking.py` | Link Asset into an environment step file |
 | `export.py` | FBX export of the export collection and of each action, with mesh and collision checks |
 | `publish.py` | The Publish button, placeholders (Blockout while Low is empty), the open file's status dot |
 | `painter.py` | Send to Painter (bake meshes + job), materials from Painter's textures |
 | `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
-| `levelsync_ops.py` | Sync Level: diff, review list, apply both ways |
+| `levelsync_ops.py` | Sync Level: diff with the step's sublevel, review list, apply both ways |
+| `levelsync_scene.py` | Sync Level, Blender side: reading the step file into items and applying changes to it |
 | `library.py` | The project's Blender asset library, built from the Unreal content |
 | `jobs.py` | Background jobs for GM's Screen (`GMS_BLENDER_JOB`) |
 | `panels.py` | The sidebar panels and preferences |
 
 ### Unreal bridge (`src/unreal_bridge/`)
 `init_unreal.py` (Unreal runs it at start) loads `gms_bridge`: `menus.py` adds Edit in Blender / Edit Rig in Blender /
-Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in GM's Screen to the editor menus, `ops.py` does the work and answers remote calls
-(`ops.remote(name, params)`), `content.py` lists the Content and moves assets with Unreal's own rename (references
+Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in GM's Screen to the editor menus.
+`ops.py` answers remote calls (`ops.remote(name, params)`); the work is split by concern: `common.py` (messages,
+selection, export), `edit.py` (the menu actions), `actors.py` (reading / writing level actors), `levels.py` (Sync
+Level: main level, step sublevels, state and apply), `library.py` (asset checks, library manifest). `content.py` lists the Content and moves assets with Unreal's own rename (references
 kept), then fixes up and deletes the redirectors and removes empty folders.
 
 ### Painter plugin (`src/painter_plugin/pipeline_bridge.py`)

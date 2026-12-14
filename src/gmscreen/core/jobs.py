@@ -50,11 +50,11 @@ def build_asset_scene(asset_dir, approx_height=1.0, log=print, cancelled=lambda:
                  "approx_height": approx_height}, log, cancelled)
 
 
-def build_env_scene(env_dir, log=print, cancelled=lambda: False):
-    """The environment's <Env>.blend."""
-    out = model.env_file(env_dir)
+def build_env_scene(env_dir, task="BLOCKOUT", log=print, cancelled=lambda: False):
+    """One environment step's <Env>_<Step>.blend (the earlier steps' files are linked in as guides)."""
+    out = model.env_file(env_dir, task)
     log(f"Blender (background): building {os.path.basename(out)}")
-    return _run({"op": "build_env_scene", "env_dir": env_dir, "out_file": out}, log, cancelled)
+    return _run({"op": "build_env_scene", "env_dir": env_dir, "task": task, "out_file": out}, log, cancelled)
 
 
 def remap_paths(job, log=print, cancelled=lambda: False):

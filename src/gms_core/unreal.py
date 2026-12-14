@@ -308,6 +308,14 @@ def run():
             res["error"] = "Unreal could not load " + level
             return
         res["loaded"] = True
+    if P.get("subs"):                       # every step's sublevel, and the task's one is where new actors go
+        if current_level() != level and not les.load_level(level):
+            res["error"] = "Unreal could not load " + level
+            return
+        made = ensure_sublevels(P["subs"])
+        res["sublevels"] = made
+        if P.get("current"):
+            res["current"] = make_current(P["current"])
     res["ok"] = True
 
 
@@ -332,10 +340,11 @@ def level_template(tid):
     return LEVEL_TEMPLATES[0]
 
 
-def level_code(level, template_id=None, load=True, save_first=True):
+def level_code(level, template_id=None, load=True, save_first=True, subs=None, current=""):
     t = level_template(template_id) if template_id else None
     params = {"level": level, "load": load, "save_first": save_first, "template_id": template_id or "",
-              "template": t[2] if t else "", "partitioned": bool(t and t[3])}
+              "template": t[2] if t else "", "partitioned": bool(t and t[3]), "subs": list(subs or []),
+              "current": current}
     return _ue_level_src() + "\n" + LEVEL_CODE.replace("__PARAMS__", repr(json.dumps(params)))
 
 
@@ -343,8 +352,9 @@ def level_exists(uproject, level):
     return bool(uproject) and level.startswith("/Game/") and os.path.isfile(ue_paths.level_file(uproject, level))
 
 
-def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: False, allow_second=False):
-    """Open an environment's level in Unreal; create it first from template_id when it doesn't exist.
+def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: False, allow_second=False, task=""):
+    """Open an environment's main level in Unreal with every step's sublevel (made when missing), the task's
+    sublevel current; create the main level first from template_id when it doesn't exist.
     Returns {"ok", "level", "created", "via": "editor" | "launch", "error"?, "running"?}. "running": an editor is
     open but didn't answer; call again with allow_second=True to start another one."""
     ue_exe = project.tool("ue_editor_exe")
@@ -352,12 +362,14 @@ def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: Fal
     if not uproject:
         return {"ok": False, "error": "Set the Unreal project in Settings > Project first."}
     level = ue_paths.env_level(root, env_dir)
+    subs = list(ue_paths.env_sublevels(root, env_dir).values())
+    cur = ue_paths.env_sublevel(root, env_dir, task) if task else ""
     exists = level_exists(uproject, level)
     if not exists and not template_id:
         return {"ok": False, "level": level, "missing": True, "error": f"{level} does not exist"}
     try:            # 1. the editor that already has the project open
-        _ok, lines = run_in_editor(level_code(level, None if exists else template_id), uproject, ue_exe, wait=2.0,
-                                   strict=True, unattended=False)
+        _ok, lines = run_in_editor(level_code(level, None if exists else template_id, subs=subs, current=cur),
+                                   uproject, ue_exe, wait=2.0, strict=True, unattended=False)
         res = parse_result(lines) or {"ok": False, "error": "No answer from Unreal"}
         res.update(level=level, via="editor")
         return res
@@ -371,7 +383,8 @@ def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: Fal
                          "Settings > Plugins > Python, or close Unreal and try again."}
     created = False
     if not exists:  # 2. create it without opening the editor
-        res = run_offline(level_code(level, template_id, load=False, save_first=False), uproject, ue_exe, log,
+        res = run_offline(level_code(level, template_id, load=False, save_first=False, subs=subs), uproject, ue_exe,
+                          log,
                           cancelled) or {"ok": False, "error": "Unreal's command-line tool gave no result. Is the "
                                                                "Python Editor Script Plugin on in the project?"}
         if not res.get("ok"):

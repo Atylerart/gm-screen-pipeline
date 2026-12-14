@@ -169,9 +169,10 @@ class NewEnvDialog(QDialog):
                  f"Folders: {lay.ref}, {lay.export} (the environment's own assets go in its folder too)",
                  f"environment.json with the tasks {tasks}"]
         if self.build.isChecked():
-            blk = os.path.relpath(pc.env_file(d, n or "<Name>"), d).replace(os.sep, "/")
-            lines.append(f"Blender (background): {blk} (Blockout and Layout both happen in it)")
-        lines.append("Set Dressing, Lighting and Polish open the environment's level in Unreal.")
+            blk = os.path.relpath(pc.env_file(d, "BLOCKOUT", n or "<Name>"), d).replace(os.sep, "/")
+            lines.append(f"Blender (background): {blk}, the Blockout step's file")
+        lines.append("Every step has its own Blender file and its own Unreal sublevel, synced both ways; the "
+                     "environment's main level in Unreal holds every step's sublevel.")
         if err:
             lines.insert(0, f"<span style='color:#ef4444'><b>{err}</b></span>")
         self.review.setText("<br>".join(lines))

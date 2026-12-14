@@ -57,46 +57,58 @@ def draw_publish(layout):
             box.label(text=line, icon=STATE_ICON.get(state, "BLANK1") if i == 0 else "BLANK1")
 
 
-def draw_env(layout, env_dir, data, task):
+GO_ICON = {"blender": "FILE_BLEND", "painter": "BRUSH_DATA", "unreal": "EXPORT", "files": "FILE_IMAGE"}
+
+
+def draw_steps(layout, entity_dir, data, task):
+    """Previous step / Next step (they skip omitted tasks)."""
+    prev = model.next_step(entity_dir, task, -1, data) if task else ""
+    nxt = model.next_step(entity_dir, task, 1, data) if task else ""
+    row = layout.row(align=True)
+    left = row.row(align=True)
+    left.enabled = bool(prev)
+    op = left.operator("gameart.step", text=model.TASK_LABELS.get(prev, "Previous step"), icon="TRIA_LEFT")
+    op.direction, op.task = -1, prev
+    right = row.row(align=True)
+    right.enabled = bool(nxt)
+    op = right.operator("gameart.step", text=model.TASK_LABELS.get(nxt, "Next step"), icon="TRIA_RIGHT")
+    op.direction, op.task = 1, nxt
+
+
+def draw_tasks(layout, entity_dir, data):
+    """Every task of this asset type / environment, in pipeline order: status, and a button that opens it."""
     tb = layout.box()
     tb.label(text="Tasks", icon="PRESET")
     col = tb.column(align=True)
     here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
-    for tid, label, _code, app in model.ENV_TASKS:
-        st = ((data.get("tasks") or {}).get(tid) or {}).get("status")
+    for t in model.steps(entity_dir, data):
+        st = ((data.get("tasks") or {}).get(t) or {}).get("status")
         r = col.row(align=True)
-        r.label(text=label + ("" if app == "blender" else "  (Unreal)"),
-                icon="RADIOBUT_ON" if tid in here else "RADIOBUT_OFF")
-        r.operator_menu_enum("gameart.set_status", "status", text=status_label(st)).task = tid
-    tb.label(text="Blockout and Layout both happen in this file.", icon="INFO")
-    tb.label(text="Set Dressing, Lighting and Polish are done in Unreal.")
+        r.label(text=model.TASK_LABELS.get(t, t), icon="RADIOBUT_ON" if t in here else "RADIOBUT_OFF")
+        r.operator_menu_enum("gameart.set_status", "status", text=status_label(st)).task = t
+        sub = r.row(align=True)
+        if t in here:
+            sub.label(text="open now")
+            continue
+        app = model.TASK_APPS.get(t, "blender")
+        exists = app != "blender" or bool(model.existing_work_file(entity_dir, t))
+        text = {"painter": "Painter", "unreal": "Unreal", "files": "Ref"}.get(app, "Open" if exists else "Create")
+        op = sub.operator("gameart.step", text=text, icon=GO_ICON.get(app, "FILE_NEW") if exists else "FILE_NEW")
+        op.task = t
+    return here
+
+
+def draw_env(layout, env_dir, data, task):
+    draw_tasks(layout, env_dir, data)
     tools = layout.box()
-    tools.label(text="Layout", icon="TOOL_SETTINGS")
+    tools.label(text="This step", icon="TOOL_SETTINGS")
+    tools.label(text="Each step has its own file and Unreal sublevel.", icon="INFO")
+    tools.label(text="Earlier steps show as GUIDE_ collections.")
     tools.operator("gameart.link_asset", icon="LINKED")
 
 
 def draw_asset(layout, context, asset_dir, data, task):
-    tb = layout.box()
-    tb.label(text="Tasks", icon="PRESET")
-    col = tb.column(align=True)
-    here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
-    for t in model.tasks_for(data.get("category", ""), data.get("mesh_type", "static")):
-        r = col.row(align=True)
-        r.label(text=model.TASK_LABELS.get(t, t), icon="RADIOBUT_ON" if t in here else "RADIOBUT_OFF")
-        r.operator_menu_enum("gameart.set_status", "status",
-                             text=status_label(((data.get("tasks") or {}).get(t) or {}).get("status"))).task = t
-        sub = r.row(align=True)
-        if t in here:
-            sub.label(text="open now")
-        elif t == "TEX":
-            sub.enabled = "MDL" in here
-            sub.operator("gameart.send_to_painter", text="Painter", icon="BRUSH_DATA")
-        elif t not in here:
-            exists = bool(model.existing_work_file(asset_dir, t))
-            needs = "RIG" if t == "ANIM" else "MDL"        # the rig file starts from the model, animation from the rig
-            sub.enabled = exists or bool(model.existing_work_file(asset_dir, needs))
-            sub.operator("gameart.task_file", text="Open" if exists else "Create",
-                         icon="FILE_FOLDER" if exists else "FILE_NEW").task = t
+    here = draw_tasks(layout, asset_dir, data)
     if "RIG" in here:
         b = layout.box()
         b.label(text="Rig", icon="ARMATURE_DATA")
@@ -147,6 +159,7 @@ class GAS_PT_panel(bpy.types.Panel):
                       icon="OBJECT_DATA")
         if task:
             draw_this_task(box, entity_dir, task)
+            draw_steps(box, entity_dir, data, task)
             draw_publish(layout)
         else:
             box.label(text="This file isn't a task work file: Publish is off.", icon="INFO")
@@ -175,7 +188,7 @@ class GAS_PT_unreal(bpy.types.Panel):
         if kind == "environment":
             c = layout.column(align=True)
             c.operator("gameart.level_sync", icon="UV_SYNC_SELECT").prefer = "blender"
-            c.label(text="Sends your layout to the Unreal level and brings", icon="INFO")
+            c.label(text="Sends this step to its Unreal sublevel and brings", icon="INFO")
             c.label(text="Unreal's changes back. You review every change first.")
         layout.operator("gameart.library_sync", icon="ASSET_MANAGER")
         layout.label(text="Unreal can reach this Blender" if server.running()

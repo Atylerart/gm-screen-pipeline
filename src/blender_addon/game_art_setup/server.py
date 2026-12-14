@@ -146,23 +146,24 @@ class GAS_OT_switch_file(bpy.types.Operator):
 
 
 def open_asset(cmd):
-    """Open an asset's task file (made from MDL / RIG when it doesn't exist yet), then post_open(cmd)."""
-    asset_dir, task = cmd["asset_dir"], cmd.get("task", "MDL")
-    target = model.existing_work_file(asset_dir, task)
+    """Open an asset's or environment's task file, making it when it doesn't exist yet (Rigging from the model,
+    Animation from the rig, Sculpting and environment steps new), then post_open(cmd)."""
+    entity_dir = cmd.get("asset_dir") or cmd["env_dir"]
+    task = cmd.get("task") or ("BLOCKOUT" if model.entity_kind(entity_dir) == "environment" else "MDL")
+    target = model.existing_work_file(entity_dir, task)
     if target:
         return open_file(target, lambda: post_open(cmd))
-    # a missing Rigging file is made from the model, a missing Animation file from the rig
-    src = model.existing_work_file(asset_dir, "RIG" if task == "ANIM" else "MDL")
-    if not src:
-        need = model.rig_file(asset_dir) if task == "ANIM" else model.asset_file(asset_dir)
-        raise RuntimeError(f"{os.path.basename(asset_dir)} has no {os.path.basename(need)} yet")
-    if task not in ("RIG", "ANIM"):
-        return open_file(src, lambda: post_open(cmd))
-
-    def make():
-        after_load(lambda: post_open(cmd))
-        run_op("gameart.task_file", task=task)
-    open_file(src, make)
+    if task in ("RIG", "ANIM"):
+        need = "RIG" if task == "ANIM" else "MDL"
+        if not model.existing_work_file(entity_dir, need):
+            raise RuntimeError(f"{os.path.basename(entity_dir)} has no "
+                               f"{os.path.basename(model.work_file(entity_dir, need))} yet")
+    elif not model.work_file(entity_dir, task).endswith(".blend"):
+        raise RuntimeError(f"{model.TASK_LABELS.get(task, task)} has no Blender file")
+    if task == "MDL":
+        raise RuntimeError(f"{os.path.basename(model.asset_file(entity_dir))} does not exist yet (GM's Screen makes it)")
+    after_load(lambda: post_open(cmd))
+    run_op("gameart.task_file", task=task, entity_dir=entity_dir)
 
 
 def post_open(cmd):
