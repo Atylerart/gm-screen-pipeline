@@ -2,8 +2,10 @@
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
 IS_WIN = sys.platform.startswith("win")
@@ -76,7 +78,30 @@ def write_json(path, data):
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    os.replace(tmp, path)
+    make_writable(path)
+    for attempt in range(10):          # Windows: another program reading the file blocks the swap for a moment
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 9:
+                os.remove(tmp)
+                raise
+            time.sleep(0.2)
+
+
+def make_writable(path):
+    """Clear the read-only flag (version control sets it on checked-in files) on a file, or on every file under a
+    folder, so a tool can overwrite it. Missing paths are ignored."""
+    if os.path.isdir(path):
+        for d, _subs, names in os.walk(path):
+            for n in names:
+                make_writable(os.path.join(d, n))
+    elif os.path.isfile(path) and not os.access(path, os.W_OK):
+        try:
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+        except OSError:
+            pass
 
 
 def update_json(path, fn, stamp=True):

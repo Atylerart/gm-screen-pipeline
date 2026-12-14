@@ -34,7 +34,7 @@ import shutil
 import threading
 
 from . import apps, layout, model, project, unreal
-from .util import now_iso, rel
+from .util import make_writable, now_iso, rel
 
 PARTS = ("mesh", "textures", "anims")
 PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"}
@@ -383,7 +383,15 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
     user = user or project.user_name(root, project.current_user(root))
     data = model.entity_data(asset_dir)
     prev = record(asset_dir, part, data)
-    out = (exporter or default_exporter)(root, asset_dir, part)
+    make_writable(export_dir(asset_dir))          # checked-in exports are read-only until overwritten
+    make_writable(os.path.join(asset_dir, model.ASSET_JSON))
+    try:
+        out = (exporter or default_exporter)(root, asset_dir, part)
+    except PermissionError as e:
+        msg = (f"Windows refused to write {getattr(e, 'filename', '') or 'a file'} ({e.strerror or e}). "
+               "Close any program that has it open (Unreal, Painter, an image viewer) and publish again.")
+        log(f"{label}: not published: {msg}")
+        return {"ok": False, "message": msg, "errors": [msg], "warnings": []}
     val = out.get("validation") or {}
     errors, warnings = list(val.get("errors", [])), list(val.get("warnings", []))
     files = [f for f in out.get("files") or [] if os.path.isfile(f)]

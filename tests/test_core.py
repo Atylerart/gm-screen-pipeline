@@ -363,3 +363,21 @@ def test_uproject_for_root_ignores_missing_setting(tmp_path):
     from gms_core import project, ue_paths
     project.set_project_setting(str(tmp_path), "uproject", str(tmp_path / "missing.uproject"))
     assert ue_paths.uproject_for_root(str(tmp_path)) == ""
+
+
+def test_write_json_over_read_only(tmp_path):
+    """Checked-in files are read-only: the pipeline's own JSON and Export/ files are still overwritten."""
+    import stat
+    from gms_core import util
+    p = tmp_path / "asset.json"
+    util.write_json(str(p), {"a": 1})
+    os.chmod(p, stat.S_IREAD)
+    util.write_json(str(p), {"a": 2})
+    assert util.read_json(str(p)) == {"a": 2}
+    d = tmp_path / "Export"
+    d.mkdir()
+    f = d / "SM_Crate.fbx"
+    f.write_text("x")
+    os.chmod(f, stat.S_IREAD)
+    util.make_writable(str(d))
+    f.write_text("y")

@@ -308,6 +308,18 @@ common.forget_current()
 check_layout_guides()
 assert model.next_step(ed, "BLOCKOUT", -1) == "" and model.next_step(ed, "POLISH", 1) == ""
 
+# Sync Asset Library: a pipeline asset in Unreal's manifest becomes a library entry linking its Blender file
+from game_art_setup import library  # noqa: E402
+from game_art_setup.gms_core import layout, ue_paths, util  # noqa: E402
+lib_out = layout.load(root).library_file(root)
+ue_dir = ue_paths.asset_ue_dir(root, ad)
+util.write_json(os.path.join(os.path.dirname(lib_out), "ue_manifest.json"), {"items": [
+    {"path": ue_dir + "/SM_Crate", "class": "StaticMesh", "name": "SM_Crate", "folder": ue_dir,
+     "asset": os.path.relpath(ad, root).replace(os.sep, "/")}]})
+assert library.build_library(root) == 1
+with bpy.data.libraries.load(lib_out, link=False, assets_only=True) as (data_from, _data_to):
+    assert "SM_Crate" in data_from.collections, list(data_from.collections)
+
 # every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)
 import re  # noqa: E402
 from game_art_setup import panels  # noqa: E402

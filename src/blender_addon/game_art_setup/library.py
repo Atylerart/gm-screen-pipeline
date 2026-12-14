@@ -243,7 +243,7 @@ def _library_entry(root, scene, it):
     coll = bpy.data.collections.new(name)
     scene.collection.children.link(coll)
     if it.get("asset"):
-        src = link_asset_collection(root, it["asset"], live_on=False)
+        src = link_asset_collection(root, it["asset"])
         if src is None:
             bpy.data.collections.remove(coll)
             return None
@@ -268,7 +268,7 @@ def _library_entry(root, scene, it):
         for i, part in enumerate(it["parts"]):
             child = None
             if part.get("asset"):
-                c = link_asset_collection(root, part["asset"], live_on=False)
+                c = link_asset_collection(root, part["asset"])
                 if c is not None:
                     child = bpy.data.objects.new(f"{name}_part{i}", None)
                     child.instance_type = "COLLECTION"
