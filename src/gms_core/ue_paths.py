@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import stat
 
 from . import layout, model, project
 from .util import IS_WIN, norm, read_json, write_json
@@ -309,6 +310,7 @@ def setup_ue_project(uproject, root, log=print):
         if uproject not in changed:
             changed.append(uproject)
     if uproject in changed:
+        make_writable(uproject)
         with open(uproject, "w", encoding="utf-8", newline="\r\n" if IS_WIN else "\n") as f:
             json.dump(data, f, indent="\t")
             f.write("\n")
@@ -423,6 +425,18 @@ def ini_set(path, section, key, value):
             out.append("")
         out += [head, f"{key}={value}"]
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    make_writable(path)
     with open(path, "w", encoding="utf-8", newline="\r\n" if IS_WIN else "\n") as f:
         f.write("\n".join(out) + "\n")
     return True
+
+
+def make_writable(path):
+    """Version control can leave files read-only until they are checked out: clear the
+    flag so setup can write; the change then shows as a pending change to check in."""
+    if os.path.isfile(path) and not os.access(path, os.W_OK):
+        try:
+            os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+        except OSError as e:
+            raise RuntimeError(f"{path} is read-only and could not be made writable ({e.strerror or e}). Check it "
+                               "out in your version control, then try again.") from e

@@ -52,9 +52,32 @@ class ProjectActions:
             from .first_run import install_all
             install_all(self.settings, par)
         elif fix == "ue_setup":
-            self.open_settings(focus="uproject", parent=par)
+            self.setup_unreal_project(par)
         if parent is None:
             self.setup_check()
+
+    def setup_unreal_project(self, parent=None):
+        """Set it up (setup check): turn on the Python plugins and remote execution in the chosen .uproject and
+        write GMScreen.json, right here; any problem is shown with what to do."""
+        par = parent or self
+        if not self.project:
+            return
+        up = ue_paths.uproject_for_root(self.project.root)
+        if not up or not os.path.isfile(up):
+            self.open_settings(focus="uproject", parent=par)
+            return
+        lines = []
+        try:
+            changed = ue_paths.setup_ue_project(up, self.project.root, log=lines.append)
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("gmscreen").exception("Set up Unreal project")
+            QMessageBox.warning(par, "Set up Unreal project", f"Could not set up {os.path.basename(up)}:\n\n{e}")
+            return
+        QMessageBox.information(
+            par, "Set up Unreal project",
+            f"{os.path.basename(up)} is set up.\n\n" + ("\n".join(lines) + "\n\n" if lines else "") +
+            "Files written (check them in):\n" + "\n".join(changed) +
+            "\n\nRestart Unreal Editor if it is open, so it loads the Python plugins.")
 
     def status_key(self):
         from .widgets import status_legend_html

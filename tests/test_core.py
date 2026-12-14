@@ -323,3 +323,15 @@ def test_uproject_with_bom_and_trailing_commas(tmp_path):
     up.write_text('{"a": 1,, }')
     with pytest.raises(RuntimeError, match="line 1"):
         ue_paths.read_uproject(str(up))
+
+
+def test_setup_writes_read_only_files(proj, tmp_path):
+    """Version control can leave the .uproject and DefaultEngine.ini read-only; setup still writes them."""
+    import stat
+    up = tmp_path / "UE" / "Game.uproject"
+    up.parent.mkdir()
+    up.write_text('{"FileVersion": 3}')
+    os.chmod(up, stat.S_IREAD)
+    ue_paths.setup_ue_project(str(up), proj["root"], log=lambda *_: None)
+    assert "PythonScriptPlugin" in up.read_text()
+    assert (tmp_path / "UE" / ue_paths.UE_LINK_FILE).is_file()
