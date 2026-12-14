@@ -9,6 +9,10 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Open in Painter** replaces Send to Painter. An existing `<Asset>.spp` is opened exactly as it was saved: no mesh
+  reload, no re-bake, never rewritten (Send to Painter reloaded the mesh and baked again, which could lose painted
+  layers). Only an asset without a Painter project gets the low / high export, a new project and a bake. A new
+  project is never saved over an existing file.
 - **Textured assets in the Blender asset library**: once an asset has a Texturing file and its finished mesh is
   published, its library entry lives in `<Asset>_Tex.blend` (the mesh with its materials and textures) instead of
   the model file. The model file's entry is removed so the asset shows once, layouts that placed the bare model
@@ -27,7 +31,7 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Task layouts in Blender.** Opening a task's file the first time sets up its editors; the Layout task shows the
   project's Asset Browser at the bottom instead of the Timeline.
 - **Texturing in Blender.** Tasks are Modeling, then Texturing (`<Asset>_Tex.blend`); Painter is part of Texturing
-  (Send to Painter in the Texturing file, `<Asset>.spp`). The Texturing file links the model read-only and holds the materials; Painter's maps are
+  (Open in Painter in the Texturing file, `<Asset>.spp`). The Texturing file links the model read-only and holds the materials; Painter's maps are
   wired into the material of the same name; Publish sends the mesh with these materials and every map they use
   (Painter's or made in Blender; ORM and a flat normal are made when missing). The rig file links the same
   materials. Modeling gets **UV Checker** (10 cm squares and 1 m blocks at the asset's texel density, never

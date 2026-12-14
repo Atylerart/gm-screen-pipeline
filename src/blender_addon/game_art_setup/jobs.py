@@ -8,7 +8,7 @@ Ops:
                                                               a .blend whose GMS_Breakdown objects become its Blockout)
     build_env_scene    {env_dir, task, out_file}              new <Env>_<Step>.blend (earlier steps as guides)
     publish_export     {root, entity_dir, part, out_dir}      the open asset file's mesh / animations into Export
-    send_to_painter    {}                                     the open Modeling file's bake meshes, then Painter
+    open_in_painter    {}                                     the existing .spp, or bake meshes + a new one
     build_library      {root}                                 the project's Blender asset library
     remap_paths        {files, pairs}                         fix paths inside .blend files after folders moved
 Each job prints one line "GMS_RESULT {json}" with at least "ok" (and "error" when it failed).
@@ -92,11 +92,11 @@ def publish_export(cmd):
     return export_open_file(cmd["entity_dir"], cmd["part"], cmd["out_dir"])
 
 
-def send_to_painter(cmd):
-    from .painter import send_to_painter as send
+def open_in_painter(cmd):
+    from .painter import open_in_painter as run
     msgs = []
-    if not send(bpy.context, lambda kind, text: msgs.append(text)):
-        raise RuntimeError("; ".join(msgs) or "Could not send to Painter")
+    if not run(bpy.context, lambda kind, text: msgs.append(text)):
+        raise RuntimeError("; ".join(msgs) or "Could not open Painter")
     return {"message": "; ".join(msgs)}
 
 
@@ -186,7 +186,7 @@ def remap_paths(cmd):
 
 
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
-       "send_to_painter": send_to_painter, "library_entry": library_entry, "remap_paths": remap_paths}
+       "open_in_painter": open_in_painter, "library_entry": library_entry, "remap_paths": remap_paths}
 
 
 def run_job():

@@ -1,4 +1,4 @@
-"""Substance Painter from Blender: Send to Painter (bake meshes + job), materials from Painter's textures, and the
+"""Substance Painter from Blender: Open in Painter (the existing project, or bake meshes + job for a new one), materials from Painter's textures, and the
 live texture reload (Blender picks up each Painter export)."""
 import os
 
@@ -74,8 +74,10 @@ def export_bake_fbx(objs, path, triangulate, suffix=""):
             idb.name = old
 
 
-def send_to_painter(context, report):
-    """Export Low / High for baking, write the Painter job, start Painter or hand it the job. True on success."""
+def open_in_painter(context, report):
+    """Open the asset's Painter project as it is. Only when it has none yet: export Low / High for baking and let
+    Painter make, bake and save <Asset>.spp. An existing project is never remade, reloaded or baked over. True on
+    success."""
     asset_dir, data = current_asset()
     if not asset_dir:
         report({"ERROR"}, "Open an asset file first")
@@ -83,6 +85,18 @@ def send_to_painter(context, report):
     if bpy.data.is_dirty:
         bpy.ops.wm.save_mainfile()
     name = model.entity_name(asset_dir, data)
+    spp = model.painter_project(asset_dir, name)
+    if os.path.isfile(spp):
+        job = apps.write_painter_job(project_root(), asset_dir, "open")
+        context.scene["gas_live_textures"] = True
+        try:
+            note = install_plugin()
+            how = apps.painter_run_job(job)
+        except (OSError, RuntimeError) as e:
+            report({"ERROR"}, str(e))
+            return False
+        report({"WARNING"} if note else {"INFO"}, f"{os.path.basename(spp)}: {how}" + (f". {note}" if note else ""))
+        return True
     from .texturing import tree_collection
     low, high = tree_collection(context.scene, COLL_LOW), tree_collection(context.scene, COLL_HIGH)
     low_meshes, high_meshes = meshes_in(low), meshes_in(high)
@@ -128,13 +142,14 @@ def send_to_painter(context, report):
     return True
 
 
-class GAS_OT_send_to_painter(bpy.types.Operator):
-    """Export Low and High for baking, then open the Painter project (made on first send, meshes updated after)"""
-    bl_idname = "gameart.send_to_painter"
-    bl_label = "Send to Painter"
+class GAS_OT_open_in_painter(bpy.types.Operator):
+    """Open the asset's Painter project as it is. If it has none yet, the Low and High meshes are exported and Painter
+    makes, bakes and saves it. An existing project is never remade or changed"""
+    bl_idname = "gameart.open_in_painter"
+    bl_label = "Open in Painter"
 
     def execute(self, context):
-        return {"FINISHED"} if send_to_painter(context, self.report) else {"CANCELLED"}
+        return {"FINISHED"} if open_in_painter(context, self.report) else {"CANCELLED"}
 
 
 class GAS_OT_build_material(bpy.types.Operator):
@@ -224,7 +239,7 @@ def register_props():
         get=lambda s: bool(s.get("gas_use_ao", False)), set=lambda s, v: s.__setitem__("gas_use_ao", v))
 
 
-classes = (GAS_OT_send_to_painter, GAS_OT_build_material, GAS_OT_preview_look)
+classes = (GAS_OT_open_in_painter, GAS_OT_build_material, GAS_OT_preview_look)
 
 
 def register():

@@ -1,5 +1,6 @@
 """The Unreal bridge loads (with a stand-in unreal module) and its gms_core uses resolve."""
 import importlib
+import json
 import os
 import sys
 from unittest import mock
@@ -36,6 +37,21 @@ def test_painter_plugin_imports(monkeypatch, tmp_path):
     monkeypatch.delitem(sys.modules, "pipeline_bridge", raising=False)
     mod = importlib.import_module("pipeline_bridge")
     assert mod.PLUGIN_VERSION == "2.0.0" and mod.publish is not None
+
+    # Open in Painter: an existing project is only opened (never created, reloaded, baked or saved over)
+    proj = mod.project
+    spp = tmp_path / "Crate.spp"
+    spp.write_bytes(b"painted work")
+    job = tmp_path / "painter_job.json"
+    for mode in ("bake", "open"):
+        job.write_text(json.dumps({"spp": str(spp), "mode": mode, "low": str(tmp_path / "Crate_low.fbx"),
+                                   "export_dir": str(tmp_path)}))
+        proj.reset_mock()
+        proj.is_open.return_value = False
+        assert mod.run_job(str(job)) == "opening"
+        proj.open.assert_called_once_with(str(spp))
+        assert not proj.create.called and not proj.reload_mesh.called and not proj.save_as.called
+    assert spp.read_bytes() == b"painted work"
 
 
 def _fake_unreal(existing, template_ok=False, new_ok=False, copy_ok=False, dirty=False, save_ok=True):

@@ -255,7 +255,7 @@ def go_to_task(entity_dir, task, report):
             return {"CANCELLED"}
         if not same_file(model_file, bpy.data.filepath):
             bpy.ops.wm.open_mainfile(filepath=model_file)
-        return bpy.ops.gameart.send_to_painter()
+        return bpy.ops.gameart.open_in_painter()
     if app == "unreal":
         folder = ue_paths.ue_dir_for(root, entity_dir)
         try:

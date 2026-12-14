@@ -1,14 +1,14 @@
 """GM's Screen plugin for Adobe Substance 3D Painter (startup plugin).
 
-Installed by GM's Screen (and by Blender's Send to Painter) into
+Installed by GM's Screen (and by Blender's Open in Painter) into
     Documents/Adobe/Adobe Substance 3D Painter/python/startup/pipeline_bridge.py
 with the shared gms_core package in python/modules.
 
-- Blender's Send to Painter writes <asset>/.pipeline/painter_job.json and calls run_job() through remote scripting
+- Blender's Open in Painter writes <asset>/.pipeline/painter_job.json and calls run_job() through remote scripting
   (Painter running) or starts Painter with PIPELINE_PAINTER_JOB=<job>, picked up by start_plugin().
-- run_job(): new project from <Asset>_low.fbx (DirectX normals, per-fragment tangents, texture size from asset.json),
-  high-poly bake matched by _low / _high names, saved as <asset>/<Asset>.spp. An existing .spp is opened, its mesh
-  reloaded (strokes kept) and baked again. A job with "mode": "open" (Unreal's Edit in Substance) only opens it.
+- run_job(): an existing <asset>/<Asset>.spp is only opened, exactly as it was saved (no mesh reload, no bake, never
+  rewritten). Only when there is no .spp yet: new project from <Asset>_low.fbx (DirectX normals, per-fragment
+  tangents, texture size from asset.json), high-poly bake matched by _low / _high names, saved as <Asset>.spp.
 - Each save exports T_<Set>_BC / _N / _ORM (+ _E) to <asset>/.local/Textures (Blender's preview reloads them).
 - File menu: GM's Screen: Export Textures, Publish Textures (into the asset's Export folder and your Unreal; check
   Export in to share it).
@@ -145,22 +145,14 @@ def run_job(job_path):
     _state["job"] = job
     spp = job["spp"]
 
-    if job.get("mode") == "open":
-        return _open_only(spp)
+    if job.get("mode") == "open" or os.path.isfile(spp):
+        return _open_only(spp)               # an existing project is never remade, reloaded or baked over
 
     if project.is_open():
         current = project.file_path()
-        if current and _norm(current) == _norm(spp):
-            _reload_mesh(job)
-            return "reloading mesh"
         _message(f"Another project is open:\n{current or '(unsaved)'}\n\n"
-                 f"Save and close it, then click Send to Painter again.")
+                 f"Save and close it, then click Open in Painter again.")
         return "busy"
-
-    if os.path.isfile(spp):
-        _state["step"] = "open_then_reload"
-        project.open(spp)
-        return "opening"
 
     settings = project.Settings(
         normal_map_format=project.NormalMapFormat.DirectX,
@@ -175,7 +167,7 @@ def run_job(job_path):
 
 
 def _open_only(spp):
-    """Unreal's Edit in Substance: open the .spp as it is (no mesh reload, no bake)."""
+    """Open the .spp as it is (no mesh reload, no bake, nothing saved)."""
     if not os.path.isfile(spp):
         _message(f"The Painter project does not exist:\n{spp}")
         return "missing"
@@ -190,7 +182,7 @@ def _open_only(spp):
             dirty = True
         if dirty:
             _message(f"Another project has unsaved changes:\n{current or '(unsaved)'}\n\n"
-                     f"Save or close it, then use Edit in Substance again.")
+                     f"Save or close it, then open {os.path.basename(spp)} again.")
             return "busy"
         project.close()
     _state["step"] = None
@@ -216,20 +208,6 @@ def _on_edition_entered(_e):
         return
     if step == "created":
         _later(lambda: _setup_and_bake(job, save_as=job["spp"]), "Bake setup")
-    elif step == "open_then_reload":
-        _later(lambda: _reload_mesh(job), "Mesh reload")
-
-
-def _reload_mesh(job):
-    def done(status):
-        if status == project.ReloadMeshStatus.SUCCESS:
-            _info("Mesh reloaded")
-            _later(lambda: _setup_and_bake(job, save_as=None), "Bake setup")
-        else:
-            _warn("Mesh reload failed; see the log")
-
-    settings = project.MeshReloadingSettings(import_cameras=False, preserve_strokes=True)
-    project.reload_mesh(job["low"], settings, done)
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +252,10 @@ def _on_bake_ended(e):
 def _save(save_as):
     """Raises ProjectError while Painter is busy/locked; call through _later."""
     if save_as:
+        if os.path.exists(save_as):          # a new project never replaces an existing one
+            stem, ext = os.path.splitext(save_as)
+            save_as = f"{stem}_{datetime.now():%Y%m%d_%H%M%S}{ext}"
+            _warn(f"The project already exists; the new one is saved as {save_as}")
         project.save_as(save_as, project.ProjectSaveMode.Full)
         _info(f"Saved {save_as}")
     elif project.needs_saving():
@@ -321,7 +303,7 @@ def export_textures(job=None):
         _warn("No project open")
         return
     if not job:
-        _warn("No pipeline job for this project; use Send to Painter from Blender first")
+        _warn("No pipeline job for this project; use Open in Painter from Blender first")
         return
     export_list = []
     for ts in textureset.all_texture_sets():
@@ -412,7 +394,7 @@ def publish_textures():
     job = _job_for_open_project()
     if not job or publish is None:
         _message("This project isn't a pipeline project, or GM's Screen isn't installed.\n"
-                 "Send to Painter from Blender first.")
+                 "Open in Painter from Blender first.")
         return
     if _state.get("publishing"):
         return

@@ -133,7 +133,7 @@ def draw_asset(layout, context, asset_dir, data, task):
         b = layout.box()
         b.label(text="Texturing", icon="MATERIAL")
         b.label(text="The model is linked (read-only): set materials here.", icon="INFO")
-        b.operator("gameart.send_to_painter", icon="BRUSH_DATA")
+        b.operator("gameart.open_in_painter", icon="BRUSH_DATA")
         b.operator("gameart.build_material", icon="NODE_MATERIAL")
         b.prop(scene, "gas_live_textures_ui")
         b.prop(scene, "gas_use_ao_ui")

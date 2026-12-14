@@ -36,7 +36,7 @@ Project root/
                                 (trim sheets stay linked; Painter's maps wired in); Publish sends the mesh with
                                 these materials and every map. A Material asset's holds the material other assets
                                 link with Load Trim Sheet (a trim sheet)
-      <Asset>.spp               Painter project (Send to Painter from the Texturing file)
+      <Asset>.spp               Painter project (Open in Painter from the Texturing file)
       Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
       Ref/                      reference images
       Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
@@ -243,7 +243,7 @@ See the table in section 2.
 | `breakdown.py` | Make Asset from Selection: blockout pieces become an environment asset, linked back in their place |
 | `export.py` | FBX export of the export collection and of each action, with mesh and collision checks |
 | `publish.py` | The Publish button, placeholders (Blockout while Low is empty), the open file's status dot |
-| `painter.py` | Send to Painter (bake meshes + job), materials from Painter's textures |
+| `painter.py` | Open in Painter (the existing project; bake meshes + job only for a new one), materials from Painter's textures |
 | `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
 | `levelsync_ops.py` | Sync Level: diff with the step's sublevel, review list, apply both ways |
 | `levelsync_scene.py` | Sync Level, Blender side: reading the step file into items and applying changes to it |

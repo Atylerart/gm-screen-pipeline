@@ -35,7 +35,7 @@ THUMBNAIL_FILE = "thumbnail.png"
 #   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
 #   TEX        <Asset>_Tex.blend (Blender): links the model read-only and applies its materials (trim sheets,
 #              Painter's maps, images made in Blender); Publish sends the mesh with these materials + every map.
-#              Painter is part of it (Send to Painter in the Texturing file): <Asset>.spp, its maps wired in by name
+#              Painter is part of it (Open in Painter in the Texturing file): <Asset>.spp, its maps wired in by name
 #   RIG        <Asset>_Rig.blend (skeletal)
 #   ANIM       Animations/<Asset>_Anim.blend (skeletal)
 #   IMPLEMENT  in Unreal: materials, Blueprint, collision, LODs (the asset's Unreal folder)

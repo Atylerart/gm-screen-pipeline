@@ -12,7 +12,7 @@ Modules:
     linking    Link Asset (place assets in an environment step file)
     steps      task files (open or make), Next / Previous step, environment step guides
     rig        rig files: Update Mesh from Model
-    painter    Send to Painter, materials from Painter's textures, live textures
+    painter    Open in Painter, materials from Painter's textures, live textures
     publish    the Publish button (Export folder + Unreal, placeholders) and its status
     server     command port for Unreal and GM's Screen; Bring into Library
     levelsync_ops, library   Sync Level, the asset library

@@ -431,7 +431,7 @@ def _finish_adopt(job):
     log(f"Adopted {name}: {job['mdl']}")
     then = job.get("then", "MDL")
     if then == "painter":
-        bpy.ops.gameart.send_to_painter()
+        bpy.ops.gameart.open_in_painter()
     elif then == "ANIM" and job.get("anims"):
         first, rest = job["anims"][0], job["anims"][1:]
 

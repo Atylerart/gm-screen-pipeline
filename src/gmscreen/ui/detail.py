@@ -420,7 +420,7 @@ class DetailPanel(QWidget):
             menu.addAction("Open Ref folder", lambda: self._open_dir(target))
             return menu
         menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
-        if k == "TEX":          # Painter is part of Texturing (Send to Painter in the Texturing file)
+        if k == "TEX":          # Painter is part of Texturing (Open in Painter in the Texturing file)
             menu.addAction("Open the Painter project", lambda: self.actions.open_task(self.entity, k, "painter"))
             menu.addAction("Open in Designer", lambda: self.actions.open_task(self.entity, k, "designer"))
             menu.addAction("Open my exported textures", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))

@@ -192,7 +192,7 @@ def edit_in_substance():
         if not mdl:
             message(f"{data.get('name')} has no Blender file to bake from.")
             return
-        return _run(lambda: apps.launch_blender({"op": "send_to_painter"}, mdl, background=True) and "Blender is exporting for Painter")
+        return _run(lambda: apps.launch_blender({"op": "open_in_painter"}, mdl, background=True) and "Blender is exporting for Painter")
     if mesh is None:
         message(f"{obj.get_name()} is not used by any mesh, so there is nothing to texture.")
         return
