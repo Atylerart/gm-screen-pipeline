@@ -308,3 +308,18 @@ def test_character_rig_is_its_own_file(proj):
     t = os.path.getmtime(rig)
     os.utime(mdl, (t + 10, t + 10))
     assert publish.model_newer_than_rig(hero) and "Update Mesh from Model" in publish.status_tip(hero, "mesh")
+
+
+def test_uproject_with_bom_and_trailing_commas(tmp_path):
+    """Unreal writes / accepts a UTF-8 BOM and trailing commas; setup must read them too."""
+    up = tmp_path / "Elixir.uproject"
+    up.write_bytes(b'\xef\xbb\xbf{\n\t"FileVersion": 3,\n\t"Plugins": [\n\t\t{"Name": "X", "Enabled": true},\n\t],\n}\n')
+    assert ue_paths.read_uproject(str(up))["FileVersion"] == 3
+    up.write_text("")
+    with pytest.raises(RuntimeError, match="empty"):
+        ue_paths.read_uproject(str(up))
+    with pytest.raises(RuntimeError, match="does not exist"):
+        ue_paths.read_uproject(str(tmp_path / "missing.uproject"))
+    up.write_text('{"a": 1,, }')
+    with pytest.raises(RuntimeError, match="line 1"):
+        ue_paths.read_uproject(str(up))

@@ -17,6 +17,7 @@ GM's Screen > Settings > Project (per computer).
 """
 import json
 import os
+import re
 import shutil
 
 from . import layout, model, project
@@ -264,13 +265,37 @@ def write_ue_link(uproject, root):
     project.update_config(root, fn)
 
 
+def read_uproject(uproject):
+    """The .uproject as a dict. Reads what Unreal itself accepts: a UTF-8 byte order mark, comments-free JSON with
+    trailing commas. Raises RuntimeError saying what is wrong (missing, empty, locked, or the JSON error's line)."""
+    if not os.path.isfile(uproject):
+        raise RuntimeError(f"{uproject} does not exist (was it moved or renamed?)")
+    try:
+        with open(uproject, "r", encoding="utf-8-sig") as f:
+            text = f.read()
+    except OSError as e:
+        raise RuntimeError(f"Cannot open {uproject}: {e.strerror or e} (is it read-only, locked or still "
+                           "downloading?)") from e
+    if not text.strip():
+        raise RuntimeError(f"{uproject} is empty. Restore it from version control or open the project once in Unreal.")
+    try:
+        data = json.loads(text)
+    except ValueError:
+        try:
+            data = json.loads(re.sub(r",(\s*[}\]])", r"\1", text))      # trailing commas: Unreal allows them
+        except ValueError as e:
+            raise RuntimeError(f"{uproject} is not valid JSON (line {getattr(e, 'lineno', '?')}: "
+                               f"{getattr(e, 'msg', e)}). Open it in a text editor and fix that line.") from e
+    if not isinstance(data, dict):
+        raise RuntimeError(f"{uproject} does not look like an Unreal project file")
+    return data
+
+
 def setup_ue_project(uproject, root, log=print):
     """Turn on what the pipeline needs in the Unreal project: the Python Editor Script Plugin, Editor Scripting
     Utilities and Python remote execution; write GMScreen.json. Returns the changed files."""
     changed = []
-    data = read_json(uproject)
-    if data is None:
-        raise RuntimeError(f"Cannot read {uproject}")
+    data = read_uproject(uproject)
     plugins = data.setdefault("Plugins", [])
     for name in ("PythonScriptPlugin", "EditorScriptingUtilities"):
         hit = next((p for p in plugins if p.get("Name") == name), None)
