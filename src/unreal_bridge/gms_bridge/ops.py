@@ -2,10 +2,10 @@
 
 The work is split by concern:
   common.py   messages, the open project and level, selections, asset export
-  edit.py     menu actions (Edit in Blender / Substance, Show in GM's Screen, Edit Level in Blender, library sync)
+  edit.py     menu actions (Edit in Blender / Substance, Show in GM's Screen, Edit Level in Blender)
   actors.py   reading / writing level actors for Sync Level
   levels.py   Sync Level: main level + step sublevels, state and apply
-  library.py  asset checks and the Blender asset library manifest
+  library.py  asset checks
   content.py  Convert / Check structure (moves, redirectors, folders)
 This module holds the table of functions the Blender add-on, Painter and GM's Screen call through remote execution.
 """
@@ -19,7 +19,7 @@ from .common import LOG, browse_to, current_level, uproject
 FUNCS = {"level_state": levels.level_state, "level_apply": levels.level_apply, "level_verify": levels.level_verify,
          "export_meshes": levels.export_meshes, "assets_exist": library.assets_exist,
          "asset_changed_since_import": library.asset_changed_since_import,
-         "library_manifest": library.library_manifest, "browse_to": browse_to,
+         "browse_to": browse_to,
          "ping": lambda p: {"ok": True, "level": current_level(), "uproject": uproject()}}
 FUNCS.update(content.FUNCS)
 

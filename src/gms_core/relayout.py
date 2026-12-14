@@ -80,10 +80,6 @@ def plan(root, old, new):
                    new["env_file"].format(env=name, step=step) + ".blend", f"{step} file name")
         rename(d, old["ref"], new["ref"], "reference folder")
         rename(d, old["export"], new["export"], "Export folder")
-    lib_old = os.path.join(root, *old["asset_library"].split("/"))
-    lib_new = os.path.join(root, *new["asset_library"].split("/"))
-    if os.path.normcase(lib_old) != os.path.normcase(lib_new) and os.path.isfile(lib_old):
-        moves.append({"src": lib_old, "dst": lib_new, "why": "Blender asset library"})
     for role, why in (("characters", "characters folder"), ("props", "props folder"),
                       ("materials", "materials folder"), ("environments", "environments folder"),
                       ("project_ref", "project reference folder"), ("documents", "documents folder"),
@@ -144,15 +140,12 @@ def _rewrite_json_paths(json_path, entity_dir_old, fn):
 
 
 def blend_files(root, names):
-    """Every .blend in the asset and environment folders (hidden folders skipped), and the asset library."""
+    """Every .blend in the asset and environment folders (hidden folders skipped)."""
     out = []
     for base in [os.path.join(root, names[r]) for r in layout.ENTITY_ROOT_ROLES]:
         for dp, dn, fn in os.walk(base):
             dn[:] = [d for d in dn if not d.startswith(".")]
             out += [os.path.join(dp, f) for f in fn if f.lower().endswith(".blend")]
-    lib = os.path.join(root, *names["asset_library"].split("/"))
-    if os.path.isfile(lib):
-        out.append(lib)
     return sorted(out)
 
 

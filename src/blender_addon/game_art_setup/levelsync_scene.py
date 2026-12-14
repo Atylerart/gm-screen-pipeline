@@ -388,7 +388,7 @@ def move_to_folder(scene, ob, folder):
 
 
 def cache_dir(root):
-    return os.path.join(os.path.dirname(glayout.load(root).library_file(root)), ".cache")
+    return glayout.load(root).ue_cache_dir(root)
 
 
 def ue_mesh_data(root, ue_path):
@@ -424,23 +424,12 @@ def ue_mesh_data(root, ue_path):
 
 
 def link_asset_collection(root, rel_dir):
-    """The collection a layout links for a library asset: the EXPORT_ collection of <Asset>.blend, or its Blockout
-    while the finished mesh isn't there (the same placeholder rule Publish uses)."""
-    asset_dir = os.path.normpath(os.path.join(root, rel_dir))
-    data = model.entity_data(asset_dir)
-    name = data.get("name") or os.path.basename(asset_dir)
-    src = model.existing_work_file(asset_dir, "MDL")
-    if not src:
+    """The collection a layout links for a library asset: its library entry (see linking.link_entry), or None."""
+    try:
+        return linking.link_entry(os.path.normpath(os.path.join(root, rel_dir)))[0]
+    except ValueError as e:
+        log(str(e))
         return None
-    coll_name, _placeholder = linking.placed_collection(src, name, data.get("mesh_type", "static"))
-    for c in bpy.data.collections:
-        if c.library is not None and c.name == coll_name and \
-                os.path.normcase(bpy.path.abspath(c.library.filepath)) == os.path.normcase(src):
-            return c
-    with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
-        data_to.collections = [coll_name] if coll_name in data_from.collections else []
-    return data_to.collections[0] if data_to.collections and data_to.collections[0] else None
-
 
 def make_object(scene, root, item, env_dir):
     """New Blender object for an item that Unreal added."""

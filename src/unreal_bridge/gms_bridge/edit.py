@@ -1,11 +1,11 @@
-"""Menu actions: Edit in Blender / Substance, Show in GM's Screen, Edit Level in Blender, Sync Asset Library."""
+"""Menu actions: Edit in Blender / Substance, Show in GM's Screen, Edit Level in Blender."""
 import json
 import os
 import re
 
 import unreal
 
-from .gms_core import apps, model, project, ue_paths
+from .gms_core import apps, model, ue_paths
 from .gms_core import levelsync as ls
 from .gms_core import ue_level
 from . import content
@@ -13,7 +13,6 @@ from .gms_core.util import os_user
 from .common import (LOG, _run, _send, actor_mesh, adopt_payload, ask, asset_class, asset_dir_for, current_level, eal,
                      export_asset, is_blueprint_actor, message, notify, pkg, project_root, selected_actors,
                      selected_assets, staging_dir, tag_of)
-from .library import library_manifest
 
 def edit_in_blender(mode="mesh"):
     """Content Browser / viewport: open the selected asset's work file in Blender.
@@ -278,27 +277,3 @@ def edit_level_in_blender(select=None):
     cmd = {"op": "level_sync", "root": root, "env_dir": env_dir, "task": task, "prefer": "ue", "select": ids,
            "level": ue_paths.env_level(root, env_dir), "source": "ue"}
     _send(cmd, ue_paths.env_layout_file(env_dir, task))
-
-
-def sync_asset_library():
-    LOG.clear()
-    root = project_root()
-    if not root:
-        return
-    try:
-        res = library_manifest({"root": root, "progress": True})
-    except Exception as e:
-        message(f"Could not list the content: {e}")
-        return
-    try:
-        apps.launch_blender({"op": "build_library", "root": root}, background=True)
-        message(f"Listed {res['count']} assets ({res['exported']} exported for Blender).\n\nBlender is building "
-                "the asset library in the background. It appears in Blender's Asset Browser as "
-                f"'{project.name(root)}'.")
-    except Exception as e:
-        message(f"Listed the content, but could not start Blender: {e}")
-
-
-# ---------------------------------------------------------------------------
-# Level state (read) and operations (write)
-# ---------------------------------------------------------------------------

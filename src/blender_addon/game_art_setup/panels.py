@@ -200,7 +200,6 @@ class GAS_PT_unreal(bpy.types.Panel):
             c.operator("gameart.level_sync", icon="UV_SYNC_SELECT").prefer = "blender"
             c.label(text="Sends this step to its Unreal sublevel and brings", icon="INFO")
             c.label(text="Unreal's changes back. You review every change first.")
-        layout.operator("gameart.library_sync", icon="ASSET_MANAGER")
         layout.label(text="Unreal can reach this Blender" if server.running()
                      else "Unreal is talking to another open Blender",
                      icon="CHECKMARK" if server.running() else "INFO")

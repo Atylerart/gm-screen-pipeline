@@ -28,6 +28,11 @@ res = jobs.build_asset_scene({"asset_dir": ad, "out_file": src, "approx_height":
 assert os.path.isfile(src) and res["file"] == src, res
 
 
+crate_entry = bpy.data.collections["Crate"]                    # in the project's asset library from the start
+assert crate_entry.asset_data is not None and [c.name for c in crate_entry.children] == ["Blockout"]
+assert "Props" in open(os.path.join(root, "blender_assets.cats.txt"), encoding="utf-8").read()
+
+
 def add_cube(name, coll, size=2.0):
     bpy.ops.mesh.primitive_cube_add(size=size)
     ob = bpy.context.active_object
@@ -78,6 +83,18 @@ r = do_publish("final")
 assert not r["placeholder"], r
 assert publish.status(ad, "mesh") == "current"
 assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], publish.record(ad, "mesh")
+# Publish swaps the library entry to the finished mesh; the layout's placed copy follows
+from game_art_setup import library  # noqa: E402
+entry, ph = library.update_entry(root, ad, preview=True)
+assert entry.name == "Crate" and not ph and [c.name for c in entry.children] == ["EXPORT_SM_Crate"]
+assert entry.preview is not None
+bpy.ops.wm.save_mainfile()
+bpy.ops.wm.open_mainfile(filepath=lay)
+inst = next(o for o in bpy.data.objects if o.instance_type == "COLLECTION")
+assert inst.instance_collection.name == "Crate", inst.instance_collection
+assert [c.name for c in inst.instance_collection.children] == ["EXPORT_SM_Crate"]
+assert not any(s.name.startswith("__gms") for s in bpy.data.scenes)
+bpy.ops.wm.open_mainfile(filepath=src)
 
 # 3b. trim sheet, UV checker and the Texturing file
 from game_art_setup import texturing  # noqa: E402
@@ -272,9 +289,10 @@ assert os.path.isfile(model.asset_file(crane_dir)), crane_dir
 assert model.entity_data(crane_dir)["environment"] == "Harbor"
 inst = bpy.data.objects["Crane"]
 assert inst.instance_type == "COLLECTION" and inst.instance_collection.library is not None
-assert inst.instance_collection.name == "Blockout"                       # placeholder until it's modelled
+assert inst.instance_collection.name == "Crane"                          # its library entry: the blockout
+assert [c.name for c in inst.instance_collection.children] == ["Blockout"]   # ... until it's modelled
 assert (inst.location - __import__("mathutils").Vector((3, 3, 0))).length < 1e-4, inst.location   # bottom centre
-piece = inst.instance_collection.objects[0]
+piece = inst.instance_collection.children[0].objects[0]
 assert abs(piece.matrix_world.translation.z - 1.0) < 1e-4 and piece.matrix_world.translation.xy.length < 1e-4
 assert inst.name in bpy.data.collections["Blockout"].objects
 bpy.ops.wm.save_mainfile()
@@ -308,17 +326,13 @@ common.forget_current()
 check_layout_guides()
 assert model.next_step(ed, "BLOCKOUT", -1) == "" and model.next_step(ed, "POLISH", 1) == ""
 
-# Sync Asset Library: a pipeline asset in Unreal's manifest becomes a library entry linking its Blender file
-from game_art_setup import library  # noqa: E402
-from game_art_setup.gms_core import layout, ue_paths, util  # noqa: E402
-lib_out = layout.load(root).library_file(root)
-ue_dir = ue_paths.asset_ue_dir(root, ad)
-util.write_json(os.path.join(os.path.dirname(lib_out), "ue_manifest.json"), {"items": [
-    {"path": ue_dir + "/SM_Crate", "class": "StaticMesh", "name": "SM_Crate", "folder": ue_dir,
-     "asset": os.path.relpath(ad, root).replace(os.sep, "/")}]})
-assert library.build_library(root) == 1
-with bpy.data.libraries.load(lib_out, link=False, assets_only=True) as (data_from, _data_to):
-    assert "SM_Crate" in data_from.collections, list(data_from.collections)
+# every task layout preset names real tasks and editors
+from game_art_setup import ui_presets  # noqa: E402
+for t, p in ui_presets.TASK_PRESETS.items():
+    assert t in model.TASK_LABELS, t
+    for old, (new, _h) in p["replace"].items():
+        assert {old, new} <= {"TIMELINE", "ASSETS", "VIEW_3D", "OUTLINER", "PROPERTIES", "IMAGE_EDITOR",
+                              "ShaderNodeTree", "UV"}, (old, new)
 
 # every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)
 import re  # noqa: E402

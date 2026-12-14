@@ -122,10 +122,7 @@ class SettingsDialog(QDialog):
             rtp = gproject.roundtrip_prefs(project.root)
             self.rt_del = QCheckBox("Level sync: tick deletes in the review list by default")
             self.rt_del.setChecked(bool(rtp.get("sync_deletes", False)))
-            self.rt_eng = QCheckBox("Asset library: include all /Engine content (BasicShapes are always in)")
-            self.rt_eng.setChecked(bool(rtp.get("library_engine_content", False)))
-            for w in (self.rt_del, self.rt_eng):
-                pf.addRow("Round trip" if w is self.rt_del else "", w)
+            pf.addRow("Round trip", self.rt_del)
             pf.addRow("", QLabel("Name, prefix, Unreal folders and round-trip options are shared with the team "
                                  "(.gmscreen/project.json).\nThe .uproject path is stored on this PC only."))
             tabs.addTab(pw, "Project")
@@ -295,8 +292,7 @@ class SettingsDialog(QDialog):
             c = self.project.config
             c["name"] = self.p_name.text().strip() or c.get("name")
             c["issue_prefix"] = (self.p_prefix.text().strip() or "GMS").upper()
-            c.setdefault("roundtrip", {}).update(sync_deletes=self.rt_del.isChecked(),
-                                                 library_engine_content=self.rt_eng.isChecked())
+            c.setdefault("roundtrip", {}).update(sync_deletes=self.rt_del.isChecked())
             ue = c.setdefault("ue", {})
             if self.p_content.text().strip():
                 ue["content_root"] = self.p_content.text().strip().rstrip("/")

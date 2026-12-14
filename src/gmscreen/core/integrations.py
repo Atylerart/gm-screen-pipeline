@@ -6,7 +6,7 @@
   * Substance 3D Painter: pipeline_bridge.py to Documents/Adobe/Adobe Substance 3D Painter/python/startup, and the
     shared gms_core package to .../python/modules.
   * Unreal Editor (per user, every project): the GM's Screen bridge (menus Edit in Blender / Edit in Substance /
-    Edit Level in Blender / Sync Blender Asset Library) in Documents/UnrealEngine/Python: gms_bridge/ and an
+    Edit Level in Blender) in Documents/UnrealEngine/Python: gms_bridge/ and an
     init_unreal.py that loads it. An init_unreal.py of your own there is kept; two marked lines are added to it.
 
 Used by the Windows installer and uninstaller, and by Settings > Integrations:

@@ -43,7 +43,6 @@ def preview(names):
         f"    {ef}          (Blockout and Layout)",
         "    Lamp/              (an asset only Harbor uses, laid out like Crate)",
         f"    {n['ref']}/",
-        f"  {n['asset_library']}",
         f"  {n['project_ref']}/   {n['documents']}/   {n['story']}/   (project-wide folders)",
     ])
 

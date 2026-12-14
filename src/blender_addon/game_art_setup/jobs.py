@@ -46,6 +46,12 @@ def build_asset_scene(cmd):
         o, g = load_reference_images(bpy.data.collections[COLL_REF], ref_dir, h)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)
+    from .common import project_root
+    from .library import update_entry
+    root = project_root(out)
+    if root:                                          # in the project's asset library from the start
+        update_entry(root, asset_dir, preview=pieces > 0)
+        bpy.ops.wm.save_mainfile()
     return {"file": out, "scale_ref": scale_ref, "refs_ortho": o, "refs_grid": g, "blockout_pieces": pieces}
 
 
@@ -93,9 +99,13 @@ def send_to_painter(cmd):
     return {"message": "; ".join(msgs)}
 
 
-def build_library(cmd):
-    from .library import build_library as build
-    return {"count": build(cmd["root"])}
+def library_entry(cmd):
+    """Refresh the open model file's asset library entry (and thumbnail), then save the file."""
+    from .library import update_entry
+    entry, placeholder = update_entry(cmd["root"], cmd["asset_dir"], preview=True)
+    if entry is not None or bpy.data.is_dirty:
+        bpy.ops.wm.save_mainfile()
+    return {"entry": entry.name if entry is not None else "", "placeholder": placeholder}
 
 
 def remap_paths(cmd):
@@ -165,7 +175,7 @@ def remap_paths(cmd):
 
 
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
-       "send_to_painter": send_to_painter, "build_library": build_library, "remap_paths": remap_paths}
+       "send_to_painter": send_to_painter, "library_entry": library_entry, "remap_paths": remap_paths}
 
 
 def run_job():

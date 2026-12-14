@@ -258,10 +258,11 @@ class GAS_OT_publish(bpy.types.Operator):
         comment, user = self.comment, user_name(root)
         task = model.file_tasks(bpy.data.filepath)[1][0]
         label = f"{model.entity_name(asset_dir)} " + " and ".join(publish.PART_LABEL[p].lower() for p in parts)
+        here = _is_model_file(asset_dir) and "mesh" in parts      # the library entry lives in this open file
 
         def work():
             return publish.publish_task(root, asset_dir, task, comment, user,
-                                        exporter=lambda _r, _d, p: outs[p], log=log)
+                                        exporter=lambda _r, _d, p: outs[p], log=log, library=not here)
 
         def done(res, err):
             for p in parts:
@@ -274,6 +275,12 @@ class GAS_OT_publish(bpy.types.Operator):
                 notify(f"{label}: not published.\n" + "\n".join(res.get("errors") or [res.get("message", "")]),
                        "ERROR")
             else:
+                if here and _is_model_file(asset_dir):
+                    from .library import make_preview, update_entry
+                    entry, _p = update_entry(root, asset_dir)
+                    if entry is not None:
+                        make_preview(entry)
+                    bpy.ops.wm.save_mainfile()
                 lines = [f"{label}: {res['message']}"] + ([res["unreal"]] if res.get("unreal") else [])
                 notify("\n".join(lines), "INFO" if not res.get("warnings") else "ERROR")
         run_async(work, done)

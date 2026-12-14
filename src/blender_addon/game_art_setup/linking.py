@@ -4,11 +4,9 @@ import os
 import bpy
 from bpy.props import EnumProperty
 
-from .common import (COLL_BLOCKOUT, COLL_LOW, current_env, current_task, load_last_root, project_root,
-                     step_collection_name)
-from .gms_core import model
+from .common import current_env, current_task, load_last_root, project_root, step_collection_name
+from .gms_core import model, publish
 from .gms_core.util import rel
-from .scene import export_collection_name
 
 
 # ---------------------------------------------------------------------------
@@ -31,39 +29,29 @@ def library_asset_items(self, context):
     return sorted(items, key=lambda i: i[1].lower()) or [("", "(no mesh assets found)", "")]
 
 
-def placed_collection(src, name, mesh_type):
-    """(collection name, is_placeholder) to link from an asset's Blender file: its EXPORT_ collection, or the
-    Blockout collection while Low is still empty (the same rule Publish uses for Unreal's placeholder)."""
-    exp = export_collection_name(name, mesh_type.upper())
-    with bpy.data.libraries.load(src, link=False) as (data_from, _data_to):
-        colls = list(data_from.collections)
-    if exp not in colls:
-        exp = next((c for c in colls if c.startswith("EXPORT_")), None)
-    if COLL_BLOCKOUT in colls and asset_low_empty(src):
-        return COLL_BLOCKOUT, True
-    return exp, False
-
-
-def asset_low_empty(src):
-    """True when the asset file's Low collection has no mesh (read from the file's own asset.json record)."""
-    d = model.find_asset_dir(src)
-    pub = (model.entity_data(d).get("publish") or {}).get("mesh") or {} if d else {}
-    if pub:
-        return bool(pub.get("placeholder"))
-    return not os.path.isfile(src) or _low_count(src) == 0
-
-
-def _low_count(src):
-    try:
-        with bpy.data.libraries.load(src, link=False) as (data_from, data_to):
-            data_to.collections = [COLL_LOW] if COLL_LOW in data_from.collections else []
-        coll = data_to.collections[0] if data_to.collections else None
-        n = len([o for o in coll.all_objects if o.type == "MESH"]) if coll else 0
-        if coll:
-            bpy.data.collections.remove(coll)
-        return n
-    except Exception:  # noqa: BLE001
-        return 1
+def link_entry(asset_dir):
+    """Link the asset's library entry (the collection named after it in its model file: its blockout while Unreal
+    has the placeholder, then the published mesh). (collection, placeholder). An asset file that has no entry yet
+    gets one first (background Blender). Raises ValueError with a message."""
+    data = model.entity_data(asset_dir)
+    name = model.entity_name(asset_dir, data)
+    src = model.existing_work_file(asset_dir, "MDL")
+    if not src:
+        raise ValueError(f"{name} has no Blender file yet")
+    for c in bpy.data.collections:
+        if c.library is not None and c.name == name and \
+                os.path.normcase(os.path.normpath(bpy.path.abspath(c.library.filepath))) == os.path.normcase(src):
+            return c, bool((data.get("library") or {}).get("placeholder"))
+    for attempt in range(2):
+        with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
+            data_to.collections = [name] if name in data_from.collections else []
+        if data_to.collections and data_to.collections[0] is not None:
+            data = model.entity_data(asset_dir)
+            return data_to.collections[0], bool((data.get("library") or {}).get("placeholder"))
+        root = project_root()
+        if attempt or not root or not publish.update_library(root, asset_dir):
+            break
+    raise ValueError(f"{os.path.basename(src)} has no asset library entry: open it and save it once")
 
 
 def step_collection(context):
@@ -75,21 +63,12 @@ def step_collection(context):
 
 
 def place_asset(context, asset_dir, location, target=None):
-    """Link an asset's collection from its Blender file and place it as an instance at location (in target, else
+    """Link an asset's library entry from its Blender file and place it as an instance at location (in target, else
     this step's collection). Returns (instance object, is_placeholder). Raises ValueError with a message."""
-    data = model.entity_data(asset_dir)
-    name = data.get("name", os.path.basename(asset_dir))
-    src = model.existing_work_file(asset_dir, "MDL")
-    if not src:
-        raise ValueError(f"{name} has no Blender file yet")
-    coll_name, placeholder = placed_collection(src, name, data.get("mesh_type", "static"))
-    with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
-        data_to.collections = [coll_name] if coll_name in data_from.collections else []
-    if not data_to.collections or data_to.collections[0] is None:
-        raise ValueError(f"No EXPORT_ or Blockout collection in {os.path.basename(src)}")
-    inst = bpy.data.objects.new(name, None)
+    coll, placeholder = link_entry(asset_dir)
+    inst = bpy.data.objects.new(coll.name, None)
     inst.instance_type = "COLLECTION"
-    inst.instance_collection = data_to.collections[0]
+    inst.instance_collection = coll
     inst.location = location
     inst["gms_asset"] = rel(asset_dir, project_root()) if project_root() else ""
     (target or step_collection(context)).objects.link(inst)

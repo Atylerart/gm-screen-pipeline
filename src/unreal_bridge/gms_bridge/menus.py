@@ -24,7 +24,6 @@ ACTIONS = {
     "actor_blender": lambda: ops.edit_in_blender("mesh"),
     "actor_substance": ops.edit_in_substance,
     "level_blender": ops.edit_level_in_blender,
-    "library_sync": ops.sync_asset_library,
     "asset_show": lambda: ops.from_content_browser(ops.show_in_gmscreen),
     "actor_show": ops.show_in_gmscreen,
 }
@@ -98,7 +97,4 @@ def register():
          "actor_blender", "Level", "Level")
     _add(sub, "GmsMainSubstance", "Edit Selected in Substance", "Texture the selected actor's mesh",
          "actor_substance", "Level", "Level")
-    _add(sub, "GmsLibrary", "Sync Blender Asset Library",
-         "Mirror the Content Browser (meshes and Blueprints) into the project's Blender asset library",
-         "library_sync", "Library", "Library")
     menus.refresh_all_widgets()

@@ -9,6 +9,12 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **The project folder is the Blender asset library.** No sync button: every mesh asset is in it from the moment
+  it is made (its blockout, as a placeholder), and Publish swaps in the finished mesh and a new thumbnail. Catalogs
+  are the asset folders, the same as Unreal's Content Browser. Copies placed in layouts follow the publish. Content
+  that only exists in Unreal (Fab packs, Blueprints) is not in the library: it has to be brought into the project.
+- **Task layouts in Blender.** Opening a task's file the first time sets up its editors; the Layout task shows the
+  project's Asset Browser at the bottom instead of the Timeline.
 - **Texturing in Blender.** Tasks are Modeling, then Texturing (`<Asset>_Tex.blend`); Painter is part of Texturing
   (Send to Painter in the Texturing file, `<Asset>.spp`). The Texturing file links the model read-only and holds the materials; Painter's maps are
   wired into the material of the same name; Publish sends the mesh with these materials and every map they use

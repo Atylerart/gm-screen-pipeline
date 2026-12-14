@@ -75,9 +75,6 @@ def handle(cmd):
     if op == "level_sync":
         from . import levelsync_ops
         return levelsync_ops.from_command(cmd)
-    if op == "build_library":
-        from . import library
-        return library.build_async(root)
     raise RuntimeError(f"Unknown command {op}")
 
 

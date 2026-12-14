@@ -370,8 +370,10 @@ def placeholder_warnings(prev, bounds):
 # ---------------------------------------------------------------------------
 # Publish
 # ---------------------------------------------------------------------------
-def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue=True, log=print, task=""):
-    """Export one part into Export/, record it, and import it into Unreal.
+def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue=True, log=print, task="",
+            library=True):
+    """Export one part into Export/, record it, import it into Unreal, and (mesh) refresh the asset's entry in the
+    project's Blender asset library (library=False: the caller does that itself, in the open model file).
     exporter(root, asset_dir, part) -> {"files": [paths written into Export/], "validation": {"errors",
     "warnings"}, "source", "placeholder"?, "bounds"?} (default: textures copied here, mesh / anims in background
     Blender; the add-on passes its in-process export).
@@ -425,10 +427,31 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
               "message": f"Published the {what}" + (f", with warnings: {warn}" if warn else "")}
     if update_ue:
         result["unreal"] = update_unreal(root, asset_dir, part, log=log).get("message", "")
+        if part == "mesh" and library:
+            update_library(root, asset_dir, log)
     return result
 
 
-def publish_task(root, entity_dir, task, comment="", user="", exporter=None, update_ue=True, log=print):
+def update_library(root, asset_dir, log=print):
+    """Refresh the asset's Blender asset library entry (placeholder or finished mesh, thumbnail) in its model file,
+    in background Blender. The library is the project folder itself, so this is all a publish has to do there."""
+    src = model.existing_work_file(asset_dir, "MDL")
+    if not src or not os.path.isfile(src):
+        return False
+    try:
+        res, tail = apps.run_blender_job({"op": "library_entry", "root": root, "asset_dir": asset_dir}, src,
+                                         timeout=600)
+    except Exception as e:  # noqa: BLE001
+        log(f"Blender asset library not updated: {e}")
+        return False
+    if not res or not res.get("ok", True):
+        log("Blender asset library not updated: " + ((res or {}).get("error") or " | ".join(tail[-3:])))
+        return False
+    return True
+
+
+def publish_task(root, entity_dir, task, comment="", user="", exporter=None, update_ue=True, log=print,
+                 library=True):
     """Publish the parts a task makes (Modeling / Rigging: mesh, Texturing: mesh with its materials + textures,
     Painting: textures, Animation: anims). Several parts: one result (ok when all were published)."""
     parts = parts_of_task(entity_dir, task) if model.entity_kind(entity_dir) == "asset" else []
@@ -436,7 +459,8 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
         label = model.TASK_LABELS.get(task, task)
         return {"ok": False, "message": f"{label} has nothing to publish (it is done in Unreal or synced as a level)."}
     if len(parts) == 1:
-        return publish(root, entity_dir, parts[0], comment, user, exporter, update_ue, log, task=task)
+        return publish(root, entity_dir, parts[0], comment, user, exporter, update_ue, log, task=task,
+                       library=library)
     results = [publish(root, entity_dir, p, comment, user, exporter, False, log, task=task) for p in parts]
     out = {"ok": all(r.get("ok") for r in results), "warnings": [w for r in results for w in r.get("warnings", [])],
            "errors": [e for r in results for e in r.get("errors", [])],
@@ -444,6 +468,8 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
            "placeholder": any(r.get("placeholder") for r in results)}
     if update_ue and out["ok"]:      # one import: the mesh with every texture set (import_params "mesh")
         out["unreal"] = update_unreal(root, entity_dir, "mesh", log=log).get("message", "")
+        if library and "mesh" in parts:
+            update_library(root, entity_dir, log)
     return out
 
 

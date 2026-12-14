@@ -24,7 +24,8 @@ Project root/
   .gmscreen/project.json        name, issue prefix, Unreal settings ("ue"), round-trip options
   .gmscreen/layout.json         folder and file names (optional; defaults in gms_core/layout.py ROLES)
   .gmscreen/users.json, notes/, issues/, activity/<user>.jsonl     the tracker
-  .pipeline/BlenderAssetLibrary.blend                               generated
+  blender_assets.cats.txt       Blender asset library catalogs (the project folder is the library)
+  .pipeline/ue_cache/                                               generated (level sync)
   Ref/  Documents/  Story/                                          project-wide folders (made when first used)
   Characters/<Asset>/  Props/<Category>/<Asset>/  Materials/<Asset>/
       asset.json                tasks, statuses, assignees, priority, milestone, the last publish of each part
@@ -246,13 +247,14 @@ See the table in section 2.
 | `server.py` | The command port and what Unreal / GM's Screen can ask (open, adopt, sync, library) |
 | `levelsync_ops.py` | Sync Level: diff with the step's sublevel, review list, apply both ways |
 | `levelsync_scene.py` | Sync Level, Blender side: reading the step file into items and applying changes to it |
-| `library.py` | The project's Blender asset library, built from the Unreal content |
+| `library.py` | The project's Blender asset library: the project folder, one entry per mesh asset in its model file (made with the asset, refreshed by Publish and on save) |
+| `ui_presets.py` | Per-task editor layouts (Layout: the Asset Browser instead of the Timeline), applied the first time a task file opens |
 | `jobs.py` | Background jobs for GM's Screen (`GMS_BLENDER_JOB`) |
 | `panels.py` | The sidebar panels and preferences |
 
 ### Unreal bridge (`src/unreal_bridge/`)
 `init_unreal.py` (Unreal runs it at start) loads `gms_bridge`: `menus.py` adds Edit in Blender / Edit Rig in Blender /
-Edit in Substance / Edit Level in Blender / Sync Blender Asset Library / Show in GM's Screen to the editor menus.
+Edit in Substance / Edit Level in Blender / Show in GM's Screen to the editor menus.
 `ops.py` answers remote calls (`ops.remote(name, params)`); the work is split by concern: `common.py` (messages,
 selection, export), `edit.py` (the menu actions), `actors.py` (reading / writing level actors), `levels.py` (Sync
 Level: main level, step sublevels, state and apply), `library.py` (asset checks, library manifest). `content.py` lists the Content and moves assets with Unreal's own rename (references

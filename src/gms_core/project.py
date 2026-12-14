@@ -21,7 +21,6 @@ USERS_JSON = "users.json"
 
 ROUNDTRIP_DEFAULTS = {
     "sync_deletes": False,            # level sync: deletes start ticked in the review list
-    "library_engine_content": False,  # asset library: also list /Engine content
 }
 
 

@@ -13,9 +13,11 @@ Default layout (UE style guide; Unreal's Content/<Project>/ mirrors it path for 
       Materials/<Asset>/                 material and decal assets (.spp / Designer graphs)
       Environments/<Env>/                <Env>.blend, Ref/, Export/, and the assets only this environment uses
       Ref/  Documents/  Story/           project-wide material
-      .pipeline/BlenderAssetLibrary.blend
+      blender_assets.cats.txt            the Blender asset library's catalogs (the project folder is the library)
+      .pipeline/ue_cache/                Unreal meshes exported for level sync (generated)
       .gmscreen/                         tracker data (project.json, layout.json, users, notes, issues, activity)
-In <Asset>.blend: Blockout, High, Low and Collision collections. Export/ holds what Unreal imports (SM_/SK_ FBX,
+In <Asset>.blend: Blockout, High, Low and Collision collections, and the asset library entry (a collection named
+<Asset>, not in the scene, holding the Blockout until a finished mesh is published, then EXPORT_). Export/ holds what Unreal imports (SM_/SK_ FBX,
 T_ textures, Anim/AS_ FBX); publishing writes it, and checking it in is what shares it.
 """
 import os
@@ -51,7 +53,7 @@ ROLES = [
     ("env_file",      "{env}_{step}",   "Environment step file ({env}, {step}: Blockout, Layout, Dressing, Lighting, "
                                         "Polish; .blend is added)", "file"),
     ("painter_file",  "{asset}",        "Painter project name ({asset}; .spp is added)", "file"),
-    ("asset_library", ".pipeline/BlenderAssetLibrary.blend", "Blender asset library file (generated)", "path"),
+    ("ue_cache", ".pipeline/ue_cache", "Unreal meshes exported for level sync (generated)", "path"),
 ]
 DEFAULTS = {r[0]: r[1] for r in ROLES}
 ROLE_KIND = {r[0]: r[3] for r in ROLES}
@@ -93,8 +95,6 @@ def validate(names):
                 v.format(asset="A", env="E", step="S")
             except (KeyError, IndexError, ValueError):
                 errs.append(f"{what}: only {{asset}}, {{env}} and {{step}} can be used in braces.")
-        if kind == "path" and not v.lower().endswith(".blend"):
-            errs.append(f"{what}: must end in .blend.")
     tops = [str(names.get(r, "")).strip().lower() for r, k in ROLE_KIND.items() if k == "top"]
     tops = [t for t in tops if t]
     if len(set(tops)) != len(tops):
@@ -171,8 +171,8 @@ class Layout:
     def painter_file(self, asset):
         return self.names["painter_file"].format(asset=asset)
 
-    def library_file(self, root=None):
-        return os.path.join(root or self.root, *self.names["asset_library"].split("/"))
+    def ue_cache_dir(self, root=None):
+        return os.path.join(root or self.root, *self.names["ue_cache"].split("/"))
 
     def project_folders(self, root=None):
         """[(role, description, path)] of the plain project folders (Ref, Documents, Story by default)."""
