@@ -1,4 +1,6 @@
+import logging
 import threading
+import traceback
 import weakref
 
 from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
@@ -311,6 +313,8 @@ class Job(QObject):
             res = self.fn(self.log.emit, lambda: self.cancel)
             self.finished.emit(res)
         except Exception as e:  # noqa: BLE001
+            logging.getLogger("gmscreen").exception("Background job failed")
+            self.log.emit(traceback.format_exc())
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 

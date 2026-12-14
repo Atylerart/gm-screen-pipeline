@@ -4,6 +4,7 @@ delete, Unreal levels, setup check, settings and folder layout changes.
 MainWindow inherits Actions; the panels call these methods on the window (detail.DetailPanel(actions=window)).
 Slow work runs in self.jobs (notices.JobTray): fn(log, cancelled) on a worker thread, on_done on the UI thread.
 """
+import logging
 import os
 
 from PySide6.QtCore import Qt
@@ -610,25 +611,48 @@ class Actions:
         settings = self.settings
 
         def work(log, cancelled):
-            done = []
+            done, errors = [], []
+
+            def step(what, fn):
+                """Run one step; a failure is reported and the other steps still run."""
+                try:
+                    fn()
+                except Exception as ex:  # noqa: BLE001 - every step's error goes into the report
+                    logging.getLogger("gmscreen").exception("Set up from a folder: %s", what)
+                    log(f"ERROR {what}: {ex}")
+                    errors.append(f"{what}: {ex}")
+
             if up:
-                project.set_project_setting(root, "uproject", up)
-                changed = ue_paths.setup_ue_project(up, root, log=log)
-                done.append(f"Linked {os.path.basename(up)} and turned on Python + remote execution "
-                            f"({len(changed)} file(s) changed)")
+                def link():
+                    project.set_project_setting(root, "uproject", up)
+                    changed = ue_paths.setup_ue_project(up, root, log=log)
+                    done.append(f"Linked {os.path.basename(up)} and turned on Python + remote execution "
+                                f"({len(changed)} file(s) changed)")
+                step("Setting up the Unreal project", link)
             if integrations.bundled_addons():
                 missing = [w for w, have, bundled in integrations.status() if bundled and have != bundled]
                 if missing:
-                    integrations.install_blender(log, settings_exe=settings["blender_exe"])
-                    integrations.install_painter(log)
-                    integrations.install_unreal(log)
-                    done.append("Installed the Blender add-on, Painter plugin and Unreal bridge")
-            return done
+                    step("Installing the Blender add-on",
+                         lambda: integrations.install_blender(log, settings_exe=settings["blender_exe"]))
+                    step("Installing the Painter plugin", lambda: integrations.install_painter(log))
+                    step("Installing the Unreal bridge", lambda: integrations.install_unreal(log))
+                    if not any(e.startswith("Installing") for e in errors):
+                        done.append("Installed the Blender add-on, Painter plugin and Unreal bridge")
+            return {"done": done, "errors": errors}
 
-        def finished(done):
+        def finished(res):
+            if not isinstance(res, dict) or "done" not in res:      # the job itself failed
+                res = {"done": [], "errors": [(res or {}).get("error", "unknown error") if isinstance(res, dict)
+                                              else "unknown error"]}
             self.open_project(root)
-            if done:
-                QMessageBox.information(self, "Project set up", "\n".join("• " + x for x in done) +
+            done, errors = res["done"], res["errors"]
+            text = "\n".join("• " + x for x in done)
+            if errors:
+                text += ("\n\n" if text else "") + "These steps failed:\n" + "\n".join("• " + x for x in errors) + \
+                    "\n\nThe full error is in the log (status bar > jobs > Setting up the project)."
+                QMessageBox.warning(self, "Project set up", text)
+            elif done:
+                QMessageBox.information(self, "Project set up", text +
                                         "\n\nIf Unreal is open, restart it so the Python plugins and the bridge "
                                         "load. Then Convert moves your existing art and Unreal content into place.")
             files = convert.unsorted_files(root)
