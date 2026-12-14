@@ -9,6 +9,12 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Industry names** (Allar / Epic style) for assets and environments made from now on: materials `M_<Asset>`
+  (`M_<Asset>_<Part>`), Low meshes `SM_<Asset>` (`SK_` for characters; several: `SM_<Asset>_<Part>`), High meshes
+  `SM_<Asset>_high`, collision `UCX_<mesh>_##` follows its mesh, the rig's armature `root`, library entries
+  `SM_` / `SK_<Asset>`, trim sheets `M_<Trim>`, levels `L_<Env>` and `L_<Env>_<Step>`. Saving applies the object
+  names (names already right are left alone). Unreal drops the `M_` (`MI_<Asset>`, `T_<Asset>_BC`); Painter's
+  texture sets are the names without it. Older assets keep their names.
 - **The project folder is the Blender asset library.** No sync button: every mesh asset is in it from the moment
   it is made (its blockout, as a placeholder), and Publish swaps in the finished mesh and a new thumbnail. Catalogs
   are the asset folders, the same as Unreal's Content Browser. Copies placed in layouts follow the publish. Content

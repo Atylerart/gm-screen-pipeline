@@ -1,7 +1,7 @@
 """Check structure: compare the project's folders with Unreal's Content and list every mismatch, with the fix.
 
 Unreal must mirror Explorer (see ue_paths): every asset's meshes, materials, textures, animations and Blueprints in
-<content root>/<its folder on disk>, every environment's level in <content root>/Maps/<Env>/<Env>. This module is
+<content root>/<its folder on disk>, every environment's level in <content root>/Maps/<Env>/L_<Env>. This module is
 pure: the Unreal half lists the Content (gms_bridge.content.scan) and applies the moves (content.move), which keep
 references and clean up redirectors.
 
@@ -150,9 +150,10 @@ def check(root, ue_items, disk_files=None):
         want = e["level"]
         if any(it["path"] == want for it in levels):
             continue
-        hits = [it for it in levels if compact(key(it["name"])) == compact(key(e["name"]))]
+        names = {compact(key(e["name"])), compact(key(want.rsplit("/", 1)[1]))}
+        hits = [it for it in levels if compact(key(it["name"])) in names]
         if len(hits) == 1:
-            m = [hits[0]["path"], want.rsplit("/", 1)[0], e["name"]]
+            m = [hits[0]["path"], want.rsplit("/", 1)[0], want.rsplit("/", 1)[1]]
             issues.append({"code": "level", "entity": e["dir"], "moves": [m], "fixup": [], "action": "",
                            "title": f"{e['name']}: level is at {hits[0]['path']}",
                            "detail": f"Fix moves it to {want} (actors and references kept)."})

@@ -208,13 +208,13 @@ def test_ue_paths(proj, tmp_path):
     assert ue_paths.content_root(root) == "/Game/Elixir"          # no Unreal project yet: the project's name
     # Unreal mirrors Explorer under the content root; levels live in Maps
     assert ue_paths.asset_ue_mesh(root, proj["crate"]) == "/Game/Elixir/Props/Prop/Crate/SM_Crate"
-    assert ue_paths.default_level(root, "Harbor") == "/Game/Elixir/Maps/Harbor/Harbor"
+    assert ue_paths.default_level(root, "Harbor") == "/Game/Elixir/Maps/Harbor/L_Harbor"
     assert ue_paths.env_mesh_dir(root, "Harbor") == "/Game/Elixir/Environments/Harbor/Blockout"
     # every environment step has its own sublevel under the main level
-    assert ue_paths.env_sublevel(root, proj["harbor"], "DRESSING") == "/Game/Elixir/Maps/Harbor/Harbor_Dressing"
+    assert ue_paths.env_sublevel(root, proj["harbor"], "DRESSING") == "/Game/Elixir/Maps/Harbor/L_Harbor_Dressing"
     assert len(ue_paths.env_sublevels(root, proj["harbor"])) == 5
-    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/Harbor_Lighting") == (proj["harbor"], "LIGHTING")
-    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/Harbor.Harbor") == (proj["harbor"], "")
+    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/L_Harbor_Lighting") == (proj["harbor"], "LIGHTING")
+    assert ue_paths.env_for_level(root, "/Game/Elixir/Maps/Harbor/L_Harbor.L_Harbor") == (proj["harbor"], "")
     assert ue_paths.env_for_level(root, "/Game/Other") == ("", "")
     assert ue_paths.asset_for_ue_path(root, "/Game/Elixir/Props/Prop/Crate/SM_Crate") == proj["crate"]
     assert ue_paths.disk_for_ue_dir(root, "/Game/Elixir/Props/Prop/Crate") == os.path.normpath(proj["crate"])
@@ -396,3 +396,21 @@ def test_failed_unreal_import_is_retried(proj, monkeypatch):
     n = publish.import_pending(root, log=lambda *_: None, run_code=lambda code: calls.append(code) or {"ok": True})
     assert n == 1 and len(calls) == 1                  # one mesh import brings the textures too
     assert publish.pending_imports(root) == []
+
+
+def test_industry_names_for_new_entities_only(proj):
+    """New assets and environments get M_ / SM_ / L_ names; ones made before keep their bare names."""
+    from gms_core import util
+    root, crate, harbor = proj["root"], proj["crate"], proj["harbor"]
+    data = model.entity_data(crate)
+    assert model.material_name("Crate", data) == "M_Crate" and model.material_base("M_Crate_Metal") == "Crate_Metal"
+    assert model.library_entry_name(crate) == "SM_Crate"
+    assert ue_paths.default_level(root, "Harbor").endswith("/Maps/Harbor/L_Harbor")
+    for d in (crate, harbor):                                  # made before the naming: bare names stay
+        path = os.path.join(d, model.ASSET_JSON if d == crate else model.ENV_JSON)
+        old = util.read_json(path)
+        old.pop("naming")
+        util.write_json(path, old)
+    assert model.material_name("Crate", model.entity_data(crate)) == "Crate"
+    assert model.library_entry_name(crate) == "Crate"
+    assert ue_paths.default_level(root, "Harbor").endswith("/Maps/Harbor/Harbor")

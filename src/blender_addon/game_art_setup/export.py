@@ -5,9 +5,82 @@ import re
 
 import bpy
 
+from .common import COLL_HIGH, COLL_LOW, COLL_RIG, HIGH_SUFFIX, LOW_SUFFIX
+from .gms_core import model
 from .scene import find_export_collection
 
 COLLISION_RE = re.compile(r"^U(CX|BX|SP|CP)_(.+?)(_\d+)?$")
+
+
+def _local(name):
+    return next((c for c in bpy.data.collections if c.name == name and c.library is None), None)
+
+
+def _part(obj_name, base, asset):
+    """What tells one Low mesh from the others: the user's name without _low, SM_ / SK_ and the asset's name."""
+    n = obj_name.removesuffix(LOW_SUFFIX)
+    for p in ("SM_", "SK_", base + "_", asset + "_"):
+        if n.startswith(p):
+            n = n[len(p):]
+    n = re.sub(r"[^A-Za-z0-9_]", "_", n).strip("_")
+    return n if n and n.lower() != asset.lower() else ""
+
+
+def apply_object_names(asset_dir, data):
+    """Industry names for the model file's meshes (assets made with them; older ones keep theirs): one Low mesh
+    is SM_<Asset> (SK_ for characters), several are SM_<Asset>_<Part>; High meshes SM_<Asset>_high (with one Low
+    mesh); collision UCX_<Low mesh>_## follows its mesh. Names already right are never touched. Returns renames."""
+    if not model.prefixed(data):
+        return []
+    asset = model.entity_name(asset_dir, data)
+    base = model.engine_asset_name(asset, data.get("mesh_type", "static"))
+    low, high = _local(COLL_LOW), _local(COLL_HIGH)
+    lows = sorted((o for o in (low.all_objects if low else []) if o.type == "MESH" and o.library is None
+                   and not COLLISION_RE.match(o.name)), key=lambda o: o.name)
+    want = {}
+    if len(lows) == 1:
+        want[lows[0]] = base
+    else:
+        for o in lows:
+            if not o.name.startswith(base + "_"):
+                want[o] = f"{base}_{_part(o.name, base, asset) or len(want) + 1:0>2}"
+    done = []
+    old_names = {}
+    for o, new in want.items():
+        if o.name != new and new not in bpy.data.objects:
+            old_names[o.name] = new
+            done.append((o.name, new))
+            o.name = new
+    exp = find_export_collection()
+    for o in list(exp.all_objects) if exp else []:            # collision follows its render mesh
+        m = COLLISION_RE.match(o.name)
+        if m and m.group(2) in old_names:
+            new = f"U{m.group(1)}_{old_names[m.group(2)]}{m.group(3) or '_00'}"
+            if new not in bpy.data.objects:
+                done.append((o.name, new))
+                o.name = new
+    if len(lows) == 1 and high is not None:
+        highs = sorted((o for o in high.all_objects if o.type == "MESH" and o.library is None and
+                        not o.name.startswith(base + HIGH_SUFFIX)), key=lambda o: o.name)
+        taken = sum(1 for o in high.all_objects if o.name.startswith(base + HIGH_SUFFIX))
+        for o in highs:
+            new = base + HIGH_SUFFIX + (f"_{taken:02d}" if taken else "")
+            if new not in bpy.data.objects:
+                done.append((o.name, new))
+                o.name = new
+                taken += 1
+    return done
+
+
+def apply_rig_names(asset_dir, data):
+    """Rig file: the one armature is named root (Unreal then takes it as the root bone instead of adding one)."""
+    rig = _local(COLL_RIG)
+    arms = [o for o in (rig.all_objects if rig else []) if o.type == "ARMATURE" and o.library is None]
+    if not model.prefixed(data) or len(arms) != 1 or arms[0].name == "root" or "root" in bpy.data.objects:
+        return []
+    old = arms[0].name
+    arms[0].name = "root"
+    return [(old, "root")]
 
 
 def collision_problems(coll):

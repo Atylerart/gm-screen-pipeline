@@ -34,10 +34,10 @@ def link_entry(asset_dir):
     has the placeholder, then the published mesh). (collection, placeholder). An asset file that has no entry yet
     gets one first (background Blender). Raises ValueError with a message."""
     data = model.entity_data(asset_dir)
-    name = model.entity_name(asset_dir, data)
+    name = model.library_entry_name(asset_dir, data)
     src = model.existing_work_file(asset_dir, "MDL")
     if not src:
-        raise ValueError(f"{name} has no Blender file yet")
+        raise ValueError(f"{model.entity_name(asset_dir, data)} has no Blender file yet")
     for c in bpy.data.collections:
         if c.library is not None and c.name == name and \
                 os.path.normcase(os.path.normpath(bpy.path.abspath(c.library.filepath))) == os.path.normcase(src):

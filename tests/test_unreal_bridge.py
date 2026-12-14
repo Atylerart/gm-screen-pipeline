@@ -130,7 +130,7 @@ def test_level_state_reads_only_the_steps_sublevel(tmp_path, monkeypatch):
     from gms_core import model, project      # the vendored copy is the same code
     project.create(root, "P")
     env = model.create_env(root, "Harbor", user="me")
-    main = "/Game/P/Maps/Harbor/Harbor"
+    main = "/Game/P/Maps/Harbor/L_Harbor"
     monkeypatch.setattr(levels, "current_level", lambda: main)
     calls = {}
     monkeypatch.setattr(levels.ue_level, "ensure_sublevels", lambda subs: calls.setdefault("subs", subs) and

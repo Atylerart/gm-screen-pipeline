@@ -135,9 +135,12 @@ def asset_for_ue_path(root, ue_path, tag=""):
 # Environments
 # ---------------------------------------------------------------------------
 def default_level(root, env):
-    """The environment's level: <content root>/Maps/<Env>/<Env>. env: the environment folder or its name."""
+    """The environment's level: <content root>/Maps/<Env>/L_<Env> (<Env> for environments made before the L_
+    naming). env: the environment folder or its name."""
     name = os.path.basename(os.path.normpath(env)) if os.path.isabs(env) else env
-    return f"{content_root(root)}/{MAPS_FOLDER}/{name}/{name}"
+    env_dir = env if os.path.isabs(env) else model.env_dir_for(root, env)
+    level = ("L_" if model.prefixed(model.entity_data(env_dir)) else "") + name
+    return f"{content_root(root)}/{MAPS_FOLDER}/{name}/{level}"
 
 
 def env_level(root, env_dir):
@@ -146,7 +149,7 @@ def env_level(root, env_dir):
 
 
 def env_sublevel(root, env_dir, task):
-    """<content root>/Maps/<Env>/<Env>_<Step>: the Unreal side of <Env>_<Step>.blend."""
+    """<content root>/Maps/<Env>/L_<Env>_<Step>: the Unreal side of <Env>_<Step>.blend."""
     main = env_level(root, env_dir)
     return f"{main}_{model.ENV_STEP.get(task, task)}"
 

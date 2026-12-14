@@ -389,7 +389,7 @@ def _apply_import_transforms(objs):
 def _finish_adopt(job):
     name, mesh_type = job["name"], job["mesh_type"]
     clear_startup_objects(bpy.context.scene)
-    setup_model_scene(name, mesh_type)
+    setup_model_scene(name, mesh_type, model.material_name(name, {"naming": model.NAMING}))
     exp = bpy.data.collections.get(export_collection_name(name, mesh_type))
     low = bpy.data.collections.get(COLL_LOW)
     root_layer_active()

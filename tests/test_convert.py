@@ -123,14 +123,14 @@ def test_check_structure(proj):
     ]
     issues = {i["code"]: i for i in structure.check(root, items, disk_files=["x.blend"])}
     assert issues["misplaced"]["moves"] == [["/Game/Props/SM_Crate", crate_ue, ""]]
-    assert issues["level"]["moves"] == [["/Game/Maps/Harbor", "/Game/Elixir/Maps/Harbor", "Harbor"]]
+    assert issues["level"]["moves"] == [["/Game/Maps/Harbor", "/Game/Elixir/Maps/Harbor", "L_Harbor"]]
     assert issues["orphan"]["action"] == "convert"
     assert issues["redirectors"]["fixup"] == ["/Game/Old"]
     assert issues["unregistered"]["action"] == "convert"
     pay = structure.fix_payload(issues.values())
     assert len(pay["moves"]) == 2 and pay["fix_folders"] == ["/Game/Old"]
     # all in place: nothing to report
-    ok = [_ue(crate_ue + "/SM_Crate", "StaticMesh"), _ue("/Game/Elixir/Maps/Harbor/Harbor", "World")]
+    ok = [_ue(crate_ue + "/SM_Crate", "StaticMesh"), _ue("/Game/Elixir/Maps/Harbor/L_Harbor", "World")]
     assert structure.check(root, ok) == []
 
 

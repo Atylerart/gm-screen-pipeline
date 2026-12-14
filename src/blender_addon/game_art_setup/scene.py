@@ -202,8 +202,9 @@ def clear_startup_objects(scene):
         bpy.data.collections.remove(coll)
 
 
-def setup_model_scene(name, mesh_type):
-    """Collections, units, view transform, exporter, placeholder material. Safe to run again."""
+def setup_model_scene(name, mesh_type, material=""):
+    """Collections, units, view transform, exporter, the asset's material (material: its name, default name).
+    Safe to run again."""
     scene = bpy.context.scene
     set_units(scene)
     set_view_transform(scene)
@@ -224,7 +225,7 @@ def setup_model_scene(name, mesh_type):
         if lc:
             lc.exclude = False
     configure_exporter(exp, model.engine_asset_name(name, mesh_type))
-    ensure_material(name)
+    ensure_material(material or name)
     scene["gas_asset"] = name
     return ref
 
@@ -448,19 +449,22 @@ def build_materials_for_asset(asset_dir, use_ao=False):
                     os.path.normcase(os.path.normpath(bpy.path.abspath(m.library.filepath))) == mdl:
                 s.link = "OBJECT"
                 s.material = ensure_material(m.name)
-    used = {s.material.name for o in meshes for s in o.material_slots if s.material is not None and
-            s.material.library is None}
+    # texture sets are material names without M_ (M_Crate paints the set Crate: T_Crate_BC)
+    used = {model.material_base(s.material.name): s.material.name for o in meshes for s in o.material_slots
+            if s.material is not None and s.material.library is None}
+    data = model.entity_data(asset_dir)
+    own = model.material_name(asset, data)
     unmatched = [n for n in sets if n not in used]
     built = []
     for name, maps in sets.items():
-        target = name
+        target = used.get(name) or model.material_name(name, data)
         if name in unmatched and len(unmatched) == 1 and (asset in used or not used or name.lower().startswith(
                 "default")):
-            target = asset                    # e.g. Painter's DefaultMaterial -> <Asset>
+            target = used.get(asset, own)     # e.g. Painter's DefaultMaterial -> the asset's material
         build_ue_material(target, maps, use_ao)
         built.append(target)
     if built:
-        fallback = ensure_material(asset if asset in built else built[0])
+        fallback = ensure_material(used.get(asset, own) if used.get(asset, own) in built else built[0])
         for o in meshes:
             if not o.material_slots and o.override_library is None:
                 o.data.materials.append(fallback)

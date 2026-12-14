@@ -27,11 +27,39 @@ def meshes_in(coll):
     return [ob for ob in coll.all_objects if ob.type == "MESH"] if coll else []
 
 
-def export_bake_fbx(objs, path, triangulate):
+def _bake_names(objs, suffix):
+    """Names for the bake FBX: objects end in suffix (_low / _high, how Painter pairs them) and materials lose M_
+    (Painter's texture set Crate exports T_Crate_BC for the material M_Crate). [(datablock, name to restore)]."""
+    renamed = []
+
+    def rename(idb, new):
+        if idb.name == new or idb.library is not None:
+            return
+        old = idb.name
+        try:
+            idb.name = new
+        except (AttributeError, RuntimeError):
+            return
+        renamed.append((idb, old))
+    for ob in objs:
+        if suffix and not (ob.name.endswith(suffix) or suffix + "_" in ob.name):
+            rename(ob, ob.name + suffix)
+        for s in ob.material_slots:
+            m = s.material
+            if m is not None and m.name.startswith(model.MATERIAL_PREFIX) and m.name not in [x.name for x, _o in
+                                                                                             renamed]:
+                base = model.material_base(m.name)
+                if base not in bpy.data.materials:
+                    rename(m, base)
+    return renamed
+
+
+def export_bake_fbx(objs, path, triangulate, suffix=""):
     """The objects as an FBX for Painter (through a temporary collection: in a Texturing file the model's
-    collections are linked / overridden and share their names)."""
+    collections are linked / overridden and share their names). Names are Painter's for the export only."""
     tmp = bpy.data.collections.new("GMS_Bake_Export")
     bpy.context.scene.collection.children.link(tmp)
+    renamed = _bake_names(objs, suffix)
     try:
         for ob in objs:
             tmp.objects.link(ob)
@@ -42,6 +70,8 @@ def export_bake_fbx(objs, path, triangulate):
             add_leaf_bones=False, bake_anim=False, path_mode="STRIP", embed_textures=False)
     finally:
         bpy.data.collections.remove(tmp)
+        for idb, old in reversed(renamed):
+            idb.name = old
 
 
 def send_to_painter(context, report):
@@ -63,25 +93,25 @@ def send_to_painter(context, report):
     bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots) and ob.library is None
             and ob.override_library is None]
     if bare:
-        mat = ensure_material(name)
+        mat = ensure_material(model.material_name(name, data))
         for ob in bare:
             ob.data.materials.append(mat)
-        notes.append(f"material '{name}' given to {len(bare)} mesh(es) that had none")
-    bad = [ob.name for ob in low_meshes if not ob.name.endswith(LOW_SUFFIX)]
-    bad += [ob.name for ob in high_meshes if not ob.name.endswith(HIGH_SUFFIX) and HIGH_SUFFIX + "_" not in ob.name]
+        notes.append(f"material '{mat.name}' given to {len(bare)} mesh(es) that had none")
+    lows = {ob.name.removesuffix(LOW_SUFFIX) for ob in low_meshes}
+    bad = [ob.name for ob in high_meshes if ob.name.split(HIGH_SUFFIX)[0] not in lows]
     if bad:
-        notes.append("baking matches meshes by _low / _high names: rename " + ", ".join(bad[:4]))
+        notes.append("baking pairs <low name>_high with <low name>: rename " + ", ".join(bad[:4]))
     bake_dir = model.bake_dir(asset_dir)
     os.makedirs(bake_dir, exist_ok=True)
     os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
     low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
     from .texturing import checker_suspended
     with checker_suspended(context):          # Painter's texture sets are the real materials, never the checker
-        export_bake_fbx(low_meshes, low_fbx, triangulate=True)
+        export_bake_fbx(low_meshes, low_fbx, triangulate=True, suffix=LOW_SUFFIX)
     high_fbx = ""
     if high_meshes:
         high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
-        export_bake_fbx(high_meshes, high_fbx, triangulate=False)
+        export_bake_fbx(high_meshes, high_fbx, triangulate=False, suffix=HIGH_SUFFIX)
     job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
     set_task(asset_dir, "TEX", "wip")
     context.scene["gas_live_textures"] = True

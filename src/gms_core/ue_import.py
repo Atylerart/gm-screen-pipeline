@@ -226,8 +226,9 @@ def assign_materials(mesh_path, mis, skeletal, sets=()):
     only = mis[sets[0]] if len(sets) == 1 and sets[0] in mis else None
     hits = 0
 
-    def pick(slot):
-        return mis.get(slot) or only
+    def pick(slot):          # slots carry the Blender material's name: M_Crate paints with MI_Crate
+        base = slot[2:] if slot.startswith("M_") else slot
+        return mis.get(slot) or mis.get(base) or only
     if skeletal:
         mats = mesh.get_editor_property("materials")
         for sm in mats:

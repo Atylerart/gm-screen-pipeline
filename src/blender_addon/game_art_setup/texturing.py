@@ -58,7 +58,8 @@ def trim_ue_paths(objs, root):
         for slot in getattr(ob, "material_slots", []):
             d = trim_dir_of(slot.material)
             if d and root:
-                out[slot.material.name] = f"{ue_paths.asset_ue_dir(root, d)}/MI_{slot.material.name}"
+                out[slot.material.name] = (f"{ue_paths.asset_ue_dir(root, d)}/"
+                                           f"MI_{model.material_base(slot.material.name)}")
     return out
 
 
@@ -222,7 +223,7 @@ def trim_items(self, context):
 
 def link_trim(trim_dir):
     """Link the trim sheet's material from its Texturing file. Returns it (or None)."""
-    name = model.entity_name(trim_dir)
+    name = model.material_name(model.entity_name(trim_dir), model.entity_data(trim_dir))
     path = model.tex_file(trim_dir)
     for m in bpy.data.materials:
         if m.name == name and m.library is not None and \
@@ -292,7 +293,7 @@ def make_tex_scene(asset_dir):
     if model.category(data.get("category", ""))[4]:
         trims = _link_model(asset_dir, data, name)
     else:
-        _preview_plane(name)
+        _preview_plane(name, model.material_name(name, data))
     build_materials_for_asset(asset_dir, scene.get("gas_use_ao", False))
     scene["gas_asset"] = name
     scene["gas_live_textures"] = True
@@ -327,13 +328,13 @@ def _link_model(asset_dir, data, name):
                     continue
                 slot.link = "OBJECT"
                 if mat is None or mat.name == CHECKER:
-                    slot.material = ensure_material(name)
+                    slot.material = ensure_material(model.material_name(name, data))
                 else:
                     slot.material = ensure_material(mat.name)
     return trims
 
 
-def _preview_plane(name):
+def _preview_plane(name, material):
     """A Material asset (trim sheet): a 2 m preview plane carrying the material <Name>."""
     coll = ensure_collection("Preview")
     mesh = bpy.data.meshes.new(f"{name}_Preview")
@@ -342,7 +343,7 @@ def _preview_plane(name):
     uv = mesh.uv_layers.new(name="UVMap")
     for loop, co in zip(uv.data, ((0, 0), (1, 0), (1, 1), (0, 1))):
         loop.uv = co
-    mesh.materials.append(ensure_material(name))
+    mesh.materials.append(ensure_material(material))
     ob = bpy.data.objects.new(f"{name}_Preview", mesh)
     coll.objects.link(ob)
     return ob
@@ -454,6 +455,17 @@ def on_save_pre(*_args):
     task = current_task() if bpy.data.filepath else ""
     if task == "MDL":
         _model_materials()
+        asset_dir, data = current_asset()
+        if asset_dir:
+            from .export import apply_object_names
+            for old, new in apply_object_names(asset_dir, data):
+                log(f"Renamed {old} -> {new}")
+    if task == "RIG":
+        asset_dir, data = current_asset()
+        if asset_dir:
+            from .export import apply_rig_names
+            for o, n in apply_rig_names(asset_dir, data):
+                log(f"Renamed {o} -> {n}")
     if task in ("MDL", "TEX", "RIG"):
         tidy_fake_users()
 
@@ -466,7 +478,7 @@ def _model_materials():
     mat = None
     for ob in exp.all_objects:
         if ob.type == "MESH" and not ob.material_slots and ob.get(CHECKER_PROP) is None:
-            mat = mat or ensure_material(model.entity_name(asset_dir, data))
+            mat = mat or ensure_material(model.material_name(model.entity_name(asset_dir, data), data))
             ob.data.materials.append(mat)
 
 
@@ -607,13 +619,14 @@ def export_maps(scene, out_dir):
             if m is not None and m.library is None and m.name != CHECKER and m not in mats:
                 mats.append(m)
     for m in mats:
+        base = model.material_base(m.name)                   # M_Crate -> T_Crate_BC, MI_Crate
         maps = material_maps(m)
         got = {}
         for key in ("BC", "N", "ORM", "E"):
             img = maps.get(key)
             if img is None:
                 continue
-            p, src = _write_image(img, os.path.join(out_dir, f"T_{m.name}_{key}.png"))
+            p, src = _write_image(img, os.path.join(out_dir, f"T_{base}_{key}.png"))
             got[key] = p
             if src:
                 inputs.append(src)
@@ -621,11 +634,11 @@ def export_maps(scene, out_dir):
             warnings.append(f"Material {m.name} uses no image texture: nothing to send for it.")
             continue
         if "ORM" not in got:
-            got["ORM"] = _pack_orm(maps, os.path.join(out_dir, f"T_{m.name}_ORM.png"))
+            got["ORM"] = _pack_orm(maps, os.path.join(out_dir, f"T_{base}_ORM.png"))
             inputs += [f for f in (_image_file(maps[k]) for k in ("R", "M") if k in maps) if f]
         if "N" not in got:
-            got["N"] = _flat_normal(maps.get("BC"), os.path.join(out_dir, f"T_{m.name}_N.png"))
-        sets[m.name] = got
+            got["N"] = _flat_normal(maps.get("BC"), os.path.join(out_dir, f"T_{base}_N.png"))
+        sets[base] = got
         files += list(got.values())
     return files, sets, sorted(set(inputs)), warnings
 

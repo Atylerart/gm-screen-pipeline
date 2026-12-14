@@ -28,7 +28,7 @@ res = jobs.build_asset_scene({"asset_dir": ad, "out_file": src, "approx_height":
 assert os.path.isfile(src) and res["file"] == src, res
 
 
-crate_entry = bpy.data.collections["Crate"]                    # in the project's asset library from the start
+crate_entry = bpy.data.collections["SM_Crate"]                    # in the project's asset library from the start
 assert crate_entry.asset_data is not None and [c.name for c in crate_entry.children] == ["Blockout"]
 assert "Props" in open(os.path.join(root, "blender_assets.cats.txt"), encoding="utf-8").read()
 
@@ -86,12 +86,12 @@ assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], p
 # Publish swaps the library entry to the finished mesh; the layout's placed copy follows
 from game_art_setup import library  # noqa: E402
 entry, ph = library.update_entry(root, ad, preview=True)
-assert entry.name == "Crate" and not ph and [c.name for c in entry.children] == ["EXPORT_SM_Crate"]
+assert entry.name == "SM_Crate" and not ph and [c.name for c in entry.children] == ["EXPORT_SM_Crate"]
 assert entry.preview is not None
 bpy.ops.wm.save_mainfile()
 bpy.ops.wm.open_mainfile(filepath=lay)
 inst = next(o for o in bpy.data.objects if o.instance_type == "COLLECTION")
-assert inst.instance_collection.name == "Crate", inst.instance_collection
+assert inst.instance_collection.name == "SM_Crate", inst.instance_collection
 assert [c.name for c in inst.instance_collection.children] == ["EXPORT_SM_Crate"]
 assert library.has_entry(ad)                                                 # on disk, in the model file
 assert not any(s.name.startswith("__gms") for s in bpy.data.scenes)
@@ -121,7 +121,7 @@ wood = model.create_asset(root, "Wood", "Material", "STATIC", user="me")        
 bpy.ops.wm.read_homefile(use_empty=True)
 texturing.make_tex_scene(wood)
 bpy.ops.wm.save_as_mainfile(filepath=model.tex_file(wood))
-wmat = next(m for m in bpy.data.materials if m.name == "Wood" and m.library is None)
+wmat = next(m for m in bpy.data.materials if m.name == "M_Wood" and m.library is None)
 wmat.use_nodes = True
 wire_bc(wmat, png(os.path.join(wood, "wood_bc.png")))
 bpy.ops.wm.save_mainfile()
@@ -129,12 +129,12 @@ assert [d for d, _n in texturing.trim_sheets(root)] == [wood]
 
 bpy.ops.wm.open_mainfile(filepath=src)                                       # the model
 common.forget_current()
-low = bpy.data.objects["Crate_low"]
-assert [s.material.name for s in low.material_slots] == ["Crate"]      # saving gave it the asset's material
+low = bpy.data.objects["SM_Crate"]                                    # saving named the only Low mesh
+assert [s.material.name for s in low.material_slots] == ["M_Crate"]    # saving gave it the asset's material
 for ob in bpy.context.view_layer.objects:
     ob.select_set(ob is low)
 assert bpy.ops.gameart.load_trim(trim=wood) == {"FINISHED"}
-assert [s.material.name for s in low.material_slots] == ["Crate", "Wood"]
+assert [s.material.name for s in low.material_slots] == ["M_Crate", "M_Wood"]
 assert texturing.trim_dir_of(low.material_slots[1].material) == wood                 # linked, not copied
 assert bpy.ops.gameart.uv_checker() == {"FINISHED"}
 assert all(s.material.name == texturing.CHECKER for s in low.material_slots)
@@ -142,11 +142,11 @@ assert "1 m blocks" in bpy.data.materials[texturing.CHECKER]["gms_checker_scale"
 bpy.ops.wm.save_mainfile()
 out = apub.export_open_file(ad, "mesh", os.path.join(work, "check_export"))      # the checker is never published
 from game_art_setup.gms_core import ue_paths  # noqa: E402
-assert out["trims"] == {"Wood": ue_paths.asset_ue_dir(root, wood) + "/MI_Wood"}, out["trims"]
-assert out["trims"]["Wood"].endswith("/Materials/Wood/MI_Wood")
+assert out["trims"] == {"M_Wood": ue_paths.asset_ue_dir(root, wood) + "/MI_Wood"}, out["trims"]
+assert out["trims"]["M_Wood"].endswith("/Materials/Wood/MI_Wood")
 assert all(s.material.name == texturing.CHECKER for s in low.material_slots)        # and it comes back after
 assert bpy.ops.gameart.uv_checker() == {"FINISHED"}                                 # off: the materials are back
-assert [s.material.name for s in low.material_slots] == ["Crate", "Wood"]
+assert [s.material.name for s in low.material_slots] == ["M_Crate", "M_Wood"]
 assert texturing.trim_dir_of(low.material_slots[1].material) == wood
 bpy.ops.wm.save_mainfile()
 
@@ -154,21 +154,21 @@ assert bpy.ops.gameart.task_file(task="TEX") == {"FINISHED"}                    
 assert os.path.normcase(bpy.data.filepath) == os.path.normcase(model.tex_file(ad)), bpy.data.filepath
 common.forget_current()
 assert common.current_task() == "TEX"
-tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "Crate_low"]
+tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "SM_Crate"]
 assert tob and tob[0].override_library is not None, texturing.tex_objects(bpy.context.scene)
 slots = tob[0].material_slots
 assert [s.link for s in slots] == ["OBJECT", "DATA"]          # the trim slot keeps the model's link
-assert slots[0].material.library is None and slots[0].material.name == "Crate"       # this file's own material
+assert slots[0].material.library is None and slots[0].material.name == "M_Crate"     # this file's own material
 assert texturing.trim_dir_of(slots[1].material) == wood                              # the trim stays linked
-assert model.entity_data(ad)["tex_slots"]["Crate_low"][1]["material"] == "Wood"
+assert model.entity_data(ad)["tex_slots"]["SM_Crate"][1]["material"] == "M_Wood"
 wire_bc(slots[0].material, png(os.path.join(work, "crate_paint.png"), value=0.25))   # an image made in Blender
 bpy.ops.wm.save_mainfile()
 assert not slots[0].material.use_fake_user                                          # used, so no fake user
 bpy.ops.wm.open_mainfile(filepath=model.tex_file(ad))                               # still assigned after reopening
 common.forget_current()
-tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "Crate_low"]
+tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "SM_Crate"]
 slots = tob[0].material_slots
-assert slots[0].material.name == "Crate" and slots[0].material.library is None and \
+assert slots[0].material.name == "M_Crate" and slots[0].material.library is None and \
     not slots[0].material.use_fake_user and slots[0].material.users == 1, slots[0].material.users
 assert slots[1].material is not None and texturing.trim_dir_of(slots[1].material) == wood, \
     (slots[1].material, [(m.name, m.library) for m in bpy.data.materials])
@@ -180,7 +180,7 @@ assert sorted(os.path.basename(f) for f in t["files"]) == ["T_Crate_BC.png", "T_
     t["files"]
 m = apub.export_open_file(ad, "mesh", tex_out)
 assert not m["validation"]["errors"] and os.path.isfile(m["files"][0]), m
-assert list(m["trims"]) == ["Wood"] and m["inputs"] == [model.asset_file(ad)], m
+assert list(m["trims"]) == ["M_Wood"] and m["inputs"] == [model.asset_file(ad)], m
 r = publish.publish(root, ad, "mesh", "with materials", "me", exporter=lambda *a: m, update_ue=False, log=print)
 assert r["ok"] and publish.status(ad, "mesh") == "current", r
 assert publish.record(ad, "mesh")["source"] == "Crate_Tex.blend"
@@ -193,8 +193,8 @@ assert publish.status(ad, "mesh") == "changed"
 # Painter's "DefaultMaterial" set (a mesh that had no material) goes into the asset's material on its slot
 for mp in ("BC", "N", "ORM"):
     png(os.path.join(model.tex_export_dir(ad), f"T_DefaultMaterial_{mp}.png"))
-assert scene.build_materials_for_asset(ad) == ["Crate"]
-crate_mat = next(m for m in bpy.data.materials if m.name == "Crate" and m.library is None)
+assert scene.build_materials_for_asset(ad) == ["M_Crate"]
+crate_mat = next(m for m in bpy.data.materials if m.name == "M_Crate" and m.library is None)
 assert any(n.bl_idname == "ShaderNodeTexImage" and n.image and "DefaultMaterial_BC" in n.image.filepath
            for n in crate_mat.node_tree.nodes)
 assert not [m for m in bpy.data.materials if m.name == "DefaultMaterial"]
@@ -218,10 +218,10 @@ assert publish.status(hero, "mesh") == "placeholder"
 assert bpy.ops.gameart.task_file(task="RIG") == {"FINISHED"}
 rig = model.rig_file(hero)
 assert os.path.isfile(rig) and os.path.normcase(bpy.data.filepath) == os.path.normcase(rig), bpy.data.filepath
-assert "Hero_body" in bpy.data.objects and "Rig" in bpy.data.collections
-assert [o.name for o in bpy.data.objects if o.type == "MESH"] == ["Hero_body"], list(bpy.data.objects)
+assert "SK_Hero" in bpy.data.objects and "Rig" in bpy.data.collections
+assert [o.name for o in bpy.data.objects if o.type == "MESH"] == ["SK_Hero"], list(bpy.data.objects)
 assert publish.status(hero, "mesh") == "changed"            # the rig file is now the source
-body = bpy.data.objects["Hero_body"]
+body = bpy.data.objects["SK_Hero"]                                  # named by the model file's save
 arm_data = bpy.data.armatures.new("Hero_Skeleton")
 arm = bpy.data.objects.new("Hero_Armature", arm_data)
 bpy.data.collections["Rig"].objects.link(arm)
@@ -235,6 +235,7 @@ vg = body.vertex_groups.new(name="root")
 vg.add([v.index for v in body.data.vertices], 1.0, "REPLACE")
 body.modifiers.new("Armature", "ARMATURE").object = arm
 bpy.ops.wm.save_mainfile()
+assert arm.name == "root"                                           # saving the rig file named the armature
 out = apub.export_open_file(hero, "mesh", publish.export_dir(hero))
 assert not out["validation"]["errors"] and not out["placeholder"], out
 assert [os.path.basename(f) for f in out["files"]] == ["SK_Hero.fbx"], out["files"]
@@ -244,7 +245,7 @@ assert not os.path.exists(os.path.join(publish.export_dir(hero), "SM_Hero.fbx"))
 
 # the model changes: Update Mesh from Model brings it in with the weights, armature and parent
 bpy.ops.wm.open_mainfile(filepath=hero_mdl)
-o = bpy.data.objects["Hero_body"]
+o = bpy.data.objects["SK_Hero"]
 o.scale = (1.0, 1.0, 1.2)
 bpy.ops.object.select_all(action="DESELECT")
 o.select_set(True)
@@ -255,10 +256,10 @@ model_out = apub.export_open_file(hero, "mesh", publish.export_dir(hero))
 assert model_out["validation"]["errors"], "publishing from the model must point to the rig file once it exists"
 bpy.ops.wm.open_mainfile(filepath=rig)
 assert bpy.ops.gameart.update_rig_mesh() == {"FINISHED"}
-body = bpy.data.objects["Hero_body"]
-assert body.parent and body.parent.name == "Hero_Armature" and "root" in body.vertex_groups
+body = bpy.data.objects["SK_Hero"]                                  # named by the model file's save
+assert body.parent and body.parent.name == "root" and "root" in body.vertex_groups
 assert any(m.type == "ARMATURE" for m in body.modifiers)
-assert len([o for o in bpy.data.objects if o.name.startswith("Hero_body")]) == 1
+assert len([o for o in bpy.data.objects if o.name.startswith("SK_Hero")]) == 1
 assert abs(max(v.co.z for v in body.data.vertices) - 1.2) < 1e-3
 
 # 5. environment steps: each has its own file and sublevel; a later step links the earlier ones in as guides
@@ -270,7 +271,7 @@ bpy.ops.wm.open_mainfile(filepath=lay)
 common.forget_current()
 local_colls = lambda: sorted(c.name for c in bpy.data.collections if c.library is None and c.override_library is None)  # noqa: E731
 assert local_colls() == ["Blockout", "Ref"], local_colls()                 # one collection per step file
-assert "Crate" in [o.name for o in bpy.data.collections["Blockout"].objects]   # Link Asset places into it
+assert "SM_Crate" in [o.name for o in bpy.data.collections["Blockout"].objects]   # Link Asset places into it
 blk = add_cube("Harbor_ground", "Blockout", size=10)
 
 # Make Asset from Selection: a blockout piece becomes an asset of this environment, linked back in its place
@@ -297,9 +298,9 @@ assert bpy.ops.gameart.make_asset(asset_name="Crane", category="Prop") == {"FINI
 crane_dir = model.asset_dir_for(root, "Crane", "Prop", env="Harbor")
 assert os.path.isfile(model.asset_file(crane_dir)), crane_dir
 assert model.entity_data(crane_dir)["environment"] == "Harbor"
-inst = bpy.data.objects["Crane"]
+inst = bpy.data.objects["SM_Crane"]                                      # named like its library entry
 assert inst.instance_type == "COLLECTION" and inst.instance_collection.library is not None
-assert inst.instance_collection.name == "Crane"                          # its library entry: the blockout
+assert inst.instance_collection.name == "SM_Crane"                       # its library entry: the blockout
 assert [c.name for c in inst.instance_collection.children] == ["Blockout"]   # ... until it's modelled
 assert (inst.location - __import__("mathutils").Vector((3, 3, 0))).length < 1e-4, inst.location   # bottom centre
 piece = inst.instance_collection.children[0].objects[0]

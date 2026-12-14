@@ -319,7 +319,8 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
         if cat[4]:
             if self.clear_startup and not bpy.data.filepath:
                 clear_startup_objects(context.scene)
-            ref = setup_model_scene(self.asset_name, self.mesh_type)
+            ref = setup_model_scene(self.asset_name, self.mesh_type,
+                                    model.material_name(self.asset_name, model.entity_data(asset_dir)))
             context.scene["gas_ref_height"] = self.approx_height
             scale_ref = add_scale_reference(ref)
             blend = model.asset_file(asset_dir, self.asset_name)

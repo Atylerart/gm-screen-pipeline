@@ -147,6 +147,37 @@ def engine_asset_name(name, mesh_type):
     return ("SK_" if str(mesh_type).upper() == "SKELETAL" else "SM_") + name
 
 
+# Industry naming inside the Blender files (Allar / Epic style), for assets and environments made from 2.0's naming
+# on: materials M_<Asset>[_<Part>], mesh objects SM_<Asset> / SM_<Asset>_high, the library entry SM_ / SK_<Asset>,
+# levels L_<Env>. Older ones keep the names they were made with. Unreal names drop M_ (MI_<Asset>, T_<Asset>_BC).
+NAMING = "ue"
+MATERIAL_PREFIX = "M_"
+
+
+def prefixed(data):
+    """True for an entity made with the industry naming (asset.json / environment.json "naming")."""
+    return (data or {}).get("naming") == NAMING
+
+
+def material_name(base, data=None):
+    """The Blender material for an asset (or one of its parts: base "Crate_Metal")."""
+    if prefixed(data) and not base.startswith(MATERIAL_PREFIX):
+        return MATERIAL_PREFIX + base
+    return base
+
+
+def material_base(name):
+    """A material's name without M_: its texture set and Unreal name (MI_<base>, T_<base>_BC)."""
+    return name[len(MATERIAL_PREFIX):] if name.startswith(MATERIAL_PREFIX) and len(name) > 2 else name
+
+
+def library_entry_name(asset_dir, data=None):
+    """The collection that is the asset in Blender's asset library (in its model file)."""
+    data = data if data is not None else entity_data(asset_dir)
+    name = entity_name(asset_dir, data)
+    return engine_asset_name(name, data.get("mesh_type", "static")) if prefixed(data) else name
+
+
 def tasks_for(cat_id, mesh_type, sculpt=None):
     """The asset type's tasks in pipeline order. Skeletal meshes get Rigging and Animation; sculpt=True / False
     adds / removes Sculpting (default: characters sculpt)."""
@@ -506,6 +537,7 @@ def new_asset_json(name, cat_id, mesh_type, env="", tex_size=2048, user=None, de
         "engine_name": engine_asset_name(name, mesh_type) if category(cat_id)[4] else "",
         "texture_size": int(tex_size), "texel_density_target": TEXEL_DENSITY_TARGET,
         "description": description, "tags": [], "created": t, "created_by": user or os_user(), "updated": t,
+        "naming": NAMING,
         "tasks": {k: new_task_entry(assignee=assignee) for k in tasks_for(cat_id, mesh_type)},
         "exports": {},
     }
@@ -515,7 +547,7 @@ def new_env_json(name, user=None, description="", assignee=""):
     t = now_iso()
     return {
         "schema": SCHEMA_VERSION, "type": "environment", "name": name, "description": description,
-        "created": t, "created_by": user or os_user(), "updated": t,
+        "created": t, "created_by": user or os_user(), "updated": t, "naming": NAMING,
         "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_TASK_IDS},
     }
 

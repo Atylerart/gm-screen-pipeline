@@ -35,7 +35,8 @@ def build_asset_scene(cmd):
     asset_dir, out = cmd["asset_dir"], cmd["out_file"]
     data = model.entity_data(asset_dir)
     clear_startup_objects(bpy.context.scene)
-    ref = setup_model_scene(model.entity_name(asset_dir, data), data.get("mesh_type", "static").upper())
+    name = model.entity_name(asset_dir, data)
+    ref = setup_model_scene(name, data.get("mesh_type", "static").upper(), model.material_name(name, data))
     h = float(cmd.get("approx_height", 1.0))
     bpy.context.scene["gas_ref_height"] = h
     scale_ref = add_scale_reference(ref)

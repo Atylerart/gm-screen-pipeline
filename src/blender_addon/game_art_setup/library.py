@@ -1,7 +1,7 @@
 """The project's Blender asset library is the project folder itself, which mirrors Unreal's Content folder.
 
 Each mesh asset's model file (<Asset>.blend) holds its library entry: a collection named after the asset (not in any
-scene) that holds the Blockout while Unreal has the placeholder, and the EXPORT_ collection once the finished mesh
+scene; SM_<Asset> / SK_<Asset>, or the bare name for older assets) that holds the Blockout while Unreal has the placeholder, and the EXPORT_ collection once the finished mesh
 is published. Layouts link that collection (from the Asset Browser or Link Asset), so placed copies follow the
 publish. The entry's catalog is the asset's folder (Props/Furniture/Crate), the same path as in Unreal.
 
@@ -95,7 +95,7 @@ def is_mesh_asset(asset_dir, data=None):
 
 
 def entry_name(asset_dir, data=None):
-    return model.entity_name(asset_dir, data)
+    return model.library_entry_name(asset_dir, data)
 
 
 def _local(name):
