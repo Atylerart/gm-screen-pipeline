@@ -53,9 +53,8 @@ def test_character_and_material_folders(proj):
     assert hero == os.path.join(root, "Characters", "Hero")
     assert os.path.isdir(os.path.join(hero, "Animations"))
     assert model.anim_file(hero) == os.path.join(hero, "Animations", "Hero_Anim.blend")
-    assert model.file_tasks(model.asset_file(hero))[1] == ["MDL", "RIG"]
-    model.set_task(hero, "MDL", status="approved")
-    assert model.task_of_path(model.asset_file(hero)) == (hero, "RIG")   # Modeling done: the file is Rigging now
+    assert model.file_tasks(model.asset_file(hero))[1] == ["MDL"]             # the rig is never in the model file
+    assert model.task_of_path(model.rig_file(hero)) == (hero, "RIG")
     mat = model.create_asset(root, "MetalPainted", "Material", "STATIC")
     assert mat == os.path.join(root, "Materials", "MetalPainted")
     with pytest.raises(ValueError):
@@ -265,3 +264,37 @@ def test_levelsync_axes_units_and_round_trip():
 def test_levelsync_merge():
     c = ls.merge({"items": {}}, {"items": {"a": {"name": "Rock"}}}, {"items": {}})
     assert len(c) == 1 and c[0]["op"] == "add" and c[0]["to"] == "ue" and not c[0]["conflict"]
+
+
+def test_character_rig_is_its_own_file(proj):
+    """A skeletal asset's rig never lives in the model file; the mesh publishes from the rig file once it exists,
+    and before that the model goes to Unreal as a static SM_ placeholder."""
+    root = proj["root"]
+    hero = model.create_asset(root, "Hero", "Character", "SKELETAL")
+    mdl, rig = model.asset_file(hero), model.rig_file(hero)
+    assert rig == os.path.join(hero, "Hero_Rig.blend")
+    assert model.work_file(hero, "MDL") == mdl and model.work_file(hero, "RIG") == rig
+    assert model.file_tasks(mdl)[1] == ["MDL"] and model.file_tasks(rig)[1] == ["RIG"]
+    open(mdl, "wb").write(b"model")
+    assert publish.source_file(hero, "mesh") == mdl
+    os.makedirs(publish.export_dir(hero), exist_ok=True)
+    fbx = os.path.join(publish.export_dir(hero), "SM_Hero.fbx")
+    open(fbx, "wb").write(b"fbx")
+    r = publish.publish(root, hero, "mesh", exporter=lambda *a: {"files": [fbx], "validation": {"errors": []},
+                                                                 "source": mdl, "placeholder": True},
+                        update_ue=False, log=lambda *_: None)
+    assert r["ok"] and publish.status(hero, "mesh") == "placeholder"
+    p = publish.import_params(root, hero, "mesh")
+    assert p["mesh_type"] == "static" and p["engine_name"] == "SM_Hero" and p["placeholder"]
+    open(rig, "wb").write(b"rig")                    # the rig file exists now: the published model is out of date
+    assert publish.source_file(hero, "mesh") == rig and publish.status(hero, "mesh") == "changed"
+    sk = os.path.join(publish.export_dir(hero), "SK_Hero.fbx")
+    open(sk, "wb").write(b"sk")
+    publish.publish(root, hero, "mesh", exporter=lambda *a: {"files": [sk], "validation": {"errors": []},
+                                                             "source": rig}, update_ue=False, log=lambda *_: None)
+    assert publish.status(hero, "mesh") == "current" and not os.path.exists(fbx)
+    p = publish.import_params(root, hero, "mesh")
+    assert p["mesh_type"].lower() == "skeletal" and p["engine_name"] == "SK_Hero"
+    t = os.path.getmtime(rig)
+    os.utime(mdl, (t + 10, t + 10))
+    assert publish.model_newer_than_rig(hero) and "Update Mesh from Model" in publish.status_tip(hero, "mesh")

@@ -79,6 +79,67 @@ assert not r["placeholder"], r
 assert publish.status(ad, "mesh") == "current"
 assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], publish.record(ad, "mesh")
 
+# 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_
+hero = model.create_asset(root, "Hero", "Character", "SKELETAL", user="me")
+hero_mdl = model.asset_file(hero)
+bpy.ops.wm.read_homefile()                        # GM's Screen makes it in a fresh Blender
+jobs.build_asset_scene({"asset_dir": hero, "out_file": hero_mdl, "approx_height": 1.8})
+assert "Rig" not in bpy.data.collections, "the model file must not hold a rig"
+add_cube("Hero_body", common.COLL_LOW)
+bpy.ops.wm.save_mainfile()
+assert apub.will_be_placeholder()
+out = apub.export_open_file(hero, "mesh", publish.export_dir(hero))
+assert not out["validation"]["errors"] and out["placeholder"], out
+assert [os.path.basename(f) for f in out["files"]] == ["SM_Hero.fbx"], out["files"]
+publish.publish(root, hero, "mesh", "", "me", exporter=lambda *a: out, update_ue=False, log=print)
+assert publish.status(hero, "mesh") == "placeholder"
+
+assert bpy.ops.gameart.task_file(task="RIG") == {"FINISHED"}
+rig = model.rig_file(hero)
+assert os.path.isfile(rig) and os.path.normcase(bpy.data.filepath) == os.path.normcase(rig), bpy.data.filepath
+assert "Hero_body" in bpy.data.objects and "Rig" in bpy.data.collections
+assert [o.name for o in bpy.data.objects if o.type == "MESH"] == ["Hero_body"], list(bpy.data.objects)
+assert publish.status(hero, "mesh") == "changed"            # the rig file is now the source
+body = bpy.data.objects["Hero_body"]
+arm_data = bpy.data.armatures.new("Hero_Skeleton")
+arm = bpy.data.objects.new("Hero_Armature", arm_data)
+bpy.data.collections["Rig"].objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode="EDIT")
+b = arm_data.edit_bones.new("root")
+b.head, b.tail = (0, 0, 0), (0, 0, 1)
+bpy.ops.object.mode_set(mode="OBJECT")
+body.parent = arm
+vg = body.vertex_groups.new(name="root")
+vg.add([v.index for v in body.data.vertices], 1.0, "REPLACE")
+body.modifiers.new("Armature", "ARMATURE").object = arm
+bpy.ops.wm.save_mainfile()
+out = apub.export_open_file(hero, "mesh", publish.export_dir(hero))
+assert not out["validation"]["errors"] and not out["placeholder"], out
+assert [os.path.basename(f) for f in out["files"]] == ["SK_Hero.fbx"], out["files"]
+publish.publish(root, hero, "mesh", "", "me", exporter=lambda *a: out, update_ue=False, log=print)
+assert publish.status(hero, "mesh") == "current"
+assert not os.path.exists(os.path.join(publish.export_dir(hero), "SM_Hero.fbx"))
+
+# the model changes: Update Mesh from Model brings it in with the weights, armature and parent
+bpy.ops.wm.open_mainfile(filepath=hero_mdl)
+o = bpy.data.objects["Hero_body"]
+o.scale = (1.0, 1.0, 1.2)
+bpy.ops.object.select_all(action="DESELECT")
+o.select_set(True)
+bpy.context.view_layer.objects.active = o
+bpy.ops.object.transform_apply(scale=True)
+bpy.ops.wm.save_mainfile()
+model_out = apub.export_open_file(hero, "mesh", publish.export_dir(hero))
+assert model_out["validation"]["errors"], "publishing from the model must point to the rig file once it exists"
+bpy.ops.wm.open_mainfile(filepath=rig)
+assert bpy.ops.gameart.update_rig_mesh() == {"FINISHED"}
+body = bpy.data.objects["Hero_body"]
+assert body.parent and body.parent.name == "Hero_Armature" and "root" in body.vertex_groups
+assert any(m.type == "ARMATURE" for m in body.modifiers)
+assert len([o for o in bpy.data.objects if o.name.startswith("Hero_body")]) == 1
+assert abs(max(v.co.z for v in body.data.vertices) - 1.2) < 1e-3
+
 # every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)
 import re  # noqa: E402
 from game_art_setup import panels  # noqa: E402

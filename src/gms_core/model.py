@@ -222,20 +222,19 @@ def find_env_dir(path):
 
 
 def file_tasks(path):
-    """(entity_dir, [tasks]) a work file serves: <Asset>.blend -> MDL (+ RIG), <Asset>.spp -> TEX, the animation file
+    """(entity_dir, [tasks]) a work file serves: <Asset>.blend -> MDL, <Asset>_Rig.blend -> RIG, <Asset>.spp -> TEX, the animation file
     -> ANIM, <Env>.blend -> BLOCKOUT, LAYOUT. ("", []) for anything else (Export, .local, other files)."""
     ed = find_entity_dir(path)
     if not ed:
         return "", []
-    data = entity_data(ed)
     kind = entity_kind(ed)
     p = os.path.normcase(os.path.normpath(path))
     if kind == "environment":
         return (ed, list(ENV_BLENDER_TASKS)) if p == os.path.normcase(env_file(ed)) else (ed, [])
-    tasks = list((data.get("tasks") or {}).keys()) or tasks_for(data.get("category", "Prop"),
-                                                                data.get("mesh_type", "static"))
     if p == os.path.normcase(asset_file(ed)):
-        return ed, [t for t in ("MDL", "RIG") if t in tasks] or ["MDL"]
+        return ed, ["MDL"]
+    if p == os.path.normcase(rig_file(ed)):
+        return ed, ["RIG"]
     if p == os.path.normcase(painter_project(ed)):
         return ed, ["TEX"]
     if p == os.path.normcase(anim_file(ed)):
@@ -321,9 +320,19 @@ def bake_dir(asset_dir):
 
 
 def asset_file(asset_dir, name=None):
-    """<Asset>.blend: Modeling and Rigging."""
+    """<Asset>.blend: Modeling only (the rig is never in this file)."""
     name = name or entity_name(asset_dir)
     return os.path.join(asset_dir, layout.for_path(asset_dir).asset_file(name) + ".blend")
+
+
+def rig_file(asset_dir, name=None):
+    """<Asset>_Rig.blend: Rigging of a skeletal asset (armature + the skinned copy of the model's Low mesh)."""
+    name = name or entity_name(asset_dir)
+    return os.path.join(asset_dir, layout.for_path(asset_dir).rig_file(name) + ".blend")
+
+
+def is_skeletal(data):
+    return str((data or {}).get("mesh_type", "static")).upper() == "SKELETAL"
 
 
 def anim_file(asset_dir, name=None):
@@ -352,7 +361,9 @@ def work_file(entity_dir, task):
         return painter_project(entity_dir)
     if task == "ANIM":
         return anim_file(entity_dir)
-    if task in ("MDL", "RIG"):
+    if task == "RIG":
+        return rig_file(entity_dir)
+    if task == "MDL":
         return asset_file(entity_dir)
     return ""
 

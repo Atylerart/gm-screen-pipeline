@@ -7,7 +7,7 @@ from bpy.props import EnumProperty, StringProperty
 from . import publish as pub
 from . import server
 from .common import VIEW_TRANSFORMS, current_entity, current_task, task_info
-from .gms_core import model
+from .gms_core import model, publish
 
 # publish dots (grey / blue / green / orange, as in GM's Screen)
 STATE_ICON = {"none": "STRIP_COLOR_09", "placeholder": "STRIP_COLOR_05", "current": "STRIP_COLOR_04",
@@ -93,9 +93,18 @@ def draw_asset(layout, context, asset_dir, data, task):
             sub.operator("gameart.send_to_painter", text="Painter", icon="BRUSH_DATA")
         elif t not in here:
             exists = bool(model.existing_work_file(asset_dir, t))
-            sub.enabled = exists or bool(model.existing_work_file(asset_dir, "MDL"))
+            needs = "RIG" if t == "ANIM" else "MDL"        # the rig file starts from the model, animation from the rig
+            sub.enabled = exists or bool(model.existing_work_file(asset_dir, needs))
             sub.operator("gameart.task_file", text="Open" if exists else "Create",
                          icon="FILE_FOLDER" if exists else "FILE_NEW").task = t
+    if "RIG" in here:
+        b = layout.box()
+        b.label(text="Rig", icon="ARMATURE_DATA")
+        if publish.model_newer_than_rig(asset_dir, data):
+            b.label(text="The model file is newer than this rig", icon="ERROR")
+        else:
+            b.label(text="Model changed? Bring the new Low mesh in:")
+        b.operator("gameart.update_rig_mesh", icon="FILE_REFRESH")
     if model.category(data.get("category", ""))[4] and "MDL" in here:
         scene = context.scene
         b = layout.box()

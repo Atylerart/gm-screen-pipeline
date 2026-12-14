@@ -446,8 +446,10 @@ def destination(root, r, f, used):
     work = ""
     if r["kind"] == "environment" and ext == ".blend":
         work = os.path.join(d, f"{lay.env_file(r['name'])}.blend")
-    elif r["kind"] == "asset" and ext == ".blend" and task in ("MDL", "RIG"):
+    elif r["kind"] == "asset" and ext == ".blend" and task == "MDL":
         work = os.path.join(d, f"{lay.asset_file(r['name'])}.blend")
+    elif r["kind"] == "asset" and ext == ".blend" and task == "RIG":
+        work = os.path.join(d, f"{lay.rig_file(r['name'])}.blend")
     elif r["kind"] == "asset" and ext == ".blend" and task == "ANIM":
         work = os.path.join(folder, f"{lay.anim_file(r['name'])}.blend")
     elif r["kind"] == "asset" and ext == ".spp" and not sub:

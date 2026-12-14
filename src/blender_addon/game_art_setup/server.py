@@ -15,7 +15,7 @@ from .common import (COLL_LOW, LOW_SUFFIX, log, notify, props_dialog, root_layer
                      same_file, set_task, update_entity, win_ctx)
 from .gms_core import apps, layout, model, ue_paths, unreal
 from .gms_core.util import now_iso, os_user, read_json
-from .scene import clear_startup_objects, export_collection_name, setup_model_scene
+from .scene import clear_startup_objects, ensure_collection, export_collection_name, setup_model_scene
 
 _server = None
 _after_load = []      # functions to run once the file being opened has loaded
@@ -151,15 +151,17 @@ def open_asset(cmd):
     target = model.existing_work_file(asset_dir, task)
     if target:
         return open_file(target, lambda: post_open(cmd))
-    src = model.existing_work_file(asset_dir, "MDL")         # <Asset>.blend (Modeling and Rigging)
+    # a missing Rigging file is made from the model, a missing Animation file from the rig
+    src = model.existing_work_file(asset_dir, "RIG" if task == "ANIM" else "MDL")
     if not src:
-        raise RuntimeError(f"{os.path.basename(asset_dir)} has no Blender file yet")
-    if task != "ANIM":
+        need = model.rig_file(asset_dir) if task == "ANIM" else model.asset_file(asset_dir)
+        raise RuntimeError(f"{os.path.basename(asset_dir)} has no {os.path.basename(need)} yet")
+    if task not in ("RIG", "ANIM"):
         return open_file(src, lambda: post_open(cmd))
 
     def make():
         after_load(lambda: post_open(cmd))
-        run_op("gameart.task_file", task="ANIM")
+        run_op("gameart.task_file", task=task)
     open_file(src, make)
 
 
@@ -352,7 +354,7 @@ def adopt(c, name, cat_id, env, save_current=True):
     if save_current and bpy.data.is_dirty and bpy.data.filepath:
         bpy.ops.wm.save_mainfile()
     job = {"asset_dir": asset_dir, "name": name, "mesh_type": mesh_type, "fbx": c["fbx"],
-           "mdl": model.asset_file(asset_dir, name), "then": c.get("then", "MDL"),
+           "mdl": model.asset_file(asset_dir, name), "rig": model.rig_file(asset_dir, name), "then": c.get("then", "MDL"),
            "anims": c.get("anims", []), "root": root}
     os.makedirs(os.path.dirname(job["mdl"]), exist_ok=True)
     after_load(lambda: _finish_adopt(job))
@@ -405,10 +407,29 @@ def _finish_adopt(job):
         (low if o.type == "MESH" and low is not None else exp).objects.link(o)
         if o.type == "MESH" and not o.name.endswith(LOW_SUFFIX) and not re.match(r"^U(CX|BX|SP|CP)_", o.name):
             o.name = re.sub(r"[^A-Za-z0-9_]", "_", o.name) + LOW_SUFFIX
+    if mesh_type == "SKELETAL":
+        # the imported armature and skinned mesh are the rig file; the model file keeps the mesh only
+        rig_coll = ensure_collection("Rig", exp)
+        for o in objs:
+            if o.type == "ARMATURE":
+                for col in list(o.users_collection):
+                    col.objects.unlink(o)
+                rig_coll.objects.link(o)
+        bpy.ops.wm.save_as_mainfile(filepath=job["rig"], check_existing=False)
+        set_task(job["asset_dir"], "RIG", "wip", job["rig"])
+        for o in [o for o in objs if o.type == "MESH"]:
+            mw = o.matrix_world.copy()
+            for m in [m for m in o.modifiers if m.type == "ARMATURE"]:
+                o.modifiers.remove(m)
+            o.parent = None
+            o.matrix_world = mw
+            o.vertex_groups.clear()
+        for o in [o for o in objs if o.type != "MESH"]:
+            bpy.data.objects.remove(o)
+        if rig_coll.name in bpy.data.collections:
+            bpy.data.collections.remove(rig_coll)
     bpy.ops.wm.save_as_mainfile(filepath=job["mdl"], check_existing=False)
     set_task(job["asset_dir"], "MDL", "wip", job["mdl"])
-    if mesh_type == "SKELETAL":
-        set_task(job["asset_dir"], "RIG", "wip", job["mdl"])
     log(f"Adopted {name}: {job['mdl']}")
     then = job.get("then", "MDL")
     if then == "painter":

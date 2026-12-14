@@ -28,7 +28,8 @@ Project root/
   Ref/  Documents/  Story/                                          project-wide folders (made when first used)
   Characters/<Asset>/  Props/<Category>/<Asset>/  Materials/<Asset>/
       asset.json                tasks, statuses, assignees, and the last publish of each part (mesh, textures, anims)
-      <Asset>.blend             Modeling and Rigging (collections Blockout, High, EXPORT_SM_<Asset>/Low, Collision)
+      <Asset>.blend             Modeling only (collections Blockout, High, EXPORT_SM_<Asset>/Low, Collision)
+      <Asset>_Rig.blend         Rigging (skeletal assets): armature + a skinned copy of the model's Low mesh
       <Asset>.spp               Texturing
       Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
       Ref/                      reference images
@@ -146,6 +147,10 @@ There is one Publish button per part of an asset: **mesh** (Modeling / Rigging t
    - then `update_unreal()`: `import_params()` picks the files in `Export/`, `unreal.import_asset()` sends
      `ue_import.py` to the open editor (or the command-line editor), which reimports into the same Unreal path, so
      every level that placed the placeholder now shows the final mesh.
+   - Characters: before `<Asset>_Rig.blend` exists, the model file publishes a static `SM_<Asset>` placeholder;
+     after, the rig file publishes `SK_<Asset>` with its skeleton (Unreal can't swap static for skeletal in place, so
+     what used the placeholder is repointed by hand). Update Mesh from Model brings later model changes into the rig
+     file with the skin weights.
 
 **In GM's Screen** (task row > Publish), `ui/actions.py publish_task()` runs the same `publish_task()` in a
 background job, without an exporter: `publish.export_in_blender()` runs the add-on's `publish_export` job in

@@ -15,7 +15,8 @@ from .gms_core import layout, model, project
 from .gms_core.util import detached_kwargs, rel
 from .scene import (add_scale_reference, clear_startup_objects, ensure_collection,
                     export_collection_name, load_reference_images, set_units,
-                    set_view_transform, setup_env_scene, setup_model_scene)
+                    set_view_transform, setup_env_scene, setup_model_scene, setup_rig_scene,
+                    append_model_meshes, find_export_collection)
 
 CHUNK = 4 * 1024 * 1024
 REF_EXT = model.IMAGE_EXT + (".pur",)
@@ -441,8 +442,6 @@ class GAS_OT_confirm_asset(bpy.types.Operator):
             blend = model.asset_file(asset_dir, self.asset_name)
             bpy.ops.wm.save_as_mainfile(filepath=blend, check_existing=False)
             set_task(asset_dir, "MDL", "wip", blend)
-            if self.mesh_type == "SKELETAL":
-                set_task(asset_dir, "RIG", None, blend)
             self.report({"INFO"}, f"Saved {os.path.basename(blend)} (scale reference: {scale_ref})")
         else:
             self.report({"INFO"}, f"Created the {cat[1]} asset {self.asset_name}")
@@ -531,9 +530,9 @@ def _save_open_file():
 
 
 class GAS_OT_task_file(bpy.types.Operator):
-    """Open this task's work file, or make it if it doesn't exist yet (Modeling and Rigging share <Asset>.blend;
-    the Animation file links the rig from it; an environment's Blockout and Layout share <Env>.blend). Saves the
-    open file first"""
+    """Open this task's work file, or make it if it doesn't exist yet (Rigging: <Asset>_Rig.blend with a copy of the
+    model's Low mesh; Animation: links the rig from the rig file; an environment's Blockout and Layout share
+    <Env>.blend). Saves the open file first"""
     bl_idname = "gameart.task_file"
     bl_label = "Open Task File"
 
@@ -560,10 +559,18 @@ class GAS_OT_task_file(bpy.types.Operator):
         if model.entity_kind(entity_dir) == "environment":
             _pending.update(what="ENV", task=self.task, name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
+        elif self.task == "RIG":
+            mdl = model.existing_work_file(entity_dir, "MDL")
+            if not mdl:
+                self.report({"ERROR"}, f"Make {os.path.basename(model.asset_file(entity_dir))} first: the rig file "
+                                       "starts from its Low mesh")
+                return {"CANCELLED"}
+            _pending.update(what="RIG", name=name, entity_dir=entity_dir, mdl=mdl, target=target)
+            bpy.ops.wm.read_homefile(use_empty=True)
         elif self.task == "ANIM":
-            rig = model.existing_work_file(entity_dir, "MDL")
+            rig = model.existing_work_file(entity_dir, "RIG")
             if not rig:
-                self.report({"ERROR"}, f"Make {os.path.basename(model.asset_file(entity_dir))} first: animation "
+                self.report({"ERROR"}, f"Make {os.path.basename(model.rig_file(entity_dir))} first: animation "
                                        "links the rig from it")
                 return {"CANCELLED"}
             _pending.update(what="ANIM", name=name, entity_dir=entity_dir, rig=rig, target=target)
@@ -582,7 +589,7 @@ def on_load_post(*_args):
     if not job:
         return
     try:
-        {"ANIM": _finish_anim, "ENV": _finish_env}[job["what"]](job)
+        {"ANIM": _finish_anim, "ENV": _finish_env, "RIG": _finish_rig}[job["what"]](job)
     except Exception as e:  # noqa: BLE001  (the file is open either way)
         log(f"Setting up the new file failed: {e}")
     forget_current()
@@ -593,6 +600,79 @@ def _finish_env(job):
     setup_env_scene(bpy.context, job["name"])
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], job["task"], "wip", job["target"])
+
+
+def _finish_rig(job):
+    copied = setup_rig_scene(job["name"], job["mdl"])
+    ensure_collection(COLL_REF).hide_render = True
+    bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
+    set_task(job["entity_dir"], "RIG", "wip", job["target"])
+    log(f"{os.path.basename(job['target'])}: copied {len(copied)} mesh(es) from the model. Add the armature to the "
+        "Rig collection.")
+
+
+class GAS_OT_update_rig_mesh(bpy.types.Operator):
+    """Bring the model's current Low mesh into this rig file: each new mesh gets the skin weights, armature and
+    parent of the old mesh with the same name (closest surface), then the old mesh is removed. Saves first"""
+    bl_idname = "gameart.update_rig_mesh"
+    bl_label = "Update Mesh from Model"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(bpy.data.filepath) and model.file_tasks(bpy.data.filepath)[1] == ["RIG"]
+
+    def execute(self, context):
+        asset_dir = model.find_entity_dir(bpy.data.filepath)
+        mdl = model.existing_work_file(asset_dir, "MDL")
+        exp = find_export_collection()
+        low = exp and next((c for c in exp.children_recursive if c.name.split(".")[0] == COLL_LOW), None)
+        if not mdl or low is None:
+            self.report({"ERROR"}, "Needs the model file and this file's Low collection")
+            return {"CANCELLED"}
+        _save_open_file()
+        old = {o.name: o for o in low.objects if o.type == "MESH"}
+        new = append_model_meshes(mdl, low)
+        done, added = 0, 0
+        for o in new:
+            base = o.name.rsplit(".", 1)[0] if o.name not in old and "." in o.name else o.name
+            src = old.get(base)
+            if src is None:
+                added += 1
+                continue
+            transfer_skin(src, o)
+            bpy.data.objects.remove(src)
+            o.name = base
+            done += 1
+        msg = f"Updated {done} mesh(es) from the model" + (f"; {added} new mesh(es) need skinning" if added else "")
+        gone = [n for n in old if n not in {o.name for o in new}]
+        if gone:
+            msg += f"; kept {len(gone)} mesh(es) the model no longer has: {', '.join(gone[:4])}"
+        self.report({"INFO"}, msg)
+        return {"FINISHED"}
+
+
+def transfer_skin(src, dst):
+    """Give dst the skin weights (nearest surface), armature modifier and parent of src."""
+    dst.parent = src.parent
+    dst.matrix_parent_inverse = src.matrix_parent_inverse.copy()
+    for g in src.vertex_groups:
+        if g.name not in dst.vertex_groups:
+            dst.vertex_groups.new(name=g.name)
+    dt = dst.modifiers.new("GMS_Weights", "DATA_TRANSFER")
+    dt.object = src
+    dt.use_vert_data = True
+    dt.data_types_verts = {"VGROUP_WEIGHTS"}
+    dt.vert_mapping = "POLYINTERP_NEAREST"
+    dt.layers_vgroup_select_src = "ALL"
+    dt.layers_vgroup_select_dst = "NAME"
+    with bpy.context.temp_override(object=dst, active_object=dst):
+        bpy.ops.object.modifier_apply(modifier=dt.name)
+    for m in src.modifiers:
+        if m.type == "ARMATURE":
+            am = dst.modifiers.new(m.name, "ARMATURE")
+            am.object = m.object
+            am.use_vertex_groups = True
 
 
 def _finish_anim(job):
@@ -748,7 +828,7 @@ class GAS_OT_set_status(bpy.types.Operator):
 
 
 classes = (GAS_OT_copy_progress, GAS_OT_start, GAS_OT_no_project, GAS_OT_project_folder, GAS_OT_begin,
-           GAS_OT_new_asset, GAS_OT_confirm_asset, GAS_OT_new_env, GAS_OT_task_file,
+           GAS_OT_new_asset, GAS_OT_confirm_asset, GAS_OT_new_env, GAS_OT_task_file, GAS_OT_update_rig_mesh,
            GAS_OT_link_asset, GAS_OT_reload_refs, GAS_OT_set_status)
 
 

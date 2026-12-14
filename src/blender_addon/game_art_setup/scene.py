@@ -204,8 +204,6 @@ def setup_model_scene(name, mesh_type):
         scene.collection.children.link(exp)
     ensure_collection(COLL_LOW, exp)
     ensure_collection(COLL_COLLISION, exp)
-    if str(mesh_type).upper() == "SKELETAL":
-        ensure_collection("Rig", exp)
     ref.hide_render = True
     high.hide_render = True
     for coll in (ref, high):
@@ -216,6 +214,39 @@ def setup_model_scene(name, mesh_type):
     ensure_material(name)
     scene["gas_asset"] = name
     return ref
+
+
+def setup_rig_scene(name, model_file):
+    """<Asset>_Rig.blend: EXPORT_SK_<Asset> with Low (a copy of the model's Low meshes) and Rig (for the armature),
+    the SK_ exporter, units and look. The model file itself never holds the rig. Returns the copied meshes."""
+    scene = bpy.context.scene
+    set_units(scene)
+    set_view_transform(scene)
+    exp = ensure_collection(export_collection_name(name, "SKELETAL"))
+    low = ensure_collection(COLL_LOW, exp)
+    ensure_collection("Rig", exp)
+    configure_exporter(exp, model.engine_asset_name(name, "SKELETAL"))
+    copied = append_model_meshes(model_file, low)
+    scene["gas_asset"] = name
+    return copied
+
+
+def append_model_meshes(model_file, into):
+    """Copy (append) the model file's Low meshes into a collection; returns the new objects."""
+    with bpy.data.libraries.load(model_file, link=False) as (data_from, data_to):
+        data_to.collections = [COLL_LOW] if COLL_LOW in data_from.collections else []
+    got = []
+    for c in data_to.collections:
+        if c is None:
+            continue
+        for o in list(c.all_objects):
+            if o.type == "MESH":
+                for uc in list(o.users_collection):
+                    uc.objects.unlink(o)
+                into.objects.link(o)
+                got.append(o)
+        bpy.data.collections.remove(c)
+    return got
 
 
 def view_of(filename):

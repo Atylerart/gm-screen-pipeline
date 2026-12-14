@@ -155,21 +155,29 @@ class Actions:
         if not self.need_app("blender_exe"):
             return
         out = pc.work_file(e.dir, task)
-        if task in ("MDL", "RIG"):
+        if task == "MDL":
             if QMessageBox.question(self, "No Blender file yet",
                                     f"Create {os.path.basename(out)} (Blockout, High, Low and Collision collections, "
                                     "the Unreal exporter, a scale reference and your reference images) and open it "
                                     "in Blender?") == QMessageBox.Yes:
                 self.build_scene(e)
             return
-        src = e.work_file("MDL")
-        if not src:
-            self.warn(f"{e.name} has no Blender file yet. Create {os.path.basename(pc.asset_file(e.dir))} first: the "
-                      "animation file links the rig from it.")
-            return
-        if QMessageBox.question(self, "No Animation file yet",
-                                f"Create {os.path.basename(out)} with the rig linked from {os.path.basename(src)}, "
-                                "and open it in Blender?") != QMessageBox.Yes:
+        if task == "RIG":
+            src = e.work_file("MDL")
+            if not src:
+                self.warn(f"{e.name} has no Blender file yet. Create {os.path.basename(pc.asset_file(e.dir))} first: "
+                          "the rig file starts from its Low mesh.")
+                return
+            ask = (f"Create {os.path.basename(out)} with a copy of the Low mesh from {os.path.basename(src)} (the "
+                   "model file stays rig-free), and open it in Blender?")
+        else:
+            src = e.work_file("RIG")
+            if not src:
+                self.warn(f"{e.name} has no rig yet. Create {os.path.basename(pc.rig_file(e.dir))} first (Rigging): "
+                          "the animation file links the rig from it.")
+                return
+            ask = f"Create {os.path.basename(out)} with the rig linked from {os.path.basename(src)}, and open it in Blender?"
+        if QMessageBox.question(self, f"No {e.task_label(task)} file yet", ask) != QMessageBox.Yes:
             return
         try:
             how = apps.blender_do({"op": "open_asset", "root": self.project.root, "asset_dir": e.dir, "task": task,

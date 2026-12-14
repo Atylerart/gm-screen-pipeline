@@ -3,7 +3,9 @@ then hand it to gms_core.publish (record, activity, Unreal import) in a worker t
 
 <Asset>.blend publishes the mesh: the EXPORT_ collection's Low meshes, or, while Low is still empty, the Blockout
 collection as a placeholder under the same name (Unreal gets SM_<Asset> right away; the finished mesh later
-reimports over it, so level placements keep working). Animations/<Asset>_Anim.blend publishes one FBX per action.
+reimports over it, so level placements keep working). Skeletal assets: <Asset>.blend (model only) publishes a
+static SM_<Asset> placeholder until the rig file has been published; <Asset>_Rig.blend publishes SK_<Asset> with its
+skeleton. Animations/<Asset>_Anim.blend publishes one FBX per action.
 <Env>.blend has no Publish: its level is synced with Unreal (Sync Level)."""
 import os
 
@@ -46,8 +48,15 @@ def blockout_meshes():
     return _meshes(bpy.data.collections.get(COLL_BLOCKOUT))
 
 
+def _is_model_file(asset_dir):
+    return bool(bpy.data.filepath) and model.file_tasks(bpy.data.filepath)[1] == ["MDL"]
+
+
 def will_be_placeholder():
-    """True when Publish would send the blockout (Low is empty, Blockout has meshes)."""
+    """True when Publish would send a placeholder: the blockout (Low empty), or a character's model before its rig."""
+    asset_dir, _data = current_entity()
+    if asset_dir and _is_model_file(asset_dir) and model.is_skeletal(model.entity_data(asset_dir)):
+        return not os.path.isfile(model.rig_file(asset_dir)) and bool(low_meshes() or blockout_meshes())
     return not low_meshes() and bool(blockout_meshes())
 
 
@@ -61,15 +70,15 @@ def bounds(objs):
             "max": [round(max(p[i] for p in pts), 4) for i in range(3)]}
 
 
-def _export_placeholder(name, mesh_type, out_path):
-    """Export the Blockout meshes as <engine name>.fbx with the pipeline's exporter settings."""
+def _export_placeholder(name, mesh_type, out_path, objs=None):
+    """Export meshes (default: the Blockout) as <engine name>.fbx with the pipeline's exporter settings."""
     old = bpy.data.collections.get(PLACEHOLDER_COLL)
     if old is not None:
         bpy.data.collections.remove(old)
     tmp = bpy.data.collections.new(PLACEHOLDER_COLL)
     bpy.context.scene.collection.children.link(tmp)
     try:
-        for o in blockout_meshes():
+        for o in (objs if objs is not None else blockout_meshes()):
             tmp.objects.link(o)
         configure_exporter(tmp, model.engine_asset_name(name, mesh_type))
         return export_mesh_to(tmp, out_path)
@@ -86,7 +95,25 @@ def export_open_file(asset_dir, part, out_dir):
     mesh_type = data.get("mesh_type", "static").upper()
     placeholder, box = False, None
     os.makedirs(out_dir, exist_ok=True)
-    if part == "mesh":
+    skeletal = mesh_type == "SKELETAL"
+    if part == "mesh" and skeletal and _is_model_file(asset_dir):
+        rec = publish.record(asset_dir, "mesh", data)
+        objs = low_meshes() or blockout_meshes()
+        if os.path.isfile(model.rig_file(asset_dir)) or (rec and not rec.get("placeholder")):
+            errors.append(f"{name} has a rig file: the mesh is published from "
+                          f"{os.path.basename(model.rig_file(asset_dir))}. Open it, use Update Mesh from Model, and "
+                          "publish there.")
+        elif not objs:
+            errors.append("Nothing to publish: the Low and Blockout collections have no mesh.")
+        else:
+            # no rig yet: the model goes to Unreal as a static SM_ placeholder
+            placeholder, box = True, bounds(objs)
+            out_path = os.path.join(out_dir, model.engine_asset_name(name, "STATIC") + ".fbx")
+            if _export_placeholder(name, "STATIC", out_path, objs):
+                files.append(out_path)
+            else:
+                errors.append("The FBX exporter wrote no file.")
+    elif part == "mesh":
         coll = find_export_collection()
         engine = model.engine_asset_name(name, mesh_type)
         out_path = os.path.join(out_dir, engine + ".fbx")
@@ -102,9 +129,8 @@ def export_open_file(asset_dir, part, out_dir):
                     errors.append("The FBX exporter wrote no file.")
             box = bounds(low)
         elif blockout_meshes():
-            if mesh_type == "SKELETAL":
-                errors.append("The Low collection is empty. Skeletal assets publish their finished, rigged mesh "
-                              "(a blockout placeholder only works for static meshes).")
+            if skeletal:
+                errors.append("The Low collection of this rig file is empty: use Update Mesh from Model.")
             else:
                 placeholder = True
                 box = bounds(blockout_meshes())

@@ -19,6 +19,10 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Placeholders.** While an asset's Low collection is empty, Publish sends its Blockout meshes to Unreal under the
   final name (`SM_<Asset>`). Publishing the finished mesh later replaces it in place, so every level keeps its
   placements. A warning says when the final mesh is much bigger or smaller than the placeholder.
+- **Characters keep the rig in its own file.** `<Asset>.blend` is the model only; Rigging makes `<Asset>_Rig.blend`
+  with a copy of the Low mesh, and Animation links the rig from it. Before there is a rig, Publish sends the model as
+  a static `SM_<Asset>` placeholder; the rig file publishes `SK_<Asset>` with its skeleton. Update Mesh from Model
+  (rig file) brings model changes in, keeping the skin weights, armature and parent.
 - **Status dots** in GM's Screen (grid, table, task rows) and Blender: grey never published, blue placeholder, green
   up to date, orange changed since the last publish. Compared by file content, so syncing doesn't turn them orange.
 - **Unreal mirrors Explorer.** Content root `/Game/<uproject name>`; an asset's Unreal folder is the content root plus

@@ -20,6 +20,7 @@ COLL_REF = "Ref"
 COLL_BLOCKOUT = "Blockout"
 COLL_HIGH = "High"
 COLL_LOW = "Low"
+COLL_RIG = "Rig"                 # armature, in <Asset>_Rig.blend only (never in the model file)
 COLL_COLLISION = "Collision"
 ENV_COLLECTIONS = [COLL_BLOCKOUT, "Library_Instances", "Unique_Instances"]     # in <Env>.blend
 LOW_SUFFIX = "_low"

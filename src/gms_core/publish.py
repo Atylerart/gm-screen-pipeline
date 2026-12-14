@@ -5,13 +5,18 @@ Unreal; checking it in (by hand, in version control) is what shares it with the 
 asset, pressed in Blender, Painter or GM's Screen:
 
     part       source (work file)                 written to Export/                 tasks
-    mesh       <Asset>.blend                       SM_<Asset>.fbx (SK_ for skeletal)  Modeling, Rigging
+    mesh       <Asset>.blend                       SM_<Asset>.fbx                     Modeling
+               <Asset>_Rig.blend (skeletal)        SK_<Asset>.fbx (+ skeleton)        Rigging
     textures   <Asset>.spp (Painter's exports)     T_<Set>_<Map>.png                  Texturing
     anims      Animations/<Asset>_Anim.blend       Anim/AS_<Asset>_<Action>.fbx       Animation
 
 Placeholders: while the Low collection of <Asset>.blend is empty, the mesh publish exports the Blockout collection
 under the final name. Unreal gets SM_<Asset> right away (with simple collision) and level placements keep working;
 the finished mesh later reimports over the same asset.
+Skeletal assets (characters): until the rig file has been published, Publish in <Asset>.blend sends the model (Low,
+else Blockout) as a static SM_<Asset> placeholder. Publish in <Asset>_Rig.blend sends SK_<Asset> with its skeleton.
+Unreal can't turn a static mesh into a skeletal one in place: whatever used SM_<Asset> is pointed at SK_<Asset>
+by hand, then the placeholder can be deleted.
 
 asset.json "publish": {part: {"time", "user", "source", "fingerprint": {"size", "mtime", "sha1"}, "files",
 "placeholder", "bounds", "comment", "warnings"}}. The fingerprint of the source file at publish time is what the
@@ -53,8 +58,12 @@ def part_of(task):
     return PART_OF_TASK.get(task, "")
 
 
-def source_file(asset_dir, part):
+def source_file(asset_dir, part, data=None):
+    """The work file a part is published from. Skeletal mesh: the rig file once it exists, else the model."""
     if part == "mesh":
+        data = data if data is not None else model.entity_data(asset_dir)
+        if model.is_skeletal(data) and os.path.isfile(model.rig_file(asset_dir)):
+            return model.rig_file(asset_dir)
         return model.asset_file(asset_dir)
     if part == "textures":
         return model.painter_project(asset_dir)
@@ -149,7 +158,10 @@ def status(asset_dir, part, data=None):
     rec = record(asset_dir, part, data)
     if not rec:
         return "none"
-    if not unchanged(source_file(asset_dir, part), rec.get("fingerprint")):
+    src = source_file(asset_dir, part, data)
+    if rec.get("source") and rec["source"] != rel(src, asset_dir):
+        return "changed"            # e.g. a character's rig file now exists but only the model was published
+    if not unchanged(src, rec.get("fingerprint")):
         return "changed"
     return "placeholder" if rec.get("placeholder") else "current"
 
@@ -199,10 +211,24 @@ def status_tip(asset_dir, part, data=None, team=None):
         if rec.get("user"):
             text += f" by {rec['user']}"
         if rec.get("placeholder"):
-            text += " (blockout placeholder)"
+            text += " (placeholder)"
     if st == "changed":
         text += ". Publish to send the changes to Unreal."
+    if part == "mesh" and model_newer_than_rig(asset_dir, data):
+        text += (f" The model file is newer than {os.path.basename(model.rig_file(asset_dir))}: open the rig file and"
+                 " use Update Mesh from Model.")
     return text
+
+
+def model_newer_than_rig(asset_dir, data=None):
+    """True for a skeletal asset whose model file was saved after its rig file."""
+    data = data if data is not None else model.entity_data(asset_dir)
+    if not model.is_skeletal(data):
+        return False
+    try:
+        return os.path.getmtime(model.asset_file(asset_dir)) > os.path.getmtime(model.rig_file(asset_dir)) + 1
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +420,12 @@ def import_params(root, asset_dir, part):
     if part == "anims":
         anims = exported_files(asset_dir, "anims", data)
     params = unreal.import_params(root, asset_dir, mesh, textures, anims)
-    params["placeholder"] = bool(record(asset_dir, "mesh", data).get("placeholder")) if mesh else False
+    placeholder = bool(record(asset_dir, "mesh", data).get("placeholder"))
+    params["placeholder"] = placeholder if mesh else False
+    if placeholder and model.is_skeletal(data):
+        # a character before its rig: the model goes to Unreal as a static SM_ placeholder
+        params["mesh_type"] = "static"
+        params["engine_name"] = model.engine_asset_name(model.entity_name(asset_dir, data), "STATIC")
     return params
 
 

@@ -43,6 +43,7 @@ ROLES = [
     ("export",        "Export",         "What Unreal imports (written by Publish)", "entity"),
     ("animations",    "Animations",     "Animation files of an asset", "entity"),
     ("asset_file",    "{asset}",        "Asset Blender file ({asset}; .blend is added)", "file"),
+    ("rig_file",      "{asset}_Rig",    "Rig file of a skeletal asset ({asset}; .blend is added)", "file"),
     ("anim_file",     "{asset}_Anim",   "Animation file name ({asset}; .blend is added)", "file"),
     ("env_file",      "{env}",          "Environment Blender file ({env}; .blend is added)", "file"),
     ("painter_file",  "{asset}",        "Painter project name ({asset}; .spp is added)", "file"),
@@ -53,7 +54,7 @@ ROLE_KIND = {r[0]: r[3] for r in ROLES}
 ROLE_HELP = {r[0]: r[2] for r in ROLES}
 PROJECT_FOLDER_ROLES = ("project_ref", "documents", "story")
 ENTITY_ROOT_ROLES = ("characters", "props", "materials", "environments")
-_FILE_NEEDS = {"asset_file": ("{asset}",), "anim_file": ("{asset}",), "env_file": ("{env}",),
+_FILE_NEEDS = {"asset_file": ("{asset}",), "rig_file": ("{asset}",), "anim_file": ("{asset}",), "env_file": ("{env}",),
                "painter_file": ("{asset}",)}
 
 # Fixed names (not part of the editable layout)
@@ -142,6 +143,9 @@ class Layout:
     # file names (no extension)
     def asset_file(self, asset):
         return self.names["asset_file"].format(asset=asset)
+
+    def rig_file(self, asset):
+        return self.names["rig_file"].format(asset=asset)
 
     def anim_file(self, asset):
         return self.names["anim_file"].format(asset=asset)
