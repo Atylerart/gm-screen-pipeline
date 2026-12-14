@@ -78,5 +78,16 @@ r = do_publish("final")
 assert not r["placeholder"], r
 assert publish.status(ad, "mesh") == "current"
 assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], publish.record(ad, "mesh")
+
+# every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)
+import re  # noqa: E402
+from game_art_setup import panels  # noqa: E402
+icons = {e.identifier for e in bpy.types.UILayout.bl_rna.functions["label"].parameters["icon"].enum_items}
+addon_dir = os.path.dirname(gas.__file__)
+used = set(panels.STATE_ICON.values())
+for f in os.listdir(addon_dir):
+    if f.endswith(".py"):
+        used |= set(re.findall(r'icon=["\']([A-Z0-9_]+)["\']', open(os.path.join(addon_dir, f), encoding="utf-8").read()))
+assert used <= icons, sorted(used - icons)
 gas.unregister()
 print("E2E OK")

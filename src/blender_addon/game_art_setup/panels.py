@@ -10,8 +10,8 @@ from .common import VIEW_TRANSFORMS, current_entity, current_task, task_info
 from .gms_core import model
 
 # publish dots (grey / blue / green / orange, as in GM's Screen)
-STATE_ICON = {"none": "SEQUENCE_COLOR_09", "placeholder": "SEQUENCE_COLOR_05", "current": "SEQUENCE_COLOR_04",
-              "changed": "SEQUENCE_COLOR_02"}
+STATE_ICON = {"none": "STRIP_COLOR_09", "placeholder": "STRIP_COLOR_05", "current": "STRIP_COLOR_04",
+              "changed": "STRIP_COLOR_02"}
 
 
 def status_label(status):
