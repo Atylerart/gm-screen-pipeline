@@ -16,7 +16,7 @@ from mathutils import Vector
 
 from .common import COLL_BLOCKOUT, COLL_LOW, log, project_root, run_async
 from .gms_core import model, project, publish
-from .gms_core.util import now_iso, rel
+from .gms_core.util import rel
 from .scene import export_collection_name
 
 CATS_FILE = "blender_assets.cats.txt"
@@ -161,10 +161,19 @@ def update_entry(root, asset_dir, preview=False):
     for c in bpy.data.collections:                    # an entry left over from a rename
         if c is not entry and c.library is None and c.get(ENTRY_PROP) and c.asset_data is not None:
             c.asset_clear()
-    mark = {"placeholder": placeholder, "collection": child.name if child is not None else ""}
-    if {k: (data.get("library") or {}).get(k) for k in mark} != mark:
-        model.update_entity(asset_dir, lambda d: d.__setitem__("library", dict(mark, time=now_iso())))
     return entry, placeholder
+
+
+def has_entry(asset_dir):
+    """True when the asset's model file on disk holds its library entry (an asset-marked collection)."""
+    src = model.existing_work_file(asset_dir, "MDL")
+    if not src:
+        return False
+    try:
+        with bpy.data.libraries.load(src, link=True, assets_only=True) as (data_from, _data_to):
+            return entry_name(asset_dir) in data_from.collections
+    except (OSError, RuntimeError):
+        return False
 
 
 def make_preview(entry):
@@ -298,24 +307,26 @@ _healed = set()
 
 
 def heal(root):
-    """Once per project and session: give assets made before their entry existed one (background jobs; the open
-    model file is updated here and saved with it)."""
+    """Once per project and session: mesh assets whose model file has no library entry on disk get one (background
+    Blender; the open model file is updated here and saved, when it has no unsaved changes of its own)."""
     if root in _healed:
         return
     _healed.add(root)
     open_asset = _open_model_asset()
     todo = []
     for d in model.iter_assets(root):
-        data = model.entity_data(d)
-        if data.get("library") or not is_mesh_asset(d, data) or not model.existing_work_file(d, "MDL"):
+        if not is_mesh_asset(d) or not model.existing_work_file(d, "MDL"):
             continue
         if open_asset and os.path.normcase(d) == os.path.normcase(open_asset):
-            update_entry(root, d)
-        else:
+            dirty = bpy.data.is_dirty
+            if update_entry(root, d)[0] is not None and not dirty:
+                bpy.ops.wm.save_mainfile()
+        elif not has_entry(d):
             todo.append(d)
     if todo:
-        run_async(lambda: [publish.update_library(root, d, log) for d in todo],
-                  lambda _res, err: log(f"Asset library: {len(todo)} entries added" if err is None else str(err)))
+        log(f"Asset library: adding {len(todo)} asset(s) in the background")
+        run_async(lambda: sum(bool(publish.update_library(root, d, log)) for d in todo),
+                  lambda n, err: log(f"Asset library: {n} of {len(todo)} added" if err is None else str(err)))
 
 
 @persistent

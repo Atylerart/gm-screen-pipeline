@@ -107,8 +107,15 @@ def bring_to_front(pid=None):
 # Blender
 # ---------------------------------------------------------------------------
 def blender_exe():
+    """Blender from GM's Screen's settings; inside Blender (the add-on), this Blender when none is set."""
     exe = app_binary(project.tool("blender_exe"))
     if not exe or not os.path.isfile(exe):
+        try:
+            import bpy
+            exe = bpy.app.binary_path or ""
+        except ImportError:
+            exe = ""
+    if not exe or not os.path.isfile(exe) or not os.path.basename(exe).lower().startswith("blender"):
         raise RuntimeError("Blender not found. Set its path in GM's Screen > Settings > Applications.")
     return exe
 

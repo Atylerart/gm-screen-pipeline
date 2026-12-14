@@ -93,6 +93,7 @@ bpy.ops.wm.open_mainfile(filepath=lay)
 inst = next(o for o in bpy.data.objects if o.instance_type == "COLLECTION")
 assert inst.instance_collection.name == "Crate", inst.instance_collection
 assert [c.name for c in inst.instance_collection.children] == ["EXPORT_SM_Crate"]
+assert library.has_entry(ad)                                                 # on disk, in the model file
 assert not any(s.name.startswith("__gms") for s in bpy.data.scenes)
 bpy.ops.wm.open_mainfile(filepath=src)
 
