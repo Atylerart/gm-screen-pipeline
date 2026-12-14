@@ -9,6 +9,9 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Old Shot Setup add-on retired**: installing the Blender add-on (installer, Settings > Integrations,
+  dev_update.bat) disables the 1.x Shot Setup add-on (New Shot / Effect) and moves it to
+  `scripts/gms_retired_addons` in Blender's user folder.
 - **Open in Painter** replaces Send to Painter. An existing `<Asset>.spp` is opened exactly as it was saved: no mesh
   reload, no re-bake, never rewritten (Send to Painter reloaded the mesh and baked again, which could lose painted
   layers). Only an asset without a Painter project gets the low / high export, a new project and a bake. A new

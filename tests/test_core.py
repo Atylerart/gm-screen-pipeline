@@ -414,3 +414,17 @@ def test_industry_names_for_new_entities_only(proj):
     assert model.material_name("Crate", model.entity_data(crate)) == "Crate"
     assert model.library_entry_name(crate) == "Crate"
     assert ue_paths.default_level(root, "Harbor").endswith("/Maps/Harbor/Harbor")
+
+
+def test_retired_shot_setup_addon_is_moved_out(tmp_path):
+    """The 1.x Shot Setup add-on (New Shot / Effect) leaves Blender's add-on folder; its files are kept aside."""
+    from gmscreen.core import integrations
+    cfg = tmp_path / "5.3"
+    old = cfg / "scripts" / "addons" / "shot_setup"
+    old.mkdir(parents=True)
+    (old / "__init__.py").write_text("bl_info = {}")
+    lines = []
+    integrations.retire_addons((5, 3), str(cfg), None, False, lines.append)
+    assert not old.exists()
+    assert (cfg / "scripts" / "gms_retired_addons" / "shot_setup" / "__init__.py").is_file()
+    assert any("retired" in ln for ln in lines)
