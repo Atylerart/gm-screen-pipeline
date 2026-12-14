@@ -9,6 +9,13 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Texturing in Blender.** Tasks are now Modeling, Texturing (`<Asset>_Tex.blend`, Blender) and Painting
+  (`<Asset>.spp`, Painter). The Texturing file links the model read-only and holds the materials; Painter's maps are
+  wired into the material of the same name; Publish sends the mesh with these materials and every map they use
+  (Painter's or made in Blender; ORM and a flat normal are made when missing). The rig file links the same
+  materials. Modeling gets **UV Checker** (10 cm squares and 1 m blocks at the asset's texel density, never
+  published) and **Load Trim Sheet** (links a Material asset's material; shared or the environment's). Trim slots
+  stay linked (the Texturing file asks once) and Unreal uses the trim sheet's own `MI_<Trim>` for them.
 - **Industry-standard folders.** `Characters/<Asset>`, `Props/<Category>/<Asset>`, `Materials/<Asset>`,
   `Environments/<Env>` (its own assets inside). One `<Asset>.blend` for Modeling (collections Blockout,
   High, Low, Collision), `<Asset>.spp` for Texturing, `Animations/<Asset>_Anim.blend`, and `Export/` for what Unreal

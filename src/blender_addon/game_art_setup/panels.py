@@ -118,17 +118,26 @@ def draw_asset(layout, context, asset_dir, data, task):
         else:
             b.label(text="Model changed? Bring the new Low mesh in:")
         b.operator("gameart.update_rig_mesh", icon="FILE_REFRESH")
+    scene = context.scene
     if model.category(data.get("category", ""))[4] and "MDL" in here:
-        scene = context.scene
+        from .texturing import checker_on
         b = layout.box()
         b.label(text="Model", icon="MESH_DATA")
+        b.operator("gameart.uv_checker", icon="TEXTURE", depress=checker_on(context),
+                   text="UV Checker (on)" if checker_on(context) else "UV Checker")
+        b.operator("gameart.load_trim", icon="MATERIAL")
         b.operator("gameart.reload_refs", icon="IMAGE_REFERENCE")
+        b.operator_menu_enum("gameart.preview_look", "view", text=f"Look: {scene.view_settings.view_transform}")
+        b.operator("gameart.reset_exporter", icon="FILE_REFRESH")
+    if "TEX" in here:
+        b = layout.box()
+        b.label(text="Texturing", icon="MATERIAL")
+        b.label(text="The model is linked (read-only): set materials here.", icon="INFO")
         b.operator("gameart.send_to_painter", icon="BRUSH_DATA")
-        b.operator("gameart.build_material", icon="MATERIAL")
+        b.operator("gameart.build_material", icon="NODE_MATERIAL")
         b.prop(scene, "gas_live_textures_ui")
         b.prop(scene, "gas_use_ao_ui")
         b.operator_menu_enum("gameart.preview_look", "view", text=f"Look: {scene.view_settings.view_transform}")
-        b.operator("gameart.reset_exporter", icon="FILE_REFRESH")
 
 
 class GAS_PT_panel(bpy.types.Panel):

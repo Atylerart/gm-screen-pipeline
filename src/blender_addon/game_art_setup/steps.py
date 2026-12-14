@@ -28,7 +28,8 @@ def _save_open_file():
 
 class GAS_OT_task_file(bpy.types.Operator):
     """Open this task's work file, or make it if it doesn't exist yet (Sculpting: <Asset>_Sculpt.blend; Rigging:
-    <Asset>_Rig.blend with a copy of the model's Low mesh; Animation: links the rig from the rig file; an environment
+    <Asset>_Rig.blend with a copy of the model's Low mesh; Texturing: <Asset>_Tex.blend linking the model;
+    Animation: links the rig from the rig file; an environment
     step: <Env>_<Step>.blend showing the earlier steps as guides). Saves the open file first"""
     bl_idname = "gameart.task_file"
     bl_label = "Open Task File"
@@ -59,6 +60,14 @@ class GAS_OT_task_file(bpy.types.Operator):
         if model.entity_kind(entity_dir) == "environment":
             _pending.update(what="ENV", task=self.task, name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
+        elif self.task == "TEX":
+            data = model.entity_data(entity_dir)
+            if model.category(data.get("category", ""))[4] and not model.existing_work_file(entity_dir, "MDL"):
+                self.report({"ERROR"}, f"Make {os.path.basename(model.asset_file(entity_dir))} first: the "
+                                       "Texturing file links the model")
+                return {"CANCELLED"}
+            _pending.update(what="TEX", entity_dir=entity_dir, target=target)
+            bpy.ops.wm.read_homefile(use_empty=True)
         elif self.task == "SCULPT":
             _pending.update(what="SCULPT", name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
@@ -92,7 +101,8 @@ def on_load_post(*_args):
     if not job:
         return
     try:
-        {"ANIM": _finish_anim, "ENV": _finish_env, "RIG": _finish_rig, "SCULPT": _finish_sculpt}[job["what"]](job)
+        {"ANIM": _finish_anim, "ENV": _finish_env, "RIG": _finish_rig, "SCULPT": _finish_sculpt,
+         "TEX": _finish_tex}[job["what"]](job)
     except Exception as e:  # noqa: BLE001  (the file is open either way)
         log(f"Setting up the new file failed: {e}")
     forget_current()
@@ -104,6 +114,11 @@ def _finish_env(job):
     link_step_guides(job["entity_dir"], job["task"])
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], job["task"], "wip", job["target"])
+
+
+def _finish_tex(job):
+    from .texturing import finish_tex_file
+    finish_tex_file(job)
 
 
 def _finish_sculpt(job):
@@ -187,6 +202,8 @@ def _wireframe(guide):
 
 def _finish_rig(job):
     copied = setup_rig_scene(job["name"], job["mdl"])
+    from .texturing import apply_tex_materials
+    apply_tex_materials(copied, job["entity_dir"])          # the Texturing file's materials (linked)
     ensure_collection(COLL_REF).hide_render = True
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], "RIG", "wip", job["target"])
@@ -231,9 +248,10 @@ def go_to_task(entity_dir, task, report):
             how = apps.painter_run_job(apps.write_painter_job(root, entity_dir, "open"))
             report({"INFO"}, f"{label}: {how}")
             return {"FINISHED"}
-        model_file = model.existing_work_file(entity_dir, "MDL")
+        # Painter's texture sets are the Texturing file's materials once it exists, else the model's
+        model_file = model.existing_work_file(entity_dir, "TEX") or model.existing_work_file(entity_dir, "MDL")
         if not model_file:
-            report({"ERROR"}, "Texturing starts from the model file: make it first")
+            report({"ERROR"}, "Painting starts from the model file: make it first")
             return {"CANCELLED"}
         if not same_file(model_file, bpy.data.filepath):
             bpy.ops.wm.open_mainfile(filepath=model_file)

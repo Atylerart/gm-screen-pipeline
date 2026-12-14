@@ -30,6 +30,8 @@ class GAS_OT_update_rig_mesh(bpy.types.Operator):
         _save_open_file()
         old = {o.name: o for o in low.objects if o.type == "MESH"}
         new = append_model_meshes(mdl, low)
+        from .texturing import apply_tex_materials
+        apply_tex_materials(new, asset_dir)           # the Texturing file's materials (linked)
         done, added = 0, 0
         for o in new:
             base = o.name.rsplit(".", 1)[0] if o.name not in old and "." in o.name else o.name

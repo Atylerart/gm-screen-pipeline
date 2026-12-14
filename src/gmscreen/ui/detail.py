@@ -363,7 +363,7 @@ class DetailPanel(QWidget):
         if publishes:
             pub = QPushButton("Publish")
             pub.setToolTip(publish_tip(k, e.type))
-            pub.setEnabled(bool(target) or k == "TEX")
+            pub.setEnabled(bool(target) or k == "PAINT")
             pub.clicked.connect(lambda _=False, k=k: self.actions.publish_task(self.entity, k))
             btns.addWidget(pub)
         more = QPushButton("More")
@@ -419,7 +419,7 @@ class DetailPanel(QWidget):
         if e.task_app(k) == "files":
             menu.addAction("Open Ref folder", lambda: self._open_dir(target))
             return menu
-        if k == "TEX":
+        if k == "PAINT":
             menu.addAction("Open in Painter", lambda: self.actions.open_task(self.entity, k, "painter"))
             menu.addAction("Open in Designer", lambda: self.actions.open_task(self.entity, k, "designer"))
             menu.addAction("Open my exported textures", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))
@@ -502,7 +502,10 @@ class DetailPanel(QWidget):
 
 def publish_tip(task, kind):
     what = {"MDL": "the mesh (the Low collection, or the Blockout as a placeholder while Low is empty)",
-            "RIG": "the skeletal mesh", "ANIM": "the animations", "TEX": "your exported textures"}.get(task, "it")
+            "RIG": "the skeletal mesh", "ANIM": "the animations",
+            "TEX": "the mesh with the Texturing file's materials and every texture they use",
+            "PAINT": "the textures (through the Texturing file's materials once it exists, else your exported "
+                     "textures)"}.get(task, "it")
     return (f"Publish {what}: checks it, exports it into the asset's Export folder and imports it into your Unreal. "
             "Check the Export folder in to share it. If a check fails nothing changes and the reason is shown.")
 

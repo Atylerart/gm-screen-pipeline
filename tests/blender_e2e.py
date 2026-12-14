@@ -79,6 +79,90 @@ assert not r["placeholder"], r
 assert publish.status(ad, "mesh") == "current"
 assert sorted(publish.record(ad, "mesh")["files"]) == ["Export/SM_Crate.fbx"], publish.record(ad, "mesh")
 
+# 3b. trim sheet, UV checker and the Texturing file
+from game_art_setup import texturing  # noqa: E402
+
+
+def png(path, size=16, value=0.5):
+    img = bpy.data.images.new(os.path.basename(path), size, size)
+    img.pixels.foreach_set([value] * (size * size * 4))
+    img.filepath_raw = path
+    img.file_format = "PNG"
+    img.save()
+    return img
+
+
+def wire_bc(mat, img):
+    bsdf = next(n for n in mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+    tn = mat.node_tree.nodes.new("ShaderNodeTexImage")
+    tn.image = img
+    mat.node_tree.links.new(tn.outputs["Color"], bsdf.inputs["Base Color"])
+
+
+wood = model.create_asset(root, "Wood", "Material", "STATIC", user="me")          # a trim sheet
+bpy.ops.wm.read_homefile(use_empty=True)
+texturing.make_tex_scene(wood)
+bpy.ops.wm.save_as_mainfile(filepath=model.tex_file(wood))
+wmat = next(m for m in bpy.data.materials if m.name == "Wood" and m.library is None)
+wmat.use_nodes = True
+wire_bc(wmat, png(os.path.join(wood, "wood_bc.png")))
+bpy.ops.wm.save_mainfile()
+assert [d for d, _n in texturing.trim_sheets(root)] == [wood]
+
+bpy.ops.wm.open_mainfile(filepath=src)                                       # the model
+common.forget_current()
+low = bpy.data.objects["Crate_low"]
+low.data.materials.append(scene.ensure_material("Crate"))
+for ob in bpy.context.view_layer.objects:
+    ob.select_set(ob is low)
+assert bpy.ops.gameart.load_trim(trim=wood) == {"FINISHED"}
+assert [s.material.name for s in low.material_slots] == ["Crate", "Wood"]
+assert texturing.trim_dir_of(low.material_slots[1].material) == wood                 # linked, not copied
+assert bpy.ops.gameart.uv_checker() == {"FINISHED"}
+assert all(s.material.name == texturing.CHECKER for s in low.material_slots)
+assert "1 m blocks" in bpy.data.materials[texturing.CHECKER]["gms_checker_scale"]
+bpy.ops.wm.save_mainfile()
+out = apub.export_open_file(ad, "mesh", os.path.join(work, "check_export"))      # the checker is never published
+from game_art_setup.gms_core import ue_paths  # noqa: E402
+assert out["trims"] == {"Wood": ue_paths.asset_ue_dir(root, wood) + "/MI_Wood"}, out["trims"]
+assert out["trims"]["Wood"].endswith("/Materials/Wood/MI_Wood")
+assert all(s.material.name == texturing.CHECKER for s in low.material_slots)        # and it comes back after
+assert bpy.ops.gameart.uv_checker() == {"FINISHED"}                                 # off: the materials are back
+assert [s.material.name for s in low.material_slots] == ["Crate", "Wood"]
+assert texturing.trim_dir_of(low.material_slots[1].material) == wood
+bpy.ops.wm.save_mainfile()
+
+assert bpy.ops.gameart.task_file(task="TEX") == {"FINISHED"}                       # new Crate_Tex.blend
+assert os.path.normcase(bpy.data.filepath) == os.path.normcase(model.tex_file(ad)), bpy.data.filepath
+common.forget_current()
+assert common.current_task() == "TEX"
+tob = [o for o in texturing.tex_objects(bpy.context.scene) if o.name == "Crate_low"]
+assert tob and tob[0].override_library is not None, texturing.tex_objects(bpy.context.scene)
+slots = tob[0].material_slots
+assert [s.link for s in slots] == ["OBJECT", "OBJECT"]
+assert slots[0].material.library is None and slots[0].material.name == "Crate"       # this file's own material
+assert texturing.trim_dir_of(slots[1].material) == wood                              # the trim stays linked
+assert model.entity_data(ad)["tex_slots"]["Crate_low"][1]["material"] == "Wood"
+wire_bc(slots[0].material, png(os.path.join(work, "crate_paint.png"), value=0.25))   # an image made in Blender
+bpy.ops.wm.save_mainfile()
+assert apub.current_parts() == (ad, ["mesh", "textures"])
+tex_out = os.path.join(work, "tex_export")
+t = apub.export_open_file(ad, "textures", tex_out)
+assert not t["validation"]["errors"], t["validation"]
+assert sorted(os.path.basename(f) for f in t["files"]) == ["T_Crate_BC.png", "T_Crate_N.png", "T_Crate_ORM.png"], \
+    t["files"]
+m = apub.export_open_file(ad, "mesh", tex_out)
+assert not m["validation"]["errors"] and os.path.isfile(m["files"][0]), m
+assert list(m["trims"]) == ["Wood"] and m["inputs"] == [model.asset_file(ad)], m
+r = publish.publish(root, ad, "mesh", "with materials", "me", exporter=lambda *a: m, update_ue=False, log=print)
+assert r["ok"] and publish.status(ad, "mesh") == "current", r
+assert publish.record(ad, "mesh")["source"] == "Crate_Tex.blend"
+os.utime(model.asset_file(ad), None)                                    # the model is saved again (same bytes)
+assert publish.status(ad, "mesh") == "current"
+with open(model.asset_file(ad), "ab") as f:                             # ... and now really changed
+    f.write(b"\0")
+assert publish.status(ad, "mesh") == "changed"
+
 # 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_
 hero = model.create_asset(root, "Hero", "Character", "SKELETAL", user="me")
 hero_mdl = model.asset_file(hero)

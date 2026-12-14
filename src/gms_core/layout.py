@@ -45,6 +45,8 @@ ROLES = [
     ("asset_file",    "{asset}",        "Asset Blender file ({asset}; .blend is added)", "file"),
     ("sculpt_file",   "{asset}_Sculpt", "Sculpt file ({asset}; .blend is added)", "file"),
     ("rig_file",      "{asset}_Rig",    "Rig file of a skeletal asset ({asset}; .blend is added)", "file"),
+    ("tex_file",      "{asset}_Tex",    "Texturing file: links the model and holds its materials ({asset}; .blend "
+                                        "is added)", "file"),
     ("anim_file",     "{asset}_Anim",   "Animation file name ({asset}; .blend is added)", "file"),
     ("env_file",      "{env}_{step}",   "Environment step file ({env}, {step}: Blockout, Layout, Dressing, Lighting, "
                                         "Polish; .blend is added)", "file"),
@@ -57,6 +59,7 @@ ROLE_HELP = {r[0]: r[2] for r in ROLES}
 PROJECT_FOLDER_ROLES = ("project_ref", "documents", "story")
 ENTITY_ROOT_ROLES = ("characters", "props", "materials", "environments")
 _FILE_NEEDS = {"asset_file": ("{asset}",), "sculpt_file": ("{asset}",), "rig_file": ("{asset}",),
+               "tex_file": ("{asset}",),
                "anim_file": ("{asset}",), "env_file": ("{env}", "{step}"),
                "painter_file": ("{asset}",)}
 
@@ -149,6 +152,9 @@ class Layout:
 
     def rig_file(self, asset):
         return self.names["rig_file"].format(asset=asset)
+
+    def tex_file(self, asset):
+        return self.names["tex_file"].format(asset=asset)
 
     def anim_file(self, asset):
         return self.names["anim_file"].format(asset=asset)

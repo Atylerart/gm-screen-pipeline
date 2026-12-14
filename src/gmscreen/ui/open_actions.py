@@ -47,7 +47,7 @@ class OpenActions:
         if app == "unreal" and e.type == "environment":
             self.open_env_level(e, task)
             return
-        if task == "TEX":
+        if task == "PAINT":
             self._open_tex(e, app)
             return
         if kind == "files":
@@ -89,6 +89,16 @@ class OpenActions:
                           "the animation file links the rig from it.")
                 return
             ask = f"Create {os.path.basename(out)} with the rig linked from {os.path.basename(src)}, and open it in Blender?"
+        elif task == "TEX":
+            src = e.work_file("MDL")
+            if not src and pc.category(e.data.get("category", ""))[4]:
+                self.warn(f"{e.name} has no Blender file yet. Create {os.path.basename(pc.asset_file(e.dir))} first: "
+                          "the Texturing file links the model.")
+                return
+            ask = (f"Create {os.path.basename(out)} and open it in Blender?\n\n"
+                   + (f"It links {os.path.basename(src)} read-only and holds the materials: trim sheets stay linked, "
+                      "Painter's maps are wired in automatically." if src else
+                      f"It holds the material {e.name} (other assets link it with Load Trim Sheet)."))
         elif e.type == "environment":
             before = [pc.ENV_STEP[t] for t in pc.ENV_TASK_IDS[:pc.ENV_TASK_IDS.index(task)]
                       if os.path.isfile(pc.env_file(e.dir, t))] if task in pc.ENV_TASK_IDS else []
@@ -153,7 +163,7 @@ class OpenActions:
             except RuntimeError as ex:
                 self.warn(str(ex))
                 return
-            self._started(e, "TEX", sbs or "Designer")
+            self._started(e, "PAINT", sbs or "Designer")
             return
         if not self.need_app("painter_exe"):
             return
@@ -164,7 +174,7 @@ class OpenActions:
             except (OSError, RuntimeError) as ex:
                 self.warn(f"Could not open Painter: {ex}")
                 return
-            self._started(e, "TEX", spp)
+            self._started(e, "PAINT", spp)
             return
         mdl = e.work_file("MDL")
         if not (e.has_model() and mdl):
@@ -173,7 +183,7 @@ class OpenActions:
             except RuntimeError as ex:
                 self.warn(str(ex))
                 return
-            self._started(e, "TEX", "Painter")
+            self._started(e, "PAINT", "Painter")
             return
         if not self.need_app("blender_exe"):
             return
@@ -194,7 +204,7 @@ class OpenActions:
 
         def done(res):
             if isinstance(res, dict) and res.get("ok"):
-                self._started(self._fresh(e), "TEX", spp)
+                self._started(self._fresh(e), "PAINT", spp)
         self.jobs.run(f"Preparing {e.name} for Painter (export + bake)", work, on_done=done,
                       success_text=f"{e.name}: Painter is opening with the new project")
 

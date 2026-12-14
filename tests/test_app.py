@@ -17,7 +17,7 @@ def test_store_tracker(proj):
     assert set(st.envs) == {"Environments/Harbor"}
     crate = st.entity("Props/Prop/Crate")
     st.set_task_status(crate.key, "MDL", "review")
-    st.set_task_assignee(crate.key, "TEX", st.user_id)
+    st.set_task_assignee(crate.key, "PAINT", st.user_id)
     st.add_note(crate.key, "Thicker planks", "MDL")
     issue = st.new_issue(title="Crate clips through floor", assets=[crate.key])
     st.scan()
@@ -77,8 +77,8 @@ def test_window_pages_and_task_panel(win, proj, tmp_path):
     panel = win.asset_detail
     texts = [b.text() for b in panel.tasks_w.findChildren(type(panel.b_folder))]
     crate = win.project.entity("Props/Prop/Crate")
-    assert [k for k, _ in crate.tasks()] == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
-    assert texts.count("Publish") == 2 and texts.count("Open") == 5        # 4 tasks + the current step
+    assert [k for k, _ in crate.tasks()] == ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"]
+    assert texts.count("Publish") == 3 and texts.count("Open") == 6        # 5 tasks + the current step
     assert "Modeling ▶" in texts and "◀ Previous step" in texts           # Concept is the current step
     win.goto_entity("Environments/Harbor")
     _app().processEvents()
@@ -100,12 +100,12 @@ def test_publish_button_runs_publish(win, proj, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("first textures", True)))
     monkeypatch.setattr(publish, "update_unreal", lambda *a, **k: {"ok": True, "message": "skipped"})
     e = win.project.entity("Props/Prop/Crate")
-    assert e.publish_status("TEX") == "none"
-    win.publish_task(e, "TEX")
+    assert e.publish_status("PAINT") == "none"
+    win.publish_task(e, "PAINT")
     wait(_app(), lambda: publish.record(crate, "textures") is not None and not win.jobs.running())
     assert publish.record(crate, "textures")["comment"] == "first textures"
     assert os.path.isfile(os.path.join(crate, "Export", "T_Crate_BC.png"))
-    wait(_app(), lambda: win.project.entity("Props/Prop/Crate").publish_status("TEX") == "current")
+    wait(_app(), lambda: win.project.entity("Props/Prop/Crate").publish_status("PAINT") == "current")
 
 
 def test_convert_and_check_windows(win, monkeypatch):

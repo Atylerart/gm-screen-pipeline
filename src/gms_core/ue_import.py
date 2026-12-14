@@ -261,6 +261,11 @@ def main():
         tag(mesh_path, {"gms.placeholder": "1" if P.get("placeholder") else "0"})
 
     mis = material_instances(dest, textures)
+    for slot, path in (P.get("trims") or {}).items():       # trim sheet slots: the trim's own shared material
+        if eal.does_asset_exist(path):
+            mis[slot] = eal.load_asset(path)
+        else:
+            log(f"Trim sheet material {path} isn't in Unreal yet: publish the trim sheet first (slot {slot})")
     assign_materials(mesh_path, mis, skeletal)
 
     if P.get("anims"):

@@ -394,14 +394,14 @@ def _update_asset_json(job):
     if not asset_dir or model is None:
         return
     try:
-        model.set_task(asset_dir, "TEX", "wip" if _tex_status(asset_dir) in ("", "not_started", "ready") else None,
+        model.set_task(asset_dir, "PAINT", "wip" if _tex_status(asset_dir) in ("", "not_started", "ready") else None,
                        job.get("spp") or None)
     except Exception as e:  # noqa: BLE001
         _warn(f"Could not update {asset_dir}: {e}")
 
 
 def _tex_status(asset_dir):
-    return ((model.entity_data(asset_dir).get("tasks") or {}).get("TEX") or {}).get("status", "")
+    return ((model.entity_data(asset_dir).get("tasks") or {}).get("PAINT") or {}).get("status", "")
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +437,7 @@ def publish_textures():
                 _message("Not published:\n" + "\n".join(res.get("errors") or [res.get("message", "")]))
             else:
                 _message(res["message"] + (f"\n{res['unreal']}" if res.get("unreal") else ""))
-        _in_thread(lambda: publish.publish_task(root, asset_dir, "TEX", comment, log=_info), done)
+        _in_thread(lambda: publish.publish_task(root, asset_dir, "PAINT", comment, log=_info), done)
     _later(go, "Publish")
 
 

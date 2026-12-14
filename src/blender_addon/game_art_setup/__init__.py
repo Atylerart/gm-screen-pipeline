@@ -30,7 +30,7 @@ bl_info = {
     "category": "Pipeline",
 }
 
-_MODULES = ("refcopy", "assets", "linking", "breakdown", "steps", "rig", "export", "painter", "publish", "server", "levelsync_ops", "library", "panels")
+_MODULES = ("refcopy", "assets", "linking", "breakdown", "steps", "rig", "export", "painter", "texturing", "publish", "server", "levelsync_ops", "library", "panels")
 
 
 def _modules():

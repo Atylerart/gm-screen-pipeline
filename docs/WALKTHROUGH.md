@@ -31,7 +31,11 @@ Project root/
       <Asset>_Sculpt.blend      Sculpting (characters): the high-res sculpt Modeling bakes from
       <Asset>.blend             Modeling only (collections Blockout, High, EXPORT_SM_<Asset>/Low, Collision)
       <Asset>_Rig.blend         Rigging (skeletal assets): armature + a skinned copy of the model's Low mesh
-      <Asset>.spp               Texturing
+      <Asset>_Tex.blend         Texturing: the model linked read-only (library override), its materials set here
+                                (trim sheets stay linked; Painter's maps wired in); Publish sends the mesh with
+                                these materials and every map. A Material asset's holds the material other assets
+                                link with Load Trim Sheet (a trim sheet)
+      <Asset>.spp               Painting (Painter)
       Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
       Ref/                      reference images
       Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
@@ -232,7 +236,8 @@ See the table in section 2.
 | `assets.py` | New Asset / Environment, refs, status |
 | `refcopy.py` | Copying reference images in the background |
 | `steps.py` | Task files (open or make: sculpt, rig, animation, environment steps with guides), Previous / Next step |
-| `rig.py` | Update Mesh from Model (rig file) |
+| `rig.py` | Update Mesh from Model (rig file; the Texturing file's materials are linked onto the copy) |
+| `texturing.py` | UV Checker and Load Trim Sheet (model file); the Texturing file (made, trim sheet question, maps for Publish) |
 | `linking.py` | Link Asset into an environment step file (into the step's own collection) |
 | `breakdown.py` | Make Asset from Selection: blockout pieces become an environment asset, linked back in their place |
 | `export.py` | FBX export of the export collection and of each action, with mesh and collision checks |

@@ -110,12 +110,12 @@ class Actions(OpenActions, ProjectActions):
     # ------------------------------------------------------------------ publish
     def publish_task(self, e, task):
         """Publish button: check and export into the asset's Export folder, then import into Unreal."""
-        if task != "TEX" and not self.need_app("blender_exe"):
+        if task != "PAINT" and not self.need_app("blender_exe"):
             return
-        if task != "TEX" and not e.work_file(task):
+        if task != "PAINT" and not e.work_file(task):
             self.warn(f"{e.name} {e.task_label(task)} has no work file to publish yet.")
             return
-        src = "your exported textures (.local/Textures)" if task == "TEX" else \
+        src = "your exported textures (.local/Textures)" if task == "PAINT" else \
             f"the saved {os.path.basename(e.work_file(task))}"
         comment, ok = QInputDialog.getText(
             self, f"Publish {e.name} {e.task_label(task)}",

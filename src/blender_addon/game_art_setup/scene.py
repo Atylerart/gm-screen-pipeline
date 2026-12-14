@@ -102,7 +102,8 @@ def configure_exporter(coll, asset_engine_name, out_dir_rel=EXPORT_DIR_REL):
 
 
 def ensure_material(name):
-    mat = bpy.data.materials.get(name)
+    """This file's own material of that name (never a linked one: a model's or a trim sheet's), made if needed."""
+    mat = next((m for m in bpy.data.materials if m.name == name and m.library is None), None)
     if mat is None:
         mat = bpy.data.materials.new(name)
         mat.use_fake_user = True

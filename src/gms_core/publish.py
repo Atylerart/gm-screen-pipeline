@@ -37,7 +37,7 @@ from . import apps, layout, model, project, unreal
 from .util import now_iso, rel
 
 PARTS = ("mesh", "textures", "anims")
-PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"}
+PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "PAINT": "textures", "ANIM": "anims"}
 PART_LABEL = {"mesh": "Mesh", "textures": "Textures", "anims": "Animations"}
 STATES = ("none", "placeholder", "current", "changed")
 STATE_LABEL = {"none": "Not published", "placeholder": "Placeholder in Unreal", "current": "Published, up to date",
@@ -58,15 +58,31 @@ def part_of(task):
     return PART_OF_TASK.get(task, "")
 
 
+def parts_of_task(asset_dir, task, data=None):
+    """The parts a task's Publish sends. Texturing sends the mesh too (with its file's materials), except for
+    skeletal assets (their mesh comes from the rig file) and Material assets (no mesh)."""
+    part = part_of(task)
+    if task != "TEX" or not part:
+        return [part] if part else []
+    data = data if data is not None else model.entity_data(asset_dir)
+    if model.is_skeletal(data) or not model.category(data.get("category", ""))[4]:
+        return ["textures"]
+    return ["mesh", "textures"]
+
+
 def source_file(asset_dir, part, data=None):
-    """The work file a part is published from. Skeletal mesh: the rig file once it exists, else the model."""
+    """The work file a part is published from. Mesh: the rig file of a skeletal asset once it exists, else the
+    Texturing file once it exists (the mesh with its materials), else the model. Textures: the Texturing file once
+    it exists (every map its materials use), else the Painter project's exports."""
+    tex = model.tex_file(asset_dir)
     if part == "mesh":
         data = data if data is not None else model.entity_data(asset_dir)
-        if model.is_skeletal(data) and os.path.isfile(model.rig_file(asset_dir)):
-            return model.rig_file(asset_dir)
-        return model.asset_file(asset_dir)
+        if model.is_skeletal(data):
+            return model.rig_file(asset_dir) if os.path.isfile(model.rig_file(asset_dir)) else \
+                model.asset_file(asset_dir)
+        return tex if os.path.isfile(tex) else model.asset_file(asset_dir)
     if part == "textures":
-        return model.painter_project(asset_dir)
+        return tex if os.path.isfile(tex) else model.painter_project(asset_dir)
     if part == "anims":
         return model.anim_file(asset_dir)
     return ""
@@ -163,15 +179,17 @@ def status(asset_dir, part, data=None):
         return "changed"            # e.g. a character's rig file now exists but only the model was published
     if not unchanged(src, rec.get("fingerprint")):
         return "changed"
+    for r, fp in (rec.get("inputs") or {}).items():      # e.g. the model under the Texturing file, Painter's maps
+        if not unchanged(os.path.join(asset_dir, r.replace("/", os.sep)), fp):
+            return "changed"
     return "placeholder" if rec.get("placeholder") else "current"
 
 
 def task_status(asset_dir, task, data=None):
-    """Status of the part a task publishes ("" for tasks with nothing to publish)."""
-    part = part_of(task)
-    if not part or model.entity_kind(asset_dir) != "asset":
+    """Status of the parts a task publishes ("" for tasks with nothing to publish)."""
+    if model.entity_kind(asset_dir) != "asset":
         return ""
-    return status(asset_dir, part, data)
+    return combine([status(asset_dir, p, data) for p in parts_of_task(asset_dir, task, data)])
 
 
 def combine(states):
@@ -316,7 +334,9 @@ def export_in_blender(root, asset_dir, part, out_dir=None):
 
 
 def default_exporter(root, asset_dir, part):
-    return export_textures(root, asset_dir) if part == "textures" else export_in_blender(root, asset_dir, part)
+    if part == "textures" and not os.path.isfile(model.tex_file(asset_dir)):
+        return export_textures(root, asset_dir)
+    return export_in_blender(root, asset_dir, part)
 
 
 def placeholder_warnings(prev, bounds):
@@ -348,7 +368,7 @@ def placeholder_warnings(prev, bounds):
 # ---------------------------------------------------------------------------
 # Publish
 # ---------------------------------------------------------------------------
-def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue=True, log=print):
+def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue=True, log=print, task=""):
     """Export one part into Export/, record it, and import it into Unreal.
     exporter(root, asset_dir, part) -> {"files": [paths written into Export/], "validation": {"errors",
     "warnings"}, "source", "placeholder"?, "bounds"?} (default: textures copied here, mesh / anims in background
@@ -379,11 +399,13 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
             except OSError:
                 pass
     src = out.get("source") or source_file(asset_dir, part)
+    inputs = {rel(p, asset_dir): fingerprint(p) for p in out.get("inputs") or [] if os.path.isfile(p)}
     rec = {"time": now_iso(), "user": user, "source": rel(src, asset_dir) if src else "",
-           "fingerprint": fingerprint(src) if src else {}, "files": new_rel, "placeholder": placeholder,
+           "fingerprint": fingerprint(src) if src else {}, "inputs": inputs, "trims": out.get("trims") or {},
+           "files": new_rel, "placeholder": placeholder,
            "bounds": out.get("bounds") or prev.get("bounds"), "comment": comment or "", "warnings": warnings[:10]}
     model.update_entity(asset_dir, lambda d: d.setdefault("publish", {}).__setitem__(part, rec))
-    task = next((t for t in ("MDL", "TEX", "ANIM") if PART_OF_TASK[t] == part), "")
+    task = task or next((t for t in ("MDL", "PAINT", "ANIM") if PART_OF_TASK[t] == part), "")
     project.log_activity(root, "publish", asset_dir, task, to=PART_LABEL[part], text=comment)
     what = "placeholder (blockout)" if placeholder else PART_LABEL[part].lower()
     warn = "; ".join(warnings[:3])
@@ -397,12 +419,22 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
 
 
 def publish_task(root, entity_dir, task, comment="", user="", exporter=None, update_ue=True, log=print):
-    """Publish the part a task makes (Modeling / Rigging: mesh, Texturing: textures, Animation: anims)."""
-    part = part_of(task)
-    if not part or model.entity_kind(entity_dir) != "asset":
+    """Publish the parts a task makes (Modeling / Rigging: mesh, Texturing: mesh with its materials + textures,
+    Painting: textures, Animation: anims). Several parts: one result (ok when all were published)."""
+    parts = parts_of_task(entity_dir, task) if model.entity_kind(entity_dir) == "asset" else []
+    if not parts:
         label = model.TASK_LABELS.get(task, task)
         return {"ok": False, "message": f"{label} has nothing to publish (it is done in Unreal or synced as a level)."}
-    return publish(root, entity_dir, part, comment, user, exporter, update_ue, log)
+    if len(parts) == 1:
+        return publish(root, entity_dir, parts[0], comment, user, exporter, update_ue, log, task=task)
+    results = [publish(root, entity_dir, p, comment, user, exporter, False, log, task=task) for p in parts]
+    out = {"ok": all(r.get("ok") for r in results), "warnings": [w for r in results for w in r.get("warnings", [])],
+           "errors": [e for r in results for e in r.get("errors", [])],
+           "message": "; ".join(f"{PART_LABEL[p]}: {r.get('message', '')}" for p, r in zip(parts, results)),
+           "placeholder": any(r.get("placeholder") for r in results)}
+    if update_ue and out["ok"]:      # one import: the mesh with every texture set (import_params "mesh")
+        out["unreal"] = update_unreal(root, entity_dir, "mesh", log=log).get("message", "")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +452,7 @@ def import_params(root, asset_dir, part):
     if part == "anims":
         anims = exported_files(asset_dir, "anims", data)
     params = unreal.import_params(root, asset_dir, mesh, textures, anims)
+    params["trims"] = record(asset_dir, "mesh", data).get("trims") or {}
     placeholder = bool(record(asset_dir, "mesh", data).get("placeholder"))
     params["placeholder"] = placeholder if mesh else False
     if placeholder and model.is_skeletal(data):

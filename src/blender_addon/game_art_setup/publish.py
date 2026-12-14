@@ -6,7 +6,9 @@ collection as a placeholder under the same name (Unreal gets SM_<Asset> right aw
 reimports over it, so level placements keep working). Skeletal assets: <Asset>.blend (model only) publishes a
 static SM_<Asset> placeholder until the rig file has been published; <Asset>_Rig.blend publishes SK_<Asset> with its
 skeleton. Animations/<Asset>_Anim.blend publishes one FBX per action.
-<Env>.blend has no Publish: its level is synced with Unreal (Sync Level)."""
+<Asset>_Tex.blend publishes the mesh with its materials (the model's, linked) and every image those materials use
+(T_<Set>_<Map>); trim sheet slots are sent as the trim sheet's own Unreal material.
+Environment step files have no Publish: their sublevel is synced with Unreal (Sync Level)."""
 import os
 
 import bpy
@@ -24,16 +26,26 @@ PLACEHOLDER_COLL = "GMS_Placeholder_Export"
 # ---------------------------------------------------------------------------
 # What the open file publishes
 # ---------------------------------------------------------------------------
-def current_part():
-    """(asset_dir, part) the open file publishes: ("…", "mesh") for <Asset>.blend, "anims" for the animation file;
-    (None, "") otherwise."""
+def current_parts():
+    """(asset_dir, [parts]) the open file publishes: mesh for the model / rig file, mesh + textures for the
+    Texturing file, anims for the animation file; (None, []) otherwise."""
     if not bpy.data.filepath:
-        return None, ""
+        return None, []
     ed, tasks = model.file_tasks(bpy.data.filepath)
     if not ed or model.entity_kind(ed) != "asset" or not tasks:
-        return None, ""
-    part = publish.part_of(tasks[0])
-    return (ed, part) if part in ("mesh", "anims") else (None, "")
+        return None, []
+    parts = publish.parts_of_task(ed, tasks[0])
+    return (ed, parts) if parts else (None, [])
+
+
+def current_part():
+    """(asset_dir, the open file's first part) or (None, "")."""
+    ed, parts = current_parts()
+    return (ed, parts[0]) if parts else (None, "")
+
+
+def _is_tex_file(asset_dir):
+    return bool(bpy.data.filepath) and model.file_tasks(bpy.data.filepath)[1] == ["TEX"]
 
 
 def _meshes(coll):
@@ -41,6 +53,9 @@ def _meshes(coll):
 
 
 def low_meshes():
+    if _is_tex_file(None):
+        from .texturing import tex_objects
+        return [o for o in tex_objects(bpy.context.scene) if not COLLISION_RE.match(o.name)]
     return _meshes(find_export_collection())
 
 
@@ -89,6 +104,49 @@ def _export_placeholder(name, mesh_type, out_path, objs=None):
 def export_open_file(asset_dir, part, out_dir):
     """Write the open file's publish into out_dir (the asset's Export folder).
     Returns {"files": [paths], "validation": {"errors", "warnings"}, "source", "placeholder", "bounds"}."""
+    if _is_tex_file(asset_dir):
+        return _export_tex_file(asset_dir, part, out_dir)
+    from .texturing import checker_suspended, trim_ue_paths
+    with checker_suspended(bpy.context):        # the UV checker is never published
+        out = _export_work_file(asset_dir, part, out_dir)
+        if part == "mesh":
+            out["trims"] = trim_ue_paths(low_meshes() or blockout_meshes(), project_root())
+    return out
+
+
+def _export_tex_file(asset_dir, part, out_dir):
+    """Texturing file: the mesh with this file's materials, or every map they use."""
+    from .texturing import export_maps, tex_objects, trim_ue_paths
+    data = model.entity_data(asset_dir)
+    errors, warnings, files, inputs, out = [], [], [], [], {}
+    scene = bpy.context.scene
+    if part == "textures":
+        from .scene import build_materials_for_asset
+        build_materials_for_asset(asset_dir, scene.get("gas_use_ao", False))    # Painter's latest maps wired in
+        files, sets, inputs, warnings = export_maps(scene, out_dir)
+        val = publish.validate_textures(sets, int(data.get("texture_size") or 0))
+        errors, warnings = val["errors"], warnings + val["warnings"]
+    elif part == "mesh":
+        objs = tex_objects(scene)
+        name = model.entity_name(asset_dir, data)
+        mesh_type = data.get("mesh_type", "static").upper()
+        if not [o for o in objs if not COLLISION_RE.match(o.name)]:
+            errors.append("The model's Low collection is empty: publish the placeholder from the model file.")
+        else:
+            out_path = os.path.join(out_dir, model.engine_asset_name(name, mesh_type) + ".fbx")
+            if _export_placeholder(name, mesh_type, out_path, objs):
+                files.append(out_path)
+            else:
+                errors.append("The FBX exporter wrote no file.")
+            out["bounds"] = bounds([o for o in objs if not COLLISION_RE.match(o.name)])
+            out["trims"] = trim_ue_paths(objs, project_root())
+            inputs.append(model.asset_file(asset_dir))       # a model change makes this publish out of date
+    out.update({"files": files, "validation": {"errors": errors, "warnings": warnings}, "source": bpy.data.filepath,
+                "placeholder": False, "inputs": inputs})
+    return out
+
+
+def _export_work_file(asset_dir, part, out_dir):
     errors, warnings, files = [], [], []
     data = model.entity_data(asset_dir)
     name = model.entity_name(asset_dir, data)
@@ -171,39 +229,43 @@ class GAS_OT_publish(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return bool(current_part()[1])
+        return bool(current_parts()[1])
 
     def invoke(self, context, event):
-        _d, part = current_part()
-        title = "Publish placeholder (Blockout)" if part == "mesh" and will_be_placeholder() else \
-            f"Publish {publish.PART_LABEL.get(part, '').lower()}"
+        _d, parts = current_parts()
+        title = "Publish placeholder (Blockout)" if parts == ["mesh"] and will_be_placeholder() else \
+            "Publish " + " and ".join(publish.PART_LABEL.get(p, "").lower() for p in parts)
         return props_dialog(context, self, 420, title, "Publish")
 
     def execute(self, context):
-        asset_dir, part = current_part()
+        asset_dir, parts = current_parts()
         root = project_root()
         if not asset_dir or not root:
             self.report({"ERROR"}, "Open an asset's Blender file first")
             return {"CANCELLED"}
-        if (asset_dir, part) in _busy:
+        if any((asset_dir, p) in _busy for p in parts):
             self.report({"WARNING"}, "This asset is already publishing")
             return {"CANCELLED"}
         if bpy.data.is_dirty:
             bpy.ops.wm.save_mainfile()
         try:
-            out = export_open_file(asset_dir, part, model.export_dir(asset_dir))
+            outs = {p: export_open_file(asset_dir, p, model.export_dir(asset_dir)) for p in parts}
         except Exception as e:  # noqa: BLE001
             self.report({"ERROR"}, f"Export failed: {e}")
             return {"CANCELLED"}
-        _busy.add((asset_dir, part))
+        for p in parts:
+            _busy.add((asset_dir, p))
         comment, user = self.comment, user_name(root)
-        label = f"{model.entity_name(asset_dir)} {publish.PART_LABEL[part].lower()}"
+        task = model.file_tasks(bpy.data.filepath)[1][0]
+        label = f"{model.entity_name(asset_dir)} " + " and ".join(publish.PART_LABEL[p].lower() for p in parts)
 
         def work():
-            return publish.publish(root, asset_dir, part, comment, user, exporter=lambda *_a: out, log=log)
+            return publish.publish_task(root, asset_dir, task, comment, user,
+                                        exporter=lambda _r, _d, p: outs[p], log=log)
 
         def done(res, err):
-            _busy.discard((asset_dir, part))
+            for p in parts:
+                _busy.discard((asset_dir, p))
             forget_current()
             redraw()
             if err is not None:
@@ -225,11 +287,12 @@ def publishing(asset_dir, part):
 
 def status_of_open_file():
     """(state, tooltip) of the open file's publish, or ("", "")."""
-    asset_dir, part = current_part()
-    if not part:
+    asset_dir, parts = current_parts()
+    if not parts:
         return "", ""
     _d, data = current_entity()
-    return publish.status(asset_dir, part, data), publish.status_tip(asset_dir, part, data)
+    states = [publish.status(asset_dir, p, data) for p in parts]
+    return publish.combine(states), " ".join(publish.status_tip(asset_dir, p, data) for p in parts)
 
 
 classes = (GAS_OT_publish,)

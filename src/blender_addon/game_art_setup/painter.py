@@ -6,7 +6,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from .common import (ADDON_DIR, COLL_HIGH, COLL_LOW, HIGH_SUFFIX, LOW_SUFFIX, VIEW_TRANSFORMS, current_asset,
-                     project_root, redraw, set_task)
+                     current_task, project_root, redraw, set_task)
 from .gms_core import apps, layout, model
 from .scene import build_materials_for_asset, ensure_material, set_view_transform
 
@@ -27,12 +27,21 @@ def meshes_in(coll):
     return [ob for ob in coll.all_objects if ob.type == "MESH"] if coll else []
 
 
-def export_bake_fbx(coll, path, triangulate):
-    bpy.ops.export_scene.fbx(
-        filepath=path, collection=coll.name, use_selection=False, apply_unit_scale=True,
-        apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y", object_types={"MESH"},
-        use_mesh_modifiers=True, mesh_smooth_type="FACE", use_triangles=triangulate, use_tspace=False,
-        add_leaf_bones=False, bake_anim=False, path_mode="STRIP", embed_textures=False)
+def export_bake_fbx(objs, path, triangulate):
+    """The objects as an FBX for Painter (through a temporary collection: in a Texturing file the model's
+    collections are linked / overridden and share their names)."""
+    tmp = bpy.data.collections.new("GMS_Bake_Export")
+    bpy.context.scene.collection.children.link(tmp)
+    try:
+        for ob in objs:
+            tmp.objects.link(ob)
+        bpy.ops.export_scene.fbx(
+            filepath=path, collection=tmp.name, use_selection=False, apply_unit_scale=True,
+            apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y", object_types={"MESH"},
+            use_mesh_modifiers=True, mesh_smooth_type="FACE", use_triangles=triangulate, use_tspace=False,
+            add_leaf_bones=False, bake_anim=False, path_mode="STRIP", embed_textures=False)
+    finally:
+        bpy.data.collections.remove(tmp)
 
 
 def send_to_painter(context, report):
@@ -44,13 +53,15 @@ def send_to_painter(context, report):
     if bpy.data.is_dirty:
         bpy.ops.wm.save_mainfile()
     name = model.entity_name(asset_dir, data)
-    low, high = bpy.data.collections.get(COLL_LOW), bpy.data.collections.get(COLL_HIGH)
+    from .texturing import tree_collection
+    low, high = tree_collection(context.scene, COLL_LOW), tree_collection(context.scene, COLL_HIGH)
     low_meshes, high_meshes = meshes_in(low), meshes_in(high)
     if not low_meshes:
         report({"ERROR"}, f"No meshes in the '{COLL_LOW}' collection")
         return False
     notes = []
-    bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots)]
+    bare = [ob for ob in low_meshes if not any(s.material for s in ob.material_slots) and ob.library is None
+            and ob.override_library is None]
     if bare:
         mat = ensure_material(name)
         for ob in bare:
@@ -64,13 +75,15 @@ def send_to_painter(context, report):
     os.makedirs(bake_dir, exist_ok=True)
     os.makedirs(model.tex_export_dir(asset_dir), exist_ok=True)
     low_fbx = os.path.join(bake_dir, f"{name}_low.fbx")
-    export_bake_fbx(low, low_fbx, triangulate=True)
+    from .texturing import checker_suspended
+    with checker_suspended(context):          # Painter's texture sets are the real materials, never the checker
+        export_bake_fbx(low_meshes, low_fbx, triangulate=True)
     high_fbx = ""
     if high_meshes:
         high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
-        export_bake_fbx(high, high_fbx, triangulate=False)
+        export_bake_fbx(high_meshes, high_fbx, triangulate=False)
     job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
-    set_task(asset_dir, "TEX", "wip")
+    set_task(asset_dir, "PAINT", "wip")
     context.scene["gas_live_textures"] = True
     try:
         note = install_plugin()
@@ -95,7 +108,8 @@ class GAS_OT_send_to_painter(bpy.types.Operator):
 
 
 class GAS_OT_build_material(bpy.types.Operator):
-    """Build Unreal-matching materials from Painter's exported textures (T_<Set>_BC / _N / _ORM / _E)"""
+    """Wire Painter's exported textures (T_<Set>_BC / _N / _ORM / _E) into this Texturing file's material of the
+    same name, like Unreal's material (rebuilds those materials' nodes)"""
     bl_idname = "gameart.build_material"
     bl_label = "Build Materials"
 
@@ -146,7 +160,7 @@ def live_textures_tick():
     if stamp and stamp != _live["stamp"]:
         first = _live["stamp"] is None
         _live["stamp"] = stamp
-        if not first:
+        if not first and current_task() == "TEX":
             build_materials_for_asset(asset_dir, scene.get("gas_use_ao", False))
             changed = True
     for img in bpy.data.images:
