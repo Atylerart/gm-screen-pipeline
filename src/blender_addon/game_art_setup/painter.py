@@ -83,7 +83,7 @@ def send_to_painter(context, report):
         high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
         export_bake_fbx(high_meshes, high_fbx, triangulate=False)
     job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
-    set_task(asset_dir, "PAINT", "wip")
+    set_task(asset_dir, "TEX", "wip")
     context.scene["gas_live_textures"] = True
     try:
         note = install_plugin()

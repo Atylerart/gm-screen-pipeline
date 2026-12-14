@@ -235,7 +235,7 @@ class GAS_OT_new_asset(bpy.types.Operator):
         if cat[4]:
             col.row().prop(self, "mesh_type", expand=True)
             col.prop(self, "approx_height")
-        if "PAINT" in cat[3] or "TEX" in cat[3]:
+        if "TEX" in cat[3]:
             col.prop(self, "texture_size")
         col.prop(self, "ref_source")
         if cat[4] and not bpy.data.filepath:

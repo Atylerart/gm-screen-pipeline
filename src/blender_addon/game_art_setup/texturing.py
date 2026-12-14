@@ -447,6 +447,23 @@ def finish_tex_file(job):
 
 
 @bpy.app.handlers.persistent
+def on_save_pre(*_args):
+    """Model file: a Low mesh without a material gets the asset's own material, so the Texturing file and Painter
+    have a slot named after the asset (never Painter's "DefaultMaterial")."""
+    if not bpy.data.filepath or current_task() != "MDL":
+        return
+    asset_dir, data = current_asset()
+    exp = next((c for c in bpy.data.collections if c.name.startswith("EXPORT_") and c.library is None), None)
+    if not asset_dir or exp is None:
+        return
+    mat = None
+    for ob in exp.all_objects:
+        if ob.type == "MESH" and not ob.material_slots and ob.get(CHECKER_PROP) is None:
+            mat = mat or ensure_material(model.entity_name(asset_dir, data))
+            ob.data.materials.append(mat)
+
+
+@bpy.app.handlers.persistent
 def on_save_post(*_args):
     if bpy.data.filepath and current_task() == "TEX":
         d = model.find_entity_dir(bpy.data.filepath)
@@ -610,10 +627,14 @@ classes = (GAS_OT_uv_checker, GAS_OT_load_trim, GAS_OT_confirm_trims)
 
 
 def register():
+    if on_save_pre not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(on_save_pre)
     if on_save_post not in bpy.app.handlers.save_post:
         bpy.app.handlers.save_post.append(on_save_post)
 
 
 def unregister():
+    if on_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(on_save_pre)
     if on_save_post in bpy.app.handlers.save_post:
         bpy.app.handlers.save_post.remove(on_save_post)

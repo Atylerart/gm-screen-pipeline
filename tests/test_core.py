@@ -37,9 +37,9 @@ def test_new_project_folders(proj):
         assert os.path.isdir(os.path.join(proj["crate"], sub)), sub
     assert not os.path.exists(os.path.join(proj["crate"], "MDL"))
     data = model.entity_data(proj["crate"])
-    assert data["engine_name"] == "SM_Crate" and list(data["tasks"]) == ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"]
+    assert data["engine_name"] == "SM_Crate" and list(data["tasks"]) == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
     assert model.asset_file(proj["crate"]) == os.path.join(proj["crate"], "Crate.blend")
-    assert model.work_file(proj["crate"], "PAINT") == os.path.join(proj["crate"], "Crate.spp")
+    assert model.painter_project(proj["crate"]) == os.path.join(proj["crate"], "Crate.spp")
     assert model.work_file(proj["crate"], "TEX") == os.path.join(proj["crate"], "Crate_Tex.blend")
     assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor_Blockout.blend")
     assert model.work_file(proj["harbor"], "LAYOUT") == os.path.join(proj["harbor"], "Harbor_Layout.blend")
@@ -67,10 +67,10 @@ def test_character_and_material_folders(proj):
 def test_names_and_categories():
     assert model.validate_name("Crate_01") == ""
     assert model.validate_name("1Crate") and model.validate_name("") and model.validate_name("Cr ate")
-    assert model.tasks_for("Character", "SKELETAL") == ["CONCEPT", "SCULPT", "MDL", "TEX", "PAINT", "RIG", "ANIM",
+    assert model.tasks_for("Character", "SKELETAL") == ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM",
                                                         "IMPLEMENT"]
-    assert model.tasks_for("Prop", "SKELETAL") == ["CONCEPT", "MDL", "TEX", "PAINT", "RIG", "ANIM", "IMPLEMENT"]
-    assert model.tasks_for("Prop", "STATIC") == ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"]
+    assert model.tasks_for("Prop", "SKELETAL") == ["CONCEPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
+    assert model.tasks_for("Prop", "STATIC") == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
     assert model.engine_asset_name("Hero", "skeletal") == "SK_Hero"
 
 
@@ -132,7 +132,7 @@ def test_texture_publish_writes_export(proj):
     for m in ("BC", "N", "ORM"):
         png(os.path.join(model.tex_export_dir(crate), f"T_Crate_{m}.png"))
     assert publish.status(crate, "textures") == "none"
-    r1 = publish.publish_task(root, crate, "PAINT", comment="first", user="me", log=lambda *_: None)
+    r1 = publish.publish_task(root, crate, "TEX", comment="first", user="me", log=lambda *_: None)
     assert r1["ok"], r1
     assert "Unreal not updated" in r1["unreal"]
     assert sorted(os.listdir(model.export_dir(crate))) == ["T_Crate_BC.png", "T_Crate_N.png", "T_Crate_ORM.png"]
@@ -147,7 +147,7 @@ def test_texture_publish_writes_export(proj):
 def test_failed_validation_changes_nothing(proj):
     root, crate = proj["root"], proj["crate"]
     png(os.path.join(model.tex_export_dir(crate), "T_Crate_BC.png"))
-    assert publish.publish_task(root, crate, "PAINT", log=lambda *_: None)["ok"]
+    assert publish.publish_task(root, crate, "TEX", log=lambda *_: None)["ok"]
 
     def bad_export(*_a):
         return {"files": [], "validation": {"errors": ["Scale not applied on SM_Crate"], "warnings": []}}

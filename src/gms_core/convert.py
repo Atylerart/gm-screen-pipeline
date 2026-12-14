@@ -184,16 +184,16 @@ def _task(path, env):
     if ext in model.IMAGE_EXT:
         if folders & REF_FOLDERS:
             return "REF", ""
-        return ("LAYOUT", "") if env else ("PAINT", "Textures")
+        return ("LAYOUT", "") if env else ("TEX", "Textures")
     if env:         # which step's file: by a word in its name, else the first step (Blockout)
         for task, hints in ENV_STEP_WORDS:
             if ws & hints:
                 return task, ""
         return "BLOCKOUT", ""
     if ext == ".spp":
-        return "PAINT", ""
+        return "TEX", ""
     if ext in (".sbs", ".sbsar"):
-        return "PAINT", layout.TEX_DESIGNER_DIR
+        return "TEX", layout.TEX_DESIGNER_DIR
     if ext == ".blend":
         if ws & {"rig", "rigged", "rigging"}:
             return "RIG", ""

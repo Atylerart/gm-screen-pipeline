@@ -217,24 +217,30 @@ def material_instances(dest, textures):
     return out
 
 
-def assign_materials(mesh_path, mis, skeletal):
+def assign_materials(mesh_path, mis, skeletal, sets=()):
+    """Material instances onto the mesh's slots by name. A slot no name matches gets the asset's only texture set
+    when there is exactly one (e.g. Painter's "DefaultMaterial" painted on a slot named after the asset)."""
     if not mis or not eal.does_asset_exist(mesh_path):
         return
     mesh = eal.load_asset(mesh_path)
+    only = mis[sets[0]] if len(sets) == 1 and sets[0] in mis else None
     hits = 0
+
+    def pick(slot):
+        return mis.get(slot) or only
     if skeletal:
         mats = mesh.get_editor_property("materials")
         for sm in mats:
-            slot = str(sm.get_editor_property("material_slot_name"))
-            if slot in mis:
-                sm.set_editor_property("material_interface", mis[slot])
+            mi = pick(str(sm.get_editor_property("material_slot_name")))
+            if mi is not None:
+                sm.set_editor_property("material_interface", mi)
                 hits += 1
         mesh.set_editor_property("materials", mats)
     else:
         for i, sm in enumerate(mesh.get_editor_property("static_materials")):
-            slot = str(sm.get_editor_property("material_slot_name"))
-            if slot in mis:
-                mesh.set_material(i, mis[slot])
+            mi = pick(str(sm.get_editor_property("material_slot_name")))
+            if mi is not None:
+                mesh.set_material(i, mi)
                 hits += 1
     eal.save_asset(mesh_path)
     log(f"Assigned {hits} material slot(s) on {mesh_path.rsplit('/', 1)[-1]}")
@@ -266,7 +272,7 @@ def main():
             mis[slot] = eal.load_asset(path)
         else:
             log(f"Trim sheet material {path} isn't in Unreal yet: publish the trim sheet first (slot {slot})")
-    assign_materials(mesh_path, mis, skeletal)
+    assign_materials(mesh_path, mis, skeletal, sorted(textures))
 
     if P.get("anims"):
         if not eal.does_asset_exist(skel_path):

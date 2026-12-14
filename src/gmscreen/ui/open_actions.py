@@ -47,7 +47,7 @@ class OpenActions:
         if app == "unreal" and e.type == "environment":
             self.open_env_level(e, task)
             return
-        if task == "PAINT":
+        if task == "TEX" and app in ("painter", "designer"):
             self._open_tex(e, app)
             return
         if kind == "files":
@@ -163,7 +163,7 @@ class OpenActions:
             except RuntimeError as ex:
                 self.warn(str(ex))
                 return
-            self._started(e, "PAINT", sbs or "Designer")
+            self._started(e, "TEX", sbs or "Designer")
             return
         if not self.need_app("painter_exe"):
             return
@@ -174,7 +174,7 @@ class OpenActions:
             except (OSError, RuntimeError) as ex:
                 self.warn(f"Could not open Painter: {ex}")
                 return
-            self._started(e, "PAINT", spp)
+            self._started(e, "TEX", spp)
             return
         mdl = e.work_file("MDL")
         if not (e.has_model() and mdl):
@@ -183,7 +183,7 @@ class OpenActions:
             except RuntimeError as ex:
                 self.warn(str(ex))
                 return
-            self._started(e, "PAINT", "Painter")
+            self._started(e, "TEX", "Painter")
             return
         if not self.need_app("blender_exe"):
             return
@@ -204,7 +204,7 @@ class OpenActions:
 
         def done(res):
             if isinstance(res, dict) and res.get("ok"):
-                self._started(self._fresh(e), "PAINT", spp)
+                self._started(self._fresh(e), "TEX", spp)
         self.jobs.run(f"Preparing {e.name} for Painter (export + bake)", work, on_done=done,
                       success_text=f"{e.name}: Painter is opening with the new project")
 

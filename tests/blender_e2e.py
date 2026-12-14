@@ -112,7 +112,7 @@ assert [d for d, _n in texturing.trim_sheets(root)] == [wood]
 bpy.ops.wm.open_mainfile(filepath=src)                                       # the model
 common.forget_current()
 low = bpy.data.objects["Crate_low"]
-low.data.materials.append(scene.ensure_material("Crate"))
+assert [s.material.name for s in low.material_slots] == ["Crate"]      # saving gave it the asset's material
 for ob in bpy.context.view_layer.objects:
     ob.select_set(ob is low)
 assert bpy.ops.gameart.load_trim(trim=wood) == {"FINISHED"}
@@ -162,6 +162,16 @@ assert publish.status(ad, "mesh") == "current"
 with open(model.asset_file(ad), "ab") as f:                             # ... and now really changed
     f.write(b"\0")
 assert publish.status(ad, "mesh") == "changed"
+
+# Painter's "DefaultMaterial" set (a mesh that had no material) goes into the asset's material on its slot
+for mp in ("BC", "N", "ORM"):
+    png(os.path.join(model.tex_export_dir(ad), f"T_DefaultMaterial_{mp}.png"))
+assert scene.build_materials_for_asset(ad) == ["Crate"]
+crate_mat = next(m for m in bpy.data.materials if m.name == "Crate" and m.library is None)
+assert any(n.bl_idname == "ShaderNodeTexImage" and n.image and "DefaultMaterial_BC" in n.image.filepath
+           for n in crate_mat.node_tree.nodes)
+assert not [m for m in bpy.data.materials if m.name == "DefaultMaterial"]
+assert tob[0].material_slots[0].material == crate_mat
 
 # 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_
 hero = model.create_asset(root, "Hero", "Character", "SKELETAL", user="me")

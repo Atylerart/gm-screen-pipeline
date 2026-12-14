@@ -421,7 +421,43 @@ def build_ue_material(mat_name, maps, use_ao=False):
 
 
 def build_materials_for_asset(asset_dir, use_ao=False):
+    """Wire Painter's texture sets into this file's materials and make sure the meshes use them. A set goes into the
+    material of the same name; a set that matches none (Painter's "DefaultMaterial", from a mesh that had no
+    material) goes into the asset's own material when it is the only unmatched one. Meshes without a material get
+    the asset's material. Returns the materials built."""
     sets = model.texture_sets(asset_dir)
+    asset = model.entity_name(asset_dir)
+    meshes = [o for o in bpy.context.scene.objects if o.type == "MESH" and o.library is None and
+              not o.get("gas_scale_ref") and not any(c.name == COLL_REF for c in o.users_collection)]
+    mdl = os.path.normcase(model.asset_file(asset_dir))
+    for o in meshes:        # Texturing file: a slot still showing the model's (linked) material gets this file's own
+        if o.override_library is None:
+            continue
+        for s in o.material_slots:
+            m = s.material
+            if m is not None and m.library is not None and \
+                    os.path.normcase(os.path.normpath(bpy.path.abspath(m.library.filepath))) == mdl:
+                s.link = "OBJECT"
+                s.material = ensure_material(m.name)
+    used = {s.material.name for o in meshes for s in o.material_slots if s.material is not None and
+            s.material.library is None}
+    unmatched = [n for n in sets if n not in used]
+    built = []
     for name, maps in sets.items():
-        build_ue_material(name, maps, use_ao)
-    return list(sets)
+        target = name
+        if name in unmatched and len(unmatched) == 1 and (asset in used or not used or name.lower().startswith(
+                "default")):
+            target = asset                    # e.g. Painter's DefaultMaterial -> <Asset>
+        build_ue_material(target, maps, use_ao)
+        built.append(target)
+    if built:
+        fallback = ensure_material(asset if asset in built else built[0])
+        for o in meshes:
+            if not o.material_slots and o.override_library is None:
+                o.data.materials.append(fallback)
+            for s in o.material_slots:
+                if s.material is None:
+                    if o.override_library is not None:
+                        s.link = "OBJECT"
+                    s.material = fallback
+    return built

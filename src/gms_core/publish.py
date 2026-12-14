@@ -37,7 +37,7 @@ from . import apps, layout, model, project, unreal
 from .util import now_iso, rel
 
 PARTS = ("mesh", "textures", "anims")
-PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "PAINT": "textures", "ANIM": "anims"}
+PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"}
 PART_LABEL = {"mesh": "Mesh", "textures": "Textures", "anims": "Animations"}
 STATES = ("none", "placeholder", "current", "changed")
 STATE_LABEL = {"none": "Not published", "placeholder": "Placeholder in Unreal", "current": "Published, up to date",
@@ -59,13 +59,15 @@ def part_of(task):
 
 
 def parts_of_task(asset_dir, task, data=None):
-    """The parts a task's Publish sends. Texturing sends the mesh too (with its file's materials), except for
-    skeletal assets (their mesh comes from the rig file) and Material assets (no mesh)."""
+    """The parts a task's Publish sends. Texturing sends the mesh too (with its file's materials) once the
+    Texturing file exists, except for skeletal assets (their mesh comes from the rig file) and Material assets (no
+    mesh); without the file it sends Painter's exported textures."""
     part = part_of(task)
     if task != "TEX" or not part:
         return [part] if part else []
     data = data if data is not None else model.entity_data(asset_dir)
-    if model.is_skeletal(data) or not model.category(data.get("category", ""))[4]:
+    if model.is_skeletal(data) or not model.category(data.get("category", ""))[4] or \
+            not os.path.isfile(model.tex_file(asset_dir)):
         return ["textures"]
     return ["mesh", "textures"]
 
@@ -405,7 +407,7 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
            "files": new_rel, "placeholder": placeholder,
            "bounds": out.get("bounds") or prev.get("bounds"), "comment": comment or "", "warnings": warnings[:10]}
     model.update_entity(asset_dir, lambda d: d.setdefault("publish", {}).__setitem__(part, rec))
-    task = task or next((t for t in ("MDL", "PAINT", "ANIM") if PART_OF_TASK[t] == part), "")
+    task = task or next((t for t in ("MDL", "TEX", "ANIM") if PART_OF_TASK[t] == part), "")
     project.log_activity(root, "publish", asset_dir, task, to=PART_LABEL[part], text=comment)
     what = "placeholder (blockout)" if placeholder else PART_LABEL[part].lower()
     warn = "; ".join(warnings[:3])

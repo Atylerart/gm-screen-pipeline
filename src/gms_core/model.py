@@ -34,12 +34,12 @@ THUMBNAIL_FILE = "thumbnail.png"
 #   SCULPT     <Asset>_Sculpt.blend (characters and hero assets)
 #   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
 #   TEX        <Asset>_Tex.blend (Blender): links the model read-only and applies its materials (trim sheets,
-#              Painter's maps, images made in Blender); Publish sends the mesh with these materials + every map
-#   PAINT      <Asset>.spp (Painter) / Designer graph: painted texture sets, linked into the Tex file's materials
+#              Painter's maps, images made in Blender); Publish sends the mesh with these materials + every map.
+#              Painter is part of it (Send to Painter in the Texturing file): <Asset>.spp, its maps wired in by name
 #   RIG        <Asset>_Rig.blend (skeletal)
 #   ANIM       Animations/<Asset>_Anim.blend (skeletal)
 #   IMPLEMENT  in Unreal: materials, Blueprint, collision, LODs (the asset's Unreal folder)
-ASSET_TASKS = ["CONCEPT", "SCULPT", "MDL", "TEX", "PAINT", "RIG", "ANIM", "IMPLEMENT"]
+ASSET_TASKS = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
 # Environment tasks in pipeline order: (id, label, short code, file suffix). Every step has its own Blender file
 # (<Env>_<Suffix>.blend) and its own Unreal sublevel (<Env>_<Suffix>) under the environment's main level; each pair
 # is synced both ways (Sync Level).
@@ -54,18 +54,17 @@ ENV_TASK_IDS = [t[0] for t in ENV_TASKS]
 ENV_STEP = {t[0]: t[3] for t in ENV_TASKS}
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
 TASK_LABELS = {"CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing",
-               "PAINT": "Painting",
                "RIG": "Rigging", "ANIM": "Animation", "IMPLEMENT": "Implementation"}
 TASK_LABELS.update({t[0]: t[1] for t in ENV_TASKS})
-TASK_CODES = {"CONCEPT": "CPT", "SCULPT": "SCL", "MDL": "MDL", "TEX": "TEX", "PAINT": "PNT", "RIG": "RIG",
+TASK_CODES = {"CONCEPT": "CPT", "SCULPT": "SCL", "MDL": "MDL", "TEX": "TEX", "RIG": "RIG",
               "ANIM": "ANM",
               "IMPLEMENT": "IMP"}
 TASK_CODES.update({t[0]: t[2] for t in ENV_TASKS})
-TASK_APPS = {"CONCEPT": "files", "SCULPT": "blender", "MDL": "blender", "TEX": "blender", "PAINT": "painter",
+TASK_APPS = {"CONCEPT": "files", "SCULPT": "blender", "MDL": "blender", "TEX": "blender",
              "RIG": "blender",
              "ANIM": "blender", "IMPLEMENT": "unreal"}
 TASK_APPS.update({t[0]: "blender" for t in ENV_TASKS})
-UE_TASKS = ("MDL", "RIG", "ANIM", "TEX", "PAINT")       # asset tasks whose Publish exports to Unreal
+UE_TASKS = ("MDL", "RIG", "ANIM", "TEX")       # asset tasks whose Publish exports to Unreal
 PRIORITIES = ["low", "medium", "high", "urgent"]
 PRIORITY_LABEL = {"low": "Low", "medium": "Medium", "high": "High", "urgent": "Urgent"}
 
@@ -75,18 +74,18 @@ PRIORITY_LABEL = {"low": "Low", "medium": "Medium", "high": "High", "urgent": "U
 # A trim sheet is a Material asset: its <Name>_Tex.blend holds the material <Name> that models link (Load Trim Sheet).
 # ---------------------------------------------------------------------------
 CATEGORIES = [
-    ("Character",    "Character",    "SKELETAL", ["CONCEPT", "SCULPT", "MDL", "TEX", "PAINT", "RIG", "ANIM", "IMPLEMENT"], True),
-    ("Weapon",       "Weapon",       "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Vehicle",      "Vehicle",      "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Prop",         "Prop",         "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Foliage",      "Foliage",      "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Rock",         "Rock",         "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Architecture", "Architecture", "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("ModularKit",   "Modular Kit",  "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Terrain",      "Terrain",      "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
-    ("Decal",        "Decal",        "STATIC",   ["CONCEPT", "TEX", "PAINT", "IMPLEMENT"], False),
-    ("Material",     "Material",     "STATIC",   ["CONCEPT", "TEX", "PAINT", "IMPLEMENT"], False),
-    ("VFXMesh",      "VFX Mesh",     "STATIC",   ["CONCEPT", "MDL", "TEX", "PAINT", "IMPLEMENT"], True),
+    ("Character",    "Character",    "SKELETAL", ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"], True),
+    ("Weapon",       "Weapon",       "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Vehicle",      "Vehicle",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Prop",         "Prop",         "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Foliage",      "Foliage",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Rock",         "Rock",         "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Architecture", "Architecture", "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("ModularKit",   "Modular Kit",  "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Terrain",      "Terrain",      "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
+    ("Decal",        "Decal",        "STATIC",   ["CONCEPT", "TEX", "IMPLEMENT"], False),
+    ("Material",     "Material",     "STATIC",   ["CONCEPT", "TEX", "IMPLEMENT"], False),
+    ("VFXMesh",      "VFX Mesh",     "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
     ("Lighting",     "Lighting",     "STATIC",   ["CONCEPT", "IMPLEMENT"],               False),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
@@ -273,7 +272,7 @@ def find_env_dir(path):
 
 def file_tasks(path):
     """(entity_dir, [tasks]) a work file serves: <Asset>.blend -> MDL, <Asset>_Rig.blend -> RIG, <Asset>_Tex.blend -> TEX,
-    <Asset>.spp -> PAINT, the animation file
+    <Asset>.spp -> TEX, the animation file
     -> ANIM, <Env>.blend -> BLOCKOUT, LAYOUT. ("", []) for anything else (Export, .local, other files)."""
     ed = find_entity_dir(path)
     if not ed:
@@ -291,7 +290,7 @@ def file_tasks(path):
     if p == os.path.normcase(tex_file(ed)):
         return ed, ["TEX"]
     if p == os.path.normcase(painter_project(ed)):
-        return ed, ["PAINT"]
+        return ed, ["TEX"]
     if p == os.path.normcase(anim_file(ed)):
         return ed, ["ANIM"]
     return ed, []
@@ -431,8 +430,6 @@ def work_file(entity_dir, task):
         return env_file(entity_dir, task) if task in ENV_TASK_IDS else ""
     if task == "TEX":
         return tex_file(entity_dir)
-    if task == "PAINT":
-        return painter_project(entity_dir)
     if task == "ANIM":
         return anim_file(entity_dir)
     if task == "RIG":

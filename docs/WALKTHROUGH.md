@@ -35,7 +35,7 @@ Project root/
                                 (trim sheets stay linked; Painter's maps wired in); Publish sends the mesh with
                                 these materials and every map. A Material asset's holds the material other assets
                                 link with Load Trim Sheet (a trim sheet)
-      <Asset>.spp               Painting (Painter)
+      <Asset>.spp               Painter project (Send to Painter from the Texturing file)
       Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
       Ref/                      reference images
       Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
