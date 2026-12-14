@@ -52,6 +52,6 @@ def test_no_1x_leftovers():
     hits = []
     for f in py_files(SRC):
         for n, line in enumerate(open(f, encoding="utf-8"), 1):
-            if pat.search(line) and "RETIRED_ADDONS" not in line:     # the 1.x add-on install removes
+            if pat.search(line):
                 hits.append(f"{os.path.relpath(f, ROOT)}:{n}: {line.strip()}")
     assert not hits, "\n".join(hits)

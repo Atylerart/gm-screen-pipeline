@@ -38,8 +38,6 @@ ADDONS = [(ADDON_MODULE, ADDON_NAME)]   # (module folder, bl_info name)
 PLUGIN_FILE = apps.PAINTER_PLUGIN_FILE
 MIN_BLENDER = (5, 3)          # the add-ons' bl_info["blender"]
 MANIFEST_FILE = "integrations.json"
-# Add-ons from GM's Screen 1.x that 2.0 retires (VFX): disabled and moved out of Blender's add-on folder on install
-RETIRED_ADDONS = {"shot_setup": "Shot Setup (New Shot / Effect)"}
 ENABLE_SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts",
                              "blender_enable_addon.py")
 
@@ -278,9 +276,8 @@ def _replace_tree(src, dst):
 
 
 def enable_addons(exe, modules, log=print, timeout=300):
-    """Enable the add-ons in that Blender's preferences ("-module": disable it) (background Blender, saves
-    userpref.blend only when something changed). Returns {module: 'enabled' | 'already-enabled' | 'disabled' |
-    'not-enabled' | 'failed'} (module without the "-")."""
+    """Enable the add-ons in that Blender's preferences (background Blender, saves userpref.blend only when
+    something changed). Returns {module: 'enabled' | 'already-enabled' | 'failed'}."""
     cmd = [exe, "-b", "-noaudio", "--python-exit-code", "1", "--python", ENABLE_SCRIPT, "--"] + list(modules)
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=no_window_flags(),
@@ -289,32 +286,11 @@ def enable_addons(exe, modules, log=print, timeout=300):
         log(f"    could not run Blender: {e}")
         return {m: "failed" for m in modules}
     found = dict(re.findall(r"^GMS_ADDON (\S+) (\S+)", r.stdout or "", re.M))
-    states = {m.lstrip("-"): found.get(m.lstrip("-"), "failed") for m in modules}
+    states = {m: found.get(m, "failed") for m in modules}
     if "failed" in states.values():
         tail = "\n".join(((r.stdout or "") + (r.stderr or "")).strip().splitlines()[-12:])
         log(f"    Blender exited with code {r.returncode}:\n{tail}")
     return states
-
-
-def retire_addons(v, cfg, exe, change_prefs, log=print):
-    """Disable the retired 1.x add-ons in that Blender's preferences and move their folders to
-    scripts/gms_retired_addons (kept, not deleted; Blender no longer loads them)."""
-    addons_dir = os.path.join(cfg, "scripts", "addons")
-    found = [m for m in RETIRED_ADDONS if os.path.isdir(os.path.join(addons_dir, m))]
-    if not found:
-        return
-    if change_prefs and exe and os.path.isfile(os.path.join(cfg, "config", "userpref.blend")):
-        enable_addons(exe, ["-" + m for m in found], log)
-    for m in found:
-        dst = os.path.join(cfg, "scripts", "gms_retired_addons", m)
-        try:
-            shutil.rmtree(dst, ignore_errors=True)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.move(os.path.join(addons_dir, m), dst)
-            log(f"Blender {_vtext(v)}: retired {RETIRED_ADDONS[m]} (moved to {dst})")
-        except OSError as e:
-            log(f"Blender {_vtext(v)}: could not remove {RETIRED_ADDONS[m]}: {e}. Remove it in Edit > Preferences"
-                " > Add-ons.")
 
 
 def install_blender(log=print, enable=True, settings_exe=""):
@@ -354,7 +330,6 @@ def install_blender(log=print, enable=True, settings_exe=""):
             what = f"updated {before} -> {version}" if before else f"installed {version}"
             log(f"Blender {_vtext(v)}: {name} {what}\n  {dst}")
             copied.append((module, name))
-        retire_addons(v, cfg, exes.get(v), enable and not running, log)
         if not enable or not copied:
             continue
         listed = " and ".join(f"'{n}'" for _, n in copied)
