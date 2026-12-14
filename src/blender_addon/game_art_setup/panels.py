@@ -6,7 +6,7 @@ from bpy.props import EnumProperty, StringProperty
 
 from . import publish as pub
 from . import server
-from .common import VIEW_TRANSFORMS, current_entity, current_task, task_info
+from .common import VIEW_TRANSFORMS, current_entity, current_task, step_collection_name, task_info
 from .gms_core import model, publish
 
 # publish dots (grey / blue / green / orange, as in GM's Screen)
@@ -102,9 +102,10 @@ def draw_env(layout, env_dir, data, task):
     draw_tasks(layout, env_dir, data)
     tools = layout.box()
     tools.label(text="This step", icon="TOOL_SETTINGS")
-    tools.label(text="Each step has its own file and Unreal sublevel.", icon="INFO")
-    tools.label(text="Earlier steps show as GUIDE_ collections.")
+    tools.label(text=f"Work in the {step_collection_name(task)} collection.", icon="INFO")
+    tools.label(text="Earlier steps show as GUIDE_ collections (read-only).")
     tools.operator("gameart.link_asset", icon="LINKED")
+    tools.operator("gameart.make_asset", icon="ASSET_MANAGER")
 
 
 def draw_asset(layout, context, asset_dir, data, task):

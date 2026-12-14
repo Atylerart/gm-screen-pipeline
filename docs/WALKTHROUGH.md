@@ -38,7 +38,9 @@ Project root/
       .local/Textures/  .local/Bake/                                 this person's Painter output, not shared
   Environments/<Env>/environment.json  <Asset>/  Ref/
       <Env>_Blockout.blend  <Env>_Layout.blend  <Env>_Dressing.blend  <Env>_Lighting.blend  <Env>_Polish.blend
-                                one file per step; each links the earlier steps in as read-only GUIDE_<Step>
+                                one file per step, each with one collection named after the step (Blockout,
+                                Layout, ...); later steps link the earlier ones in as read-only GUIDE_<Step>
+                                (the Blockout guide as wireframe)
       .pipeline/level_sync_<TASK>.json                                last sync of each step file with its sublevel
 ```
 
@@ -231,7 +233,8 @@ See the table in section 2.
 | `refcopy.py` | Copying reference images in the background |
 | `steps.py` | Task files (open or make: sculpt, rig, animation, environment steps with guides), Previous / Next step |
 | `rig.py` | Update Mesh from Model (rig file) |
-| `linking.py` | Link Asset into an environment step file |
+| `linking.py` | Link Asset into an environment step file (into the step's own collection) |
+| `breakdown.py` | Make Asset from Selection: blockout pieces become an environment asset, linked back in their place |
 | `export.py` | FBX export of the export collection and of each action, with mesh and collision checks |
 | `publish.py` | The Publish button, placeholders (Blockout while Low is empty), the open file's status dot |
 | `painter.py` | Send to Painter (bake meshes + job), materials from Painter's textures |

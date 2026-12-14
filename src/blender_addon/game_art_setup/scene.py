@@ -6,7 +6,7 @@ import re
 
 import bpy
 
-from .common import (COLL_BLOCKOUT, COLL_HIGH, COLL_LOW, COLL_COLLISION, COLL_REF, ENV_COLLECTIONS, VIEW_TRANSFORMS,
+from .common import (COLL_BLOCKOUT, COLL_HIGH, COLL_LOW, COLL_COLLISION, COLL_REF, VIEW_TRANSFORMS, step_collection_name,
                      log, prefs)
 from .gms_core import model
 
@@ -166,27 +166,30 @@ def add_scale_reference(ref_coll):
     return "1.8 m proxy"
 
 
-def setup_env_scene(context, name):
-    """Scene for an environment's <Env>.blend (the open scene is kept): metric units, the preview look, Ref with the
-    scale reference, and the Blockout / Library_Instances / Unique_Instances collections. Returns notes for the
-    report."""
+def setup_env_scene(context, name, task="BLOCKOUT"):
+    """Scene for one environment step file <Env>_<Step>.blend (the open scene is kept): metric units, the preview
+    look, Ref with the scale reference, and the step's own collection (Blockout, Layout, Dressing, ...). Earlier
+    steps come in as guides (steps.link_step_guides). Returns notes for the report."""
     scene = context.scene
     set_units(scene)
     set_view_transform(scene)
     ref = ensure_collection(COLL_REF)
     ref.hide_render = True
     notes = [f"scale reference: {add_scale_reference(ref)}"]
-    for c in ENV_COLLECTIONS:
-        ensure_collection(c)
+    ensure_collection(step_collection_name(task))
     scene["gas_env"] = name
     return notes
 
 
 def clear_startup_objects(scene):
-    """Blender's default Cube, Light and Camera (by name), as in a new file."""
+    """Blender's default Cube, Light and Camera (by name), as in a new file, and the startup "Collection" once it
+    is empty."""
     for ob in list(scene.objects):
         if ob.name in ("Cube", "Light", "Camera"):
             bpy.data.objects.remove(ob)
+    coll = bpy.data.collections.get("Collection")
+    if coll is not None and coll.library is None and not coll.objects and not coll.children:
+        bpy.data.collections.remove(coll)
 
 
 def setup_model_scene(name, mesh_type):

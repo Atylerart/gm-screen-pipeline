@@ -22,7 +22,13 @@ COLL_HIGH = "High"
 COLL_LOW = "Low"
 COLL_RIG = "Rig"                 # armature, in <Asset>_Rig.blend only (never in the model file)
 COLL_COLLISION = "Collision"
-ENV_COLLECTIONS = [COLL_BLOCKOUT, "Library_Instances", "Unique_Instances"]     # in <Env>.blend
+GUIDE_PREFIX = "GUIDE_"          # earlier environment steps, linked read-only into a later step's file
+BREAKDOWN_COLL = "GMS_Breakdown"  # carries the pieces Make Asset from Selection hands to the new asset file
+
+
+def step_collection_name(task):
+    """The one collection an environment step file works in: Blockout, Layout, Dressing, Lighting, Polish."""
+    return model.ENV_STEP.get(task, COLL_BLOCKOUT)
 LOW_SUFFIX = "_low"
 HIGH_SUFFIX = "_high"
 

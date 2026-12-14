@@ -28,8 +28,12 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **One file and one sublevel per environment step.** Blockout, Layout, Set Dressing, Lighting and Polish each have
   `<Env>_<Step>.blend` and an Unreal sublevel `<Env>_<Step>` under the main level `<Env>`. Sync Level sends a step
   file to its own sublevel and brings that sublevel's changes back, so a step never overwrites another. A new step
-  file shows the earlier steps as read-only `GUIDE_<Step>` collections (linked, so they stay current). Every step
-  opens in Blender or in Unreal (with that step's sublevel current).
+  file holds one collection named after the step and shows the earlier steps as read-only `GUIDE_<Step>`
+  collections (linked, so they stay current; the Blockout guide is wireframe). Every step opens in Blender or in
+  Unreal (with that step's sublevel current).
+- **Make Asset from Selection** (environment step files): selected blockout pieces become an asset of the
+  environment (`Environments/<Env>/<Asset>`, with its own Modeling and Texturing tasks; the pieces are its Blockout,
+  so Unreal gets a placeholder), and are swapped for a linked copy of it.
 - **Characters keep the rig in its own file.** `<Asset>.blend` is the model only; Rigging makes `<Asset>_Rig.blend`
   with a copy of the Low mesh, and Animation links the rig from it. Before there is a rig, Publish sends the model as
   a static `SM_<Asset>` placeholder; the rig file publishes `SK_<Asset>` with its skeleton. Update Mesh from Model

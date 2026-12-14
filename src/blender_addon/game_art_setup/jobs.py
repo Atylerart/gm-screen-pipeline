@@ -3,7 +3,9 @@
     blender -b [file.blend] --python-expr <apps.BLENDER_JOB_RUNNER>      with GMS_BLENDER_JOB=<job.json>
 
 Ops:
-    build_asset_scene  {asset_dir, out_file, approx_height}   new <Asset>.blend from the startup scene
+    build_asset_scene  {asset_dir, out_file, approx_height[, blockout_from]}
+                                                              new <Asset>.blend from the startup scene (blockout_from:
+                                                              a .blend whose GMS_Breakdown objects become its Blockout)
     build_env_scene    {env_dir, task, out_file}              new <Env>_<Step>.blend (earlier steps as guides)
     publish_export     {root, entity_dir, part, out_dir}      the open asset file's mesh / animations into Export
     send_to_painter    {}                                     the open Modeling file's bake meshes, then Painter
@@ -18,7 +20,7 @@ import traceback
 
 import bpy
 
-from .common import COLL_REF, log
+from .common import BREAKDOWN_COLL, COLL_BLOCKOUT, COLL_REF, log
 from .gms_core import apps, model
 from .gms_core.util import read_json
 
@@ -37,22 +39,40 @@ def build_asset_scene(cmd):
     h = float(cmd.get("approx_height", 1.0))
     bpy.context.scene["gas_ref_height"] = h
     scale_ref = add_scale_reference(ref)
+    pieces = _take_blockout(cmd["blockout_from"]) if cmd.get("blockout_from") else 0
     o = g = 0
     ref_dir = model.ref_dir(asset_dir)
     if os.path.isdir(ref_dir) and os.listdir(ref_dir):
         o, g = load_reference_images(bpy.data.collections[COLL_REF], ref_dir, h)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     bpy.ops.wm.save_as_mainfile(filepath=out, check_existing=False)
-    return {"file": out, "scale_ref": scale_ref, "refs_ortho": o, "refs_grid": g}
+    return {"file": out, "scale_ref": scale_ref, "refs_ortho": o, "refs_grid": g, "blockout_pieces": pieces}
+
+
+def _take_blockout(path):
+    """Append the GMS_Breakdown objects of path into this file's Blockout collection. Returns how many."""
+    with bpy.data.libraries.load(path, link=False) as (src, dst):
+        dst.collections = [c for c in src.collections if c == BREAKDOWN_COLL]
+    blockout = next(c for c in bpy.context.scene.collection.children if c.name == COLL_BLOCKOUT)
+    n = 0
+    for c in dst.collections:
+        if c is None:
+            continue
+        for ob in list(c.objects):
+            blockout.objects.link(ob)
+            n += 1
+        bpy.data.collections.remove(c)
+    return n
 
 
 def build_env_scene(cmd):
     from .scene import clear_startup_objects, setup_env_scene
     env_dir, out = cmd["env_dir"], cmd["out_file"]
     clear_startup_objects(bpy.context.scene)
-    notes = setup_env_scene(bpy.context, model.entity_name(env_dir))
+    task = cmd.get("task", "BLOCKOUT")
+    notes = setup_env_scene(bpy.context, model.entity_name(env_dir), task)
     from .steps import link_step_guides
-    linked = link_step_guides(env_dir, cmd.get("task", "BLOCKOUT"))
+    linked = link_step_guides(env_dir, task)
     if linked:
         notes.append("guides: " + ", ".join(model.ENV_STEP[t] for t in linked))
     os.makedirs(os.path.dirname(out), exist_ok=True)

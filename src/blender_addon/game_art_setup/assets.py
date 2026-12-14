@@ -392,7 +392,7 @@ class GAS_OT_new_env(bpy.types.Operator):
             return {"CANCELLED"}
         if self.clear_startup and not bpy.data.filepath:
             clear_startup_objects(context.scene)
-        setup_env_scene(context, name)
+        setup_env_scene(context, name, "BLOCKOUT")
         blockout = model.env_file(env_dir, "BLOCKOUT", name)
         bpy.ops.wm.save_as_mainfile(filepath=blockout, check_existing=False)
         set_task(env_dir, "BLOCKOUT", "wip", blockout)

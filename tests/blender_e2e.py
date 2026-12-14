@@ -141,24 +141,77 @@ assert len([o for o in bpy.data.objects if o.name.startswith("Hero_body")]) == 1
 assert abs(max(v.co.z for v in body.data.vertices) - 1.2) < 1e-3
 
 # 5. environment steps: each has its own file and sublevel; a later step links the earlier ones in as guides
-from game_art_setup import levelsync_scene  # noqa: E402
+import json  # noqa: E402
+import subprocess  # noqa: E402
+
+from game_art_setup import breakdown, levelsync_scene  # noqa: E402
 bpy.ops.wm.open_mainfile(filepath=lay)
 common.forget_current()
-blk = add_cube("Harbor_ground", scene.ENV_COLLECTIONS[0], size=10)
+local_colls = lambda: sorted(c.name for c in bpy.data.collections if c.library is None and c.override_library is None)  # noqa: E731
+assert local_colls() == ["Blockout", "Ref"], local_colls()                 # one collection per step file
+assert "Crate" in [o.name for o in bpy.data.collections["Blockout"].objects]   # Link Asset places into it
+blk = add_cube("Harbor_ground", "Blockout", size=10)
+
+# Make Asset from Selection: a blockout piece becomes an asset of this environment, linked back in its place
+crane = add_cube("Crane", "Blockout", size=2)
+crane.location = (3.0, 3.0, 1.0)
+bpy.context.view_layer.update()
+for ob in bpy.context.view_layer.objects:
+    ob.select_set(ob is crane)
+
+
+def build_in_subprocess(cmd):
+    """The background Blender job, run by a separate bpy process (as the add-on's own Blender would)."""
+    code = ("import sys, json; sys.path.insert(0, sys.argv[1]); import bpy; from game_art_setup import jobs; "
+            "print('GMS_RESULT ' + json.dumps(jobs.build_asset_scene(json.loads(sys.argv[2]))))")
+    out = subprocess.run([sys.executable, "-c", code, sys.argv[1], json.dumps(cmd)], capture_output=True, text=True)
+    assert out.returncode == 0 and "GMS_RESULT" in out.stdout, out.stdout[-1500:] + out.stderr[-1500:]
+    res = json.loads(out.stdout.split("GMS_RESULT ", 1)[1].splitlines()[0])
+    assert res["blockout_pieces"] == 1, res
+    return res
+
+
+breakdown.build_asset_file = build_in_subprocess
+assert bpy.ops.gameart.make_asset(asset_name="Crane", category="Prop") == {"FINISHED"}
+crane_dir = model.asset_dir_for(root, "Crane", "Prop", env="Harbor")
+assert os.path.isfile(model.asset_file(crane_dir)), crane_dir
+assert model.entity_data(crane_dir)["environment"] == "Harbor"
+inst = bpy.data.objects["Crane"]
+assert inst.instance_type == "COLLECTION" and inst.instance_collection.library is not None
+assert inst.instance_collection.name == "Blockout"                       # placeholder until it's modelled
+assert (inst.location - __import__("mathutils").Vector((3, 3, 0))).length < 1e-4, inst.location   # bottom centre
+piece = inst.instance_collection.objects[0]
+assert abs(piece.matrix_world.translation.z - 1.0) < 1e-4 and piece.matrix_world.translation.xy.length < 1e-4
+assert inst.name in bpy.data.collections["Blockout"].objects
 bpy.ops.wm.save_mainfile()
 assert common.current_task() == "BLOCKOUT"
-assert bpy.ops.gameart.step(direction=1) == {"FINISHED"}             # Next step: Layout
+
+assert bpy.ops.gameart.step(direction=1) == {"FINISHED"}             # Next step: a new Layout file
 layout_file = model.env_file(ed, "LAYOUT")
 assert os.path.normcase(bpy.data.filepath) == os.path.normcase(layout_file), bpy.data.filepath
 assert layout_file.endswith("Harbor_Layout.blend")
 common.forget_current()
 assert common.current_task() == "LAYOUT"
-assert "GUIDE_Blockout" in bpy.data.collections, list(bpy.data.collections)
-guide_obs = [o for o in bpy.data.objects if o.name == "Harbor_ground"]
-assert guide_obs and guide_obs[0].library is not None                # linked, read-only
-assert "Harbor_ground" not in [o.name for o in levelsync_scene.level_objects(bpy.context.scene)[0]]
+
+
+def check_layout_guides():
+    assert local_colls() == ["GUIDE_Blockout", "Layout", "Ref"], local_colls()   # no Blockout of its own
+    guide = bpy.data.collections["GUIDE_Blockout"]
+    assert guide.hide_select
+    wire = [o for o in guide.all_objects if o.name == "Harbor_ground"]
+    assert wire and all(o.display_type == "WIRE" for o in wire), [(o.name, o.display_type) for o in wire]
+    assert all(o.library is not None or o.override_library is not None for o in guide.all_objects)
+    synced = [o.name for o in levelsync_scene.level_objects(bpy.context.scene)[0]]
+    assert "Harbor_ground" not in synced and "Crane" not in synced, synced
+
+
+check_layout_guides()
+bpy.ops.wm.save_mainfile()
 assert bpy.ops.gameart.step(direction=-1) == {"FINISHED"}            # Previous step: back to Blockout
 assert os.path.normcase(bpy.data.filepath) == os.path.normcase(lay)
+assert bpy.ops.gameart.step(direction=1) == {"FINISHED"}             # and forward again: the guide is still wire
+common.forget_current()
+check_layout_guides()
 assert model.next_step(ed, "BLOCKOUT", -1) == "" and model.next_step(ed, "POLISH", 1) == ""
 
 # every icon name the add-on uses exists in this Blender (a wrong one breaks the whole panel)

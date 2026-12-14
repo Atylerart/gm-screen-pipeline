@@ -136,10 +136,11 @@ def blender_job_log():
     return os.path.join(log_dir(), "blender_jobs.log")
 
 
-def launch_blender(cmd=None, blend_file="", background=False, capture=False, factory_startup=False):
+def launch_blender(cmd=None, blend_file="", background=False, capture=False, factory_startup=False, exe=None):
     """Start Blender, optionally with a file, and run cmd once the add-on has loaded. Background jobs write their
-    output to the caller (capture=True) or to blender_jobs.log. Returns the Popen."""
-    args = [blender_exe()]
+    output to the caller (capture=True) or to blender_jobs.log. exe: this Blender instead of the one in Settings
+    (the add-on passes its own). Returns the Popen."""
+    args = [exe if exe and os.path.isfile(exe) else blender_exe()]
     env = dict(os.environ)
     if cmd:
         job = os.path.join(tempfile.gettempdir(), f"gms_blender_job_{os.getpid()}_{int(time.time() * 1000)}.json")
@@ -166,11 +167,11 @@ def launch_blender(cmd=None, blend_file="", background=False, capture=False, fac
                             stdin=subprocess.DEVNULL)
 
 
-def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False, log=None, cancelled=None):
+def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False, log=None, cancelled=None, exe=None):
     """Run cmd in background Blender and wait. The job answers with a line "GMS_RESULT {json}".
     log(line): optional, gets every output line. cancelled(): optional, True stops Blender.
     Returns (result dict or None, last output lines)."""
-    p = launch_blender(cmd, blend_file, background=True, capture=True, factory_startup=factory_startup)
+    p = launch_blender(cmd, blend_file, background=True, capture=True, factory_startup=factory_startup, exe=exe)
     res, tail = None, []
     t0 = time.time()
     try:

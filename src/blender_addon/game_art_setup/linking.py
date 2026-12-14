@@ -4,7 +4,8 @@ import os
 import bpy
 from bpy.props import EnumProperty
 
-from .common import COLL_BLOCKOUT, COLL_LOW, current_env, load_last_root, project_root
+from .common import (COLL_BLOCKOUT, COLL_LOW, current_env, current_task, load_last_root, project_root,
+                     step_collection_name)
 from .gms_core import model
 from .gms_core.util import rel
 from .scene import export_collection_name
@@ -65,6 +66,36 @@ def _low_count(src):
         return 1
 
 
+def step_collection(context):
+    """The open environment step file's own collection (Blockout, Layout, ...), else the scene's top collection."""
+    name = step_collection_name(current_task())
+    top = context.scene.collection
+    return next((c for c in top.children if c.name == name and c.library is None and c.override_library is None),
+                top)
+
+
+def place_asset(context, asset_dir, location, target=None):
+    """Link an asset's collection from its Blender file and place it as an instance at location (in target, else
+    this step's collection). Returns (instance object, is_placeholder). Raises ValueError with a message."""
+    data = model.entity_data(asset_dir)
+    name = data.get("name", os.path.basename(asset_dir))
+    src = model.existing_work_file(asset_dir, "MDL")
+    if not src:
+        raise ValueError(f"{name} has no Blender file yet")
+    coll_name, placeholder = placed_collection(src, name, data.get("mesh_type", "static"))
+    with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
+        data_to.collections = [coll_name] if coll_name in data_from.collections else []
+    if not data_to.collections or data_to.collections[0] is None:
+        raise ValueError(f"No EXPORT_ or Blockout collection in {os.path.basename(src)}")
+    inst = bpy.data.objects.new(name, None)
+    inst.instance_type = "COLLECTION"
+    inst.instance_collection = data_to.collections[0]
+    inst.location = location
+    inst["gms_asset"] = rel(asset_dir, project_root()) if project_root() else ""
+    (target or step_collection(context)).objects.link(inst)
+    return inst, placeholder
+
+
 class GAS_OT_link_asset(bpy.types.Operator):
     """Place an asset at the 3D cursor, linked from its Blender file (its blockout while the finished mesh isn't
     there yet). Linked = it updates when the asset file changes"""
@@ -81,26 +112,13 @@ class GAS_OT_link_asset(bpy.types.Operator):
     def execute(self, context):
         if not self.asset:
             return {"CANCELLED"}
-        data = model.entity_data(self.asset)
-        name = data.get("name", os.path.basename(self.asset))
+        try:
+            inst, placeholder = place_asset(context, self.asset, context.scene.cursor.location.copy())
+        except ValueError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
         src = model.existing_work_file(self.asset, "MDL")
-        if not src:
-            self.report({"ERROR"}, f"{name} has no Blender file yet")
-            return {"CANCELLED"}
-        coll_name, placeholder = placed_collection(src, name, data.get("mesh_type", "static"))
-        with bpy.data.libraries.load(src, link=True, relative=True) as (data_from, data_to):
-            data_to.collections = [coll_name] if coll_name in data_from.collections else []
-        if not data_to.collections or data_to.collections[0] is None:
-            self.report({"ERROR"}, f"No EXPORT_ or Blockout collection in {os.path.basename(src)}")
-            return {"CANCELLED"}
-        inst = bpy.data.objects.new(name, None)
-        inst.instance_type = "COLLECTION"
-        inst.instance_collection = data_to.collections[0]
-        inst.location = context.scene.cursor.location
-        inst["gms_asset"] = rel(self.asset, project_root()) if project_root() else ""
-        target = bpy.data.collections.get("Unique_Instances" if data.get("environment") else "Library_Instances")
-        (target or context.scene.collection).objects.link(inst)
-        self.report({"INFO"}, f"Linked {name} from {os.path.basename(src)}"
+        self.report({"INFO"}, f"Linked {inst.name} from {os.path.basename(src)}"
                     + (" (its blockout: the finished mesh isn't there yet)" if placeholder else ""))
         return {"FINISHED"}
 

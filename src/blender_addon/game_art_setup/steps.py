@@ -6,14 +6,13 @@ import bpy
 from bpy.app.handlers import persistent
 from bpy.props import IntProperty, StringProperty
 
-from .common import (COLL_REF, current_entity, current_task, forget_current, log, project_root, same_file,
+from .common import (COLL_REF, GUIDE_PREFIX, current_entity, step_collection_name, current_task, forget_current, log, project_root, same_file,
                      set_task)
 from .gms_core import apps, model, ue_paths
 from .gms_core import unreal as gue
 from .scene import (clear_startup_objects, ensure_collection, export_collection_name, set_units, set_view_transform,
                     setup_env_scene, setup_rig_scene)
 
-GUIDE_PREFIX = "GUIDE_"     # collections linked (read-only) from an environment's earlier step files
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +100,7 @@ def on_load_post(*_args):
 
 def _finish_env(job):
     clear_startup_objects(bpy.context.scene)
-    setup_env_scene(bpy.context, job["name"])
+    setup_env_scene(bpy.context, job["name"], job["task"])
     link_step_guides(job["entity_dir"], job["task"])
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], job["task"], "wip", job["target"])
@@ -119,34 +118,71 @@ def _finish_sculpt(job):
 
 
 def link_step_guides(env_dir, task):
-    """Link the top collections of every earlier step file that exists (read-only, unselectable) under
-    GUIDE_<Step>, so a step is built on what came before. They are linked, not copied: Sync Level skips them, and
-    they update whenever the earlier file is saved. Returns the steps linked."""
+    """Bring every earlier step file that exists into this step's file as a read-only, unselectable GUIDE_<Step>
+    collection, so a step is built on what came before. The Blockout guide shows as wireframe; later steps show
+    solid. They are linked, not copied: Sync Level and Publish skip them, and they update whenever the earlier file
+    is saved. Returns the steps linked."""
     order = model.ENV_TASK_IDS
     if task not in order:
         return []
-    scene = bpy.context.scene
     done = []
     for prev in order[:order.index(task)]:
         f = model.env_file(env_dir, prev)
-        if not os.path.isfile(f):
+        if not os.path.isfile(f) or GUIDE_PREFIX + model.ENV_STEP[prev] in bpy.data.collections:
             continue
-        name = GUIDE_PREFIX + model.ENV_STEP[prev]
-        if name in bpy.data.collections:
-            continue
-        with bpy.data.libraries.load(f, link=True, relative=True) as (src, dst):
-            dst.collections = [c for c in src.collections if not c.startswith(GUIDE_PREFIX) and c != COLL_REF]
-        guide = bpy.data.collections.new(name)
-        scene.collection.children.link(guide)
-        linked = [c for c in dst.collections if c is not None]
-        nested = {ch for c in linked for ch in c.children_recursive}
-        for c in linked:
-            if c not in nested:
-                guide.children.link(c)
-        guide.hide_select = True
-        guide.color_tag = "COLOR_08"
-        done.append(prev)
+        if _link_guide(f, prev):
+            done.append(prev)
     return done
+
+
+def _link_guide(path, step):
+    """Link the step file's own collection (older files: all its top collections) under GUIDE_<Step>."""
+    own = step_collection_name(step)
+    with bpy.data.libraries.load(path, link=True, relative=True) as (src, dst):
+        names = [c for c in src.collections if not c.startswith(GUIDE_PREFIX) and c != COLL_REF]
+        dst.collections = [own] if own in names else names
+    linked = [c for c in dst.collections if c is not None]
+    if not linked:
+        return False
+    scene = bpy.context.scene
+    guide = bpy.data.collections.new(GUIDE_PREFIX + model.ENV_STEP[step])
+    scene.collection.children.link(guide)
+    nested = {ch for c in linked for ch in c.children_recursive}
+    for c in linked:
+        if c not in nested:
+            guide.children.link(c)
+    guide.hide_select = True
+    guide.hide_render = True
+    guide.color_tag = "COLOR_08"
+    if step == "BLOCKOUT":
+        _wireframe(guide)
+    return True
+
+
+def _wireframe(guide):
+    """Show a linked guide as wireframe. Linked objects can't be changed, so the guide gets a library override
+    (kept in sync with the blockout file on every load) whose objects are set to display as wire."""
+    scene, view_layer = bpy.context.scene, bpy.context.view_layer
+    for c in list(guide.children):
+        if c.library is None:
+            continue
+        try:
+            over = c.override_hierarchy_create(scene, view_layer, do_fully_editable=True)
+        except Exception as e:  # noqa: BLE001  (stays a solid guide)
+            log(f"Wireframe guide: library override failed ({e}); the blockout shows solid")
+            continue
+        if over is None:
+            continue
+        if c is not over and any(ch is c for ch in guide.children):
+            guide.children.unlink(c)
+        if not any(ch is over for ch in guide.children):
+            guide.children.link(over)
+        for parent in [scene.collection] + list(bpy.data.collections):
+            if parent is not guide and parent.library is None and any(ch is over for ch in parent.children):
+                parent.children.unlink(over)
+        for ob in over.all_objects:
+            ob.display_type = "WIRE"
+            ob.hide_render = True
 
 
 def _finish_rig(job):

@@ -8,6 +8,11 @@ set PY=%CD%\.venv\Scripts\python.exe
 
 echo == 1/5 Getting the latest code (%BRANCH%)
 git fetch origin %BRANCH% || goto :fail
+rem local edits in this copy would stop the update: set them aside (git stash list / git stash pop gets them back)
+git diff --quiet && git diff --cached --quiet || (
+  echo    Local edits found in this copy: setting them aside with git stash
+  git -c user.name=dev_update -c user.email=dev_update@localhost stash push -u -m "dev_update: local edits" || goto :fail
+)
 git checkout %BRANCH% || goto :fail
 git pull --ff-only origin %BRANCH% || goto :fail
 git log -1 --format="   now at %%h  %%s"

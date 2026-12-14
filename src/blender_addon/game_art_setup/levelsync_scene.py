@@ -10,7 +10,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import linking, server
-from .common import log, root_layer_active, win_ctx
+from .common import GUIDE_PREFIX, current_task, log, root_layer_active, step_collection_name, win_ctx
 from .gms_core import model, publish, ue_paths, unreal
 from .gms_core import layout as glayout
 from .gms_core import levelsync as ls
@@ -19,7 +19,7 @@ from .gms_core.util import rel
 PART_PROP = "gms_part"          # child objects that draw a proxy (not synced, not selectable)
 PROXY_PROP = "gms_proxy"
 UE_MESH_PREFIX = "UE:"          # mesh datablocks imported from Unreal (proxy geometry)
-EXCLUDED_COLLECTIONS = {"Ref", "Blockout_Guide"}   # (GUIDE_<Step> collections are linked: skipped as linked)
+EXCLUDED_COLLECTIONS = {"Ref"}     # GUIDE_<Step> collections (earlier steps) are skipped too: see level_objects
 
 
 
@@ -41,10 +41,11 @@ def coll_paths(scene):
 
 def level_objects(scene):
     paths = coll_paths(scene)
-    excluded = {c for c, p in paths.items() if p.split("/")[0] in EXCLUDED_COLLECTIONS}
+    excluded = {c for c, p in paths.items()
+                if p.split("/")[0] in EXCLUDED_COLLECTIONS or p.startswith(GUIDE_PREFIX)}
     out = []
     for ob in scene.objects:
-        if ob.get(PART_PROP) or ob.library is not None:
+        if ob.get(PART_PROP) or ob.library is not None or ob.override_library is not None:
             continue
         if ob.type not in ("MESH", "EMPTY", "LIGHT", "CAMERA"):
             continue
@@ -361,8 +362,10 @@ def objects_by_id(scene):
 
 def ensure_collection_path(scene, path):
     parent = scene.collection
-    if not path:
-        return parent
+    if not path:        # an actor at the top of Unreal's Outliner goes in this step's own collection
+        name = step_collection_name(current_task())
+        return next((c for c in parent.children if c.name == name and c.library is None
+                     and c.override_library is None), parent)
     for name in path.split("/"):
         c = next((ch for ch in parent.children if ch.name == name), None)
         if c is None:
