@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QPushButton, QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMainWindow, QMessageBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from gms_core import apps, layout
@@ -135,7 +135,20 @@ class MainWindow(QMainWindow, Actions):
         self.sidebar.setObjectName("Sidebar")
         self.sidebar.setFixedWidth(190)
         self.sidebar.currentRowChanged.connect(self._page)
-        h.addWidget(self.sidebar)
+        side = QWidget()
+        side.setObjectName("SidebarWrap")
+        side.setFixedWidth(190)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        sl.addWidget(self.sidebar, 1)
+        self.ue_button = QPushButton("Open Unreal")
+        self.ue_button.setObjectName("OpenUnreal")
+        self.ue_button.setToolTip("Open this project's Unreal project (.uproject) in Unreal Editor.")
+        self.ue_button.clicked.connect(self.open_ue)
+        self.ue_button.setVisible(False)
+        sl.addWidget(self.ue_button)
+        h.addWidget(side)
         self.stack = QStackedWidget()
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
@@ -299,6 +312,7 @@ class MainWindow(QMainWindow, Actions):
         self.welcome.fill(self.settings["recent_projects"])
         self.stack.setCurrentWidget(self.welcome)
         self.sidebar.setEnabled(False)
+        self.ue_button.setVisible(False)
 
     # ------------------------------------------------------------------ project
     def open_project_dialog(self):
@@ -392,6 +406,7 @@ class MainWindow(QMainWindow, Actions):
         self._fill_recent()
         self.setWindowTitle(f"{APP_NAME}  ·  {p.name}")
         self.sidebar.setEnabled(True)
+        self.ue_button.setVisible(True)
         self._last_full = 0.0
         self._apply_ui()                      # empty pages until the first read arrives
         self.dashboard.last_seen = self.settings.project(p.root).get("last_seen", "")

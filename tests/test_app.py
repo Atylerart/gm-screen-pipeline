@@ -153,3 +153,26 @@ def test_dialogs_open(win, tmp_path):
         dlg.show()
         _app().processEvents()
         dlg.close()
+
+
+def test_open_unreal_button(win, proj, monkeypatch):
+    """The sidebar's Open Unreal button launches the linked .uproject; if Unreal already has it open it says so."""
+    from gms_core import project, unreal
+    import os
+    root = proj["root"]
+    os.makedirs(os.path.join(root, "Game"), exist_ok=True)
+    up = os.path.join(root, "Game", "Game.uproject")
+    open(up, "w").write("{}")
+    project.set_project_setting(root, "uproject", up)
+    project.set_user_setting("ue_editor_exe", __file__)
+    win.open_project(root)
+    assert win.ue_button.isVisibleTo(win)
+    launched = []
+    monkeypatch.setattr(unreal, "editor_running", lambda: False)
+    monkeypatch.setattr(unreal, "launch_editor", lambda u, *a, **k: launched.append(u))
+    win.ue_button.click()
+    assert launched == [up]
+    monkeypatch.setattr(unreal, "editor_running", lambda: True)
+    monkeypatch.setattr(unreal, "run_in_editor", lambda *a, **k: (True, ["ok"]))
+    win.ue_button.click()
+    assert launched == [up]

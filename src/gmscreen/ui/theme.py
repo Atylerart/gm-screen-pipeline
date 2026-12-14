@@ -14,6 +14,8 @@ QWidget {{ background: {BG}; color: {TEXT}; font-size: 10pt; }}
 QMainWindow::separator {{ background: {BORDER}; width: 1px; }}
 QListWidget#Sidebar {{ background: {PANEL}; border: none; border-right: 1px solid {BORDER}; padding-top: 8px; }}
 QListWidget#Sidebar::item {{ padding: 10px 14px; border-radius: 6px; margin: 2px 8px; }}
+QWidget#SidebarWrap {{ background: {PANEL}; border-right: 1px solid {BORDER}; }}
+QPushButton#OpenUnreal {{ margin: 8px; padding: 8px; }}
 QListWidget#Sidebar::item:selected {{ background: {PANEL2}; color: {ACCENT}; }}
 QLabel#Title {{ font-size: 15pt; font-weight: 600; }}
 QLabel#H2 {{ font-size: 11pt; font-weight: 600; color: {TEXT}; }}

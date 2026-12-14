@@ -298,6 +298,13 @@ class OpenActions:
             return
         up = self.need_uproject()
         if up:
+            if unreal.editor_running():
+                try:
+                    unreal.run_in_editor("print('ok')", up, wait=1.5, strict=True)
+                    self.notices.show_notice("Unreal already has this project open.", "info", timeout_s=6)
+                    return
+                except Exception:       # no editor with this project answered: start one
+                    pass
             try:
                 unreal.launch_editor(up)
             except (OSError, RuntimeError) as ex:
