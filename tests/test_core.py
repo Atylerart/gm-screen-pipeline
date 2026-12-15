@@ -414,3 +414,11 @@ def test_industry_names_for_new_entities_only(proj):
     assert model.material_name("Crate", model.entity_data(crate)) == "Crate"
     assert model.library_entry_name(crate) == "Crate"
     assert ue_paths.default_level(root, "Harbor").endswith("/Maps/Harbor/Harbor")
+
+
+def test_removed_tasks_are_not_shown(proj):
+    """An asset.json from before the Painting task was removed still lists PAINT: GM's Screen doesn't show it."""
+    from gmscreen.core.entity import Entity
+    model.update_entity(proj["crate"], lambda d: d["tasks"].__setitem__("PAINT", {"status": "wip"}))
+    e = Entity(proj["root"], proj["crate"], model.entity_data(proj["crate"]), "asset")
+    assert "PAINT" not in [k for k, _ in e.tasks()] and "TEX" in [k for k, _ in e.tasks()]

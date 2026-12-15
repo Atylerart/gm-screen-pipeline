@@ -82,10 +82,11 @@ class Entity:
         return self.data.get("updated", "")
 
     def tasks(self):
-        """Ordered [(task_id, dict)]."""
+        """Ordered [(task_id, dict)]: the pipeline's tasks only (a task the pipeline no longer has, such as the
+        old Painting task in an asset.json made before it was removed, is not shown)."""
         t = self.data.get("tasks", {})
         known = model.ENV_TASK_IDS if self.type == "environment" else model.ASSET_TASKS
-        order = [k for k in known if k in t] + [k for k in t if k not in known]
+        order = [k for k in known if k in t]
         return [(k, t[k]) for k in order]
 
     def task(self, task_id):
