@@ -57,13 +57,14 @@ def draw_publish(layout):
             box.label(text=line, icon=STATE_ICON.get(state, "BLANK1") if i == 0 else "BLANK1")
 
 
+BLENDER_SKIPS = ("unreal",)       # Implementation is Unreal work: not listed or stepped to in Blender
 GO_ICON = {"blender": "FILE_BLEND", "painter": "BRUSH_DATA", "unreal": "EXPORT", "files": "FILE_IMAGE"}
 
 
 def draw_steps(layout, entity_dir, data, task):
     """Previous step / Next step (they skip omitted tasks)."""
-    prev = model.next_step(entity_dir, task, -1, data) if task else ""
-    nxt = model.next_step(entity_dir, task, 1, data) if task else ""
+    prev = model.next_step(entity_dir, task, -1, data, BLENDER_SKIPS) if task else ""
+    nxt = model.next_step(entity_dir, task, 1, data, BLENDER_SKIPS) if task else ""
     row = layout.row(align=True)
     left = row.row(align=True)
     left.enabled = bool(prev)
@@ -81,7 +82,7 @@ def draw_tasks(layout, entity_dir, data):
     tb.label(text="Tasks", icon="PRESET")
     col = tb.column(align=True)
     here = model.file_tasks(bpy.data.filepath)[1] if bpy.data.filepath else []
-    for t in model.steps(entity_dir, data):
+    for t in model.steps(entity_dir, data, BLENDER_SKIPS):
         st = ((data.get("tasks") or {}).get(t) or {}).get("status")
         r = col.row(align=True)
         r.label(text=model.TASK_LABELS.get(t, t), icon="RADIOBUT_ON" if t in here else "RADIOBUT_OFF")

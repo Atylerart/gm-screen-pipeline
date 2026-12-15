@@ -290,7 +290,7 @@ class GAS_OT_step(bpy.types.Operator):
     @classmethod
     def description(cls, context, props):
         entity_dir, data = current_entity()
-        task = props.task or (model.next_step(entity_dir, current_task(), props.direction, data) if entity_dir else "")
+        task = props.task or (model.next_step(entity_dir, current_task(), props.direction, data, ("unreal",)) if entity_dir else "")
         if not task:
             return cls.__doc__
         what = "Next step" if props.direction > 0 else "Previous step"
@@ -301,7 +301,7 @@ class GAS_OT_step(bpy.types.Operator):
         if not entity_dir:
             self.report({"ERROR"}, "Open an asset or environment file first")
             return {"CANCELLED"}
-        task = self.task or model.next_step(entity_dir, current_task(), self.direction, data)
+        task = self.task or model.next_step(entity_dir, current_task(), self.direction, data, ("unreal",))
         if not task:
             self.report({"INFO"}, "This is the " + ("last" if self.direction > 0 else "first") + " step")
             return {"CANCELLED"}

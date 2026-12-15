@@ -191,20 +191,22 @@ def tasks_for(cat_id, mesh_type, sculpt=None):
     return sorted(tasks, key=ASSET_TASKS.index)
 
 
-def steps(entity_dir, data=None):
-    """The entity's tasks in pipeline order (what Next step / Previous step walk through)."""
+def steps(entity_dir, data=None, skip_apps=()):
+    """The entity's tasks in pipeline order (what Next step / Previous step walk through). skip_apps: leave out
+    tasks done in these apps (Blender leaves out "unreal": Implementation is Unreal work)."""
     data = data if data is not None else entity_data(entity_dir)
     if entity_kind(entity_dir) == "environment":
         return list(ENV_TASK_IDS)
     have = list((data.get("tasks") or {}).keys()) or tasks_for(data.get("category", "Prop"),
                                                                data.get("mesh_type", "static"))
-    return sorted([t for t in have if t in ASSET_TASKS], key=ASSET_TASKS.index)
+    return sorted([t for t in have if t in ASSET_TASKS and TASK_APPS.get(t) not in skip_apps],
+                  key=ASSET_TASKS.index)
 
 
-def next_step(entity_dir, task, direction=1, data=None):
+def next_step(entity_dir, task, direction=1, data=None, skip_apps=()):
     """The task after (direction 1) or before (-1) task, skipping omitted ones; "" at either end."""
     data = data if data is not None else entity_data(entity_dir)
-    order = steps(entity_dir, data)
+    order = steps(entity_dir, data, skip_apps)
     if task not in order:
         return ""
     st = data.get("tasks") or {}

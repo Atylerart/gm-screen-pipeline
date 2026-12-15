@@ -422,3 +422,12 @@ def test_removed_tasks_are_not_shown(proj):
     model.update_entity(proj["crate"], lambda d: d["tasks"].__setitem__("PAINT", {"status": "wip"}))
     e = Entity(proj["root"], proj["crate"], model.entity_data(proj["crate"]), "asset")
     assert "PAINT" not in [k for k, _ in e.tasks()] and "TEX" in [k for k, _ in e.tasks()]
+
+
+def test_blender_leaves_out_implementation(proj):
+    """Implementation is Unreal work: Blender's task list and Next step leave it out; GM's Screen keeps it."""
+    crate = proj["crate"]
+    assert "IMPLEMENT" in model.steps(crate)
+    assert "IMPLEMENT" not in model.steps(crate, skip_apps=("unreal",))
+    assert model.next_step(crate, "TEX", 1) == "IMPLEMENT"
+    assert model.next_step(crate, "TEX", 1, skip_apps=("unreal",)) == ""
