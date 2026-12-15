@@ -6,7 +6,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from .common import (ADDON_DIR, COLL_HIGH, COLL_LOW, HIGH_SUFFIX, LOW_SUFFIX, VIEW_TRANSFORMS, current_asset,
-                     current_task, project_root, redraw, set_task)
+                     current_task, log, project_root, redraw, set_task)
 from .gms_core import apps, layout, model
 from .scene import build_materials_for_asset, ensure_material, set_view_transform
 
@@ -186,16 +186,27 @@ class GAS_OT_preview_look(bpy.types.Operator):
 # ---------------------------------------------------------------------------
 # Live textures: reload images Painter re-exported, rebuild materials when texture sets change
 # ---------------------------------------------------------------------------
-_live = {"stamp": None}
+_live = {"stamp": None, "mtimes": {}}
 
 
 def live_textures_tick():
+    """Every 2 s. Never raises: an exception would stop Blender calling the timer, and live textures with it."""
+    try:
+        _live_textures()
+    except Exception as e:  # noqa: BLE001
+        if str(e) != _live.get("error"):        # once per different error, not every 2 s
+            _live["error"] = str(e)
+            log(f"Live textures: {e}")
+    return 2.0
+
+
+def _live_textures():
     scene = bpy.context.scene if bpy.context else None
     if scene is None or not scene.get("gas_live_textures", False):
-        return 2.0
+        return
     asset_dir, _ = current_asset(max_age=5.0)
     if not asset_dir:
-        return 2.0
+        return
     changed = False
     stamp_path = os.path.join(asset_dir, layout.PIPELINE_DIR, "last_export.json")
     try:
@@ -208,25 +219,26 @@ def live_textures_tick():
         if not first and current_task() == "TEX":
             build_materials_for_asset(asset_dir, scene.get("gas_use_ao", False))
             changed = True
+    seen = _live["mtimes"]                  # file times kept here, not on the images (linked images can't be edited)
     for img in bpy.data.images:
         if img.source != "FILE" or not img.filepath:
             continue
+        path = os.path.normcase(os.path.normpath(bpy.path.abspath(img.filepath, library=img.library)))
         try:
-            mt = os.path.getmtime(bpy.path.abspath(img.filepath))
+            mt = os.path.getmtime(path)
         except OSError:
             continue
-        if img.get("gas_mtime") is None:
-            img["gas_mtime"] = mt
-        elif mt > img["gas_mtime"] + 0.01:
+        if path not in seen:
+            seen[path] = mt
+        elif mt > seen[path] + 0.01:
             try:
                 img.reload()
-                img["gas_mtime"] = mt
+                seen[path] = mt
                 changed = True
             except RuntimeError:
                 pass      # still being written: next tick
     if changed:
         redraw()
-    return 2.0
 
 
 def register_props():

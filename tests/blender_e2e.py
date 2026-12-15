@@ -231,6 +231,11 @@ crate_mat = next(m for m in bpy.data.materials if m.name == "M_Crate" and m.libr
 assert any(n.bl_idname == "ShaderNodeTexImage" and n.image and "DefaultMaterial_BC" in n.image.filepath
            for n in crate_mat.node_tree.nodes)
 assert not [m for m in bpy.data.materials if m.name == "DefaultMaterial"]
+for mp in ("BC", "N", "ORM"):                 # Painter now exports the real set; the old DefaultMaterial files remain
+    png(os.path.join(model.tex_export_dir(ad), f"T_Crate_{mp}.png"))
+scene.build_materials_for_asset(ad)
+assert any(n.bl_idname == "ShaderNodeTexImage" and n.image and "T_Crate_BC" in n.image.filepath
+           for n in crate_mat.node_tree.nodes), "a leftover set must not replace the asset's own"
 assert tob[0].material_slots[0].material == crate_mat
 
 # 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_

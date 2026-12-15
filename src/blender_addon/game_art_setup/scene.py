@@ -433,7 +433,8 @@ def build_ue_material(mat_name, maps, use_ao=False):
 def build_materials_for_asset(asset_dir, use_ao=False):
     """Wire Painter's texture sets into this file's materials and make sure the meshes use them. A set goes into the
     material of the same name; a set that matches none (Painter's "DefaultMaterial", from a mesh that had no
-    material) goes into the asset's own material when it is the only unmatched one. Meshes without a material get
+    material) goes into the asset's own material when it is the only unmatched one and Painter exported no set of
+    the asset's own name (a leftover export never replaces the current one). Meshes without a material get
     the asset's material. Returns the materials built."""
     sets = model.texture_sets(asset_dir)
     asset = model.entity_name(asset_dir)
@@ -458,8 +459,8 @@ def build_materials_for_asset(asset_dir, use_ao=False):
     built = []
     for name, maps in sets.items():
         target = used.get(name) or model.material_name(name, data)
-        if name in unmatched and len(unmatched) == 1 and (asset in used or not used or name.lower().startswith(
-                "default")):
+        if name in unmatched and len(unmatched) == 1 and asset not in sets and \
+                (asset in used or not used or name.lower().startswith("default")):
             target = used.get(asset, own)     # e.g. Painter's DefaultMaterial -> the asset's material
         build_ue_material(target, maps, use_ao)
         built.append(target)
