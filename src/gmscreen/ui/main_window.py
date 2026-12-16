@@ -572,11 +572,13 @@ class MainWindow(QMainWindow, Actions):
         self._scan_seconds = snap.seconds
         if project.loaded and snap.gen == project._gen and snap.fingerprint == project.fingerprint:
             project.sig = snap.sig            # nothing changed: keep what the views show
+            self.queue_task_thumbs()
             return
         if not project.apply_snapshot(snap):
             self.scanner.scan(project)        # written to while it was read: read again
             return
         self._apply_ui()
+        self.queue_task_thumbs()
 
     def _scan_failed(self, project, message):
         print(f"[{time.strftime('%H:%M:%S')}] project read failed: {message}", flush=True)

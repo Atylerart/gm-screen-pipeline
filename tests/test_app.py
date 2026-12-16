@@ -108,6 +108,37 @@ def test_publish_button_runs_publish(win, proj, monkeypatch):
     wait(_app(), lambda: win.project.entity("Props/Prop/Crate").publish_status("TEX") == "current")
 
 
+def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
+    """A model file saved before task pictures existed gets one from background Blender, once per file version, and
+    the card then shows it; the latest task's picture wins."""
+    from PySide6.QtGui import QColor, QImage
+    from gmscreen.core import jobs
+    crate = proj["crate"]
+    open(model.asset_file(crate), "wb").write(b"old model file")
+    calls = []
+
+    def fake(files, log, cancelled):
+        calls.append(files)
+        for _blend, png, _task in files:
+            os.makedirs(os.path.dirname(png), exist_ok=True)
+            img = QImage(32, 32, QImage.Format_RGB32)
+            img.fill(QColor("#c0392b"))
+            img.save(png)
+        return {"ok": True}
+    monkeypatch.setattr(jobs, "task_thumbs", fake)
+    win.settings["blender_exe"] = __file__
+    win.refresh()
+    wait(_app(), lambda: calls and not win.jobs.running())
+    assert [f[2] for f in calls[0]] == ["MDL"] and calls[0][0][1] == model.task_thumb(crate, "MDL")
+    wait(_app(), lambda: any(s[1] == model.task_thumb(crate, "MDL")
+                             for s in win.project.entity("Props/Prop/Crate").thumbnail_sources()))
+    win.refresh()
+    wait(_app(), lambda: not win.scanner.isRunning() if hasattr(win.scanner, "isRunning") else True)
+    _app().processEvents()
+    assert len(calls) == 1                                       # not asked again
+    assert win.project.entity("Props/Prop/Crate").missing_task_thumb() is None
+
+
 def test_convert_and_check_windows(win, monkeypatch):
     """Convert lists loose files (Unreal closed), converts them; Check structure lists and fixes a misplaced mesh."""
     from PySide6.QtWidgets import QApplication

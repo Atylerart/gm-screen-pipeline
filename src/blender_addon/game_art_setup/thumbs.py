@@ -3,8 +3,8 @@ picture of what is in it into <entity>/.pipeline/thumbs/<TASK>.png. GM's Screen 
 the asset's or environment's thumbnail (so a textured asset shows its textures).
 
 The picture is the open 3D view drawn off screen from a three-quarter angle that frames every visible mesh: no render
-engine, nothing added to the file, a fraction of a second. Solid shading with textures (so Texturing shows its
-maps), no overlays. Only with a window (background Blender has no 3D view): files saved in the background keep the
+engine, nothing added to the file, a fraction of a second. Solid shading (material colours while modeling, textures from
+Texturing on), no overlays. Only with a window (background Blender has no 3D view): files saved in the background keep the
 last picture until someone saves them in Blender.
 """
 import math
@@ -22,6 +22,12 @@ from .gms_core import model
 SIZE = 256
 VIEW_DIR = Vector((1.0, -1.25, 0.8)).normalized()     # from the front right, a little above
 FOV = math.radians(35.0)
+
+
+def _color_type(task):
+    """Solid colour of the picture: material colours while modeling (no textures yet), textures from Texturing on
+    and in the later environment steps (placed assets are textured)."""
+    return "MATERIAL" if task in ("MDL", "SCULPT", "RIG", "ANIM", "BLOCKOUT") else "TEXTURE"
 
 
 def _view3d():
@@ -98,7 +104,7 @@ def _png(path, w, h, rgba_rows):
     os.replace(tmp, path)
 
 
-def draw(path, size=SIZE):
+def draw(path, size=SIZE, task=""):
     """Draw the scene's visible meshes into a png. False when there is no 3D view or nothing to draw."""
     import gpu
     found = _view3d()
@@ -114,7 +120,7 @@ def draw(path, size=SIZE):
     saved = (sh.type, sh.color_type, sh.light, ov.show_overlays)
     try:
         sh.type = "SOLID"
-        sh.color_type = "TEXTURE"
+        sh.color_type = _color_type(task)
         sh.light = "STUDIO"
         ov.show_overlays = False
         off = gpu.types.GPUOffScreen(size, size)
@@ -150,7 +156,7 @@ def on_save_pre(filepath="", *_args):
         ed, tasks = model.file_tasks(path)
         if not ed or not tasks:
             return
-        draw(model.task_thumb(ed, tasks[0]))
+        draw(model.task_thumb(ed, tasks[0]), task=tasks[0])
     except Exception as e:  # noqa: BLE001 (a thumbnail must never get in the way of saving)
         log(f"No thumbnail for GM's Screen: {e}")
 
@@ -163,3 +169,65 @@ def register():
 def unregister():
     if on_save_pre in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.remove(on_save_pre)
+
+
+# ---------------------------------------------------------------------------
+# Background Blender (no window): pictures for files nobody has saved with this add-on yet (GM's Screen job)
+# ---------------------------------------------------------------------------
+def render_open_file(path, size=SIZE, task=""):
+    """Picture of the open file, rendered without a window (Workbench, else a small Cycles render): the same
+    framing and look as the picture made on save. Changes the open scene: the caller must not save the file.
+    False when there is nothing to draw."""
+    scene, view_layer = bpy.context.scene, bpy.context.view_layer
+    view_layer.update()
+    b = _bounds(view_layer)
+    if not b:
+        return False
+    center, radius = b
+    for ob in scene.objects:                       # the scale reference and wireframe guides stay out of it
+        if ob.type == "MESH" and _helper(ob):
+            try:
+                ob.hide_render = True
+            except (AttributeError, RuntimeError):   # linked, read-only
+                pass
+    cam_data = bpy.data.cameras.new("__gms_thumb_cam__")
+    cam_data.angle = FOV
+    cam = bpy.data.objects.new("__gms_thumb_cam__", cam_data)
+    scene.collection.objects.link(cam)
+    dist = radius / math.sin(FOV / 2) * 1.05
+    cam.location = center + VIEW_DIR * dist
+    cam.rotation_euler = (-VIEW_DIR).to_track_quat("-Z", "Y").to_euler()
+    cam_data.clip_start = max(dist - radius * 2, dist * 0.01)
+    cam_data.clip_end = dist + radius * 2
+    scene.camera = cam
+    r = scene.render
+    r.resolution_x = r.resolution_y = size
+    r.resolution_percentage = 100
+    r.film_transparent = False
+    r.image_settings.file_format = "PNG"
+    r.image_settings.color_mode = "RGBA"
+    r.filepath = path
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        r.engine = "BLENDER_WORKBENCH"
+        sh = scene.display.shading
+        sh.light = "STUDIO"
+        sh.color_type = _color_type(task)
+        bpy.ops.render.render(write_still=True)
+    except Exception as e:  # noqa: BLE001  (no GPU for Workbench here: Cycles on the CPU)
+        log(f"Workbench render failed ({e}); using Cycles")
+        r.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = 16
+        try:
+            scene.cycles.use_denoising = False
+        except AttributeError:
+            pass
+        if scene.world is None:
+            scene.world = bpy.data.worlds.new("__gms_thumb_world__")
+        sun = bpy.data.objects.new("__gms_thumb_sun__", bpy.data.lights.new("__gms_thumb_sun__", "SUN"))
+        sun.data.energy = 3.0
+        sun.rotation_euler = (0.8, 0.2, 0.6)
+        scene.collection.objects.link(sun)
+        bpy.ops.render.render(write_still=True)
+    return os.path.isfile(path)

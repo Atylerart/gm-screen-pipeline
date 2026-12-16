@@ -177,6 +177,16 @@ class Entity:
                     return path, file_stamp(path)
         return None
 
+    def missing_task_thumb(self):
+        """(task, .blend work file) of the latest task that has a .blend, when that task has no picture yet (it was
+        last saved before Blender made one on every save), else None."""
+        thumbs = self._task_thumb_files()
+        for k, _t in reversed(self.tasks()):
+            f = self.work_file(k)
+            if f and f.lower().endswith(".blend"):
+                return None if k in thumbs else (k, f)
+        return None
+
     def _task_thumb_files(self):
         if self.scanned and self._task_thumbs is not None:
             return self._task_thumbs

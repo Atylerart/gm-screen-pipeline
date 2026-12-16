@@ -12,6 +12,8 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
 - **Task thumbnails**: every save of a task file in Blender draws a picture of it into
   `<entity>/.pipeline/thumbs/<TASK>.png`; GM's Screen shows the latest task's picture (a textured asset shows its
   Texturing file, an environment its latest step). Blank or black `.blend` previews are skipped.
+  Older items whose latest task file has no picture yet get one once from a hidden background Blender (the file
+  is opened, never saved); new items keep the category placeholder until their first save.
 - **Publish dots per task**: a task's dot turns orange only when that task's own file was saved after its last
   publish ("Saved, not published"); moving on to Texturing no longer turns the Modeling row orange. Every dot has a
   tooltip saying what it means and when it was last published.
