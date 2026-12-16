@@ -2,7 +2,7 @@
 first Blender files, and an environment's level with its step sublevels in Unreal. Mixed into the main window."""
 import os
 
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from gms_core import apps, ue_paths, unreal
 from gms_core import model as pc
@@ -259,18 +259,13 @@ class OpenActions:
     def open_env_level(self, e, task=None, template=None, allow_second=False):
         """The environment's main level in Unreal with every step sublevel; the task's sublevel is made current (new
         actors go into it). In the editor that has the project open, else a new editor. A main level that does not
-        exist yet is made first from a template the user picks."""
+        exist yet is made first, as an empty level."""
         if not self.need_app("ue_editor_exe") or not self.need_uproject():
             return
         up = ue_paths.uproject_for_root(self.project.root)
         level = ue_paths.env_level(self.project.root, e.dir)
         if template is None and not unreal.level_exists(up, level):
-            labels = [f"{t[1]}: {t[4]}" for t in unreal.LEVEL_TEMPLATES]
-            pick, ok = QInputDialog.getItem(self, "New level", f"{level} does not exist yet.\n\n"
-                                            "Create it from Unreal's level template:", labels, 0, False)
-            if not ok:
-                return
-            template = unreal.LEVEL_TEMPLATES[labels.index(pick)][0]
+            template = "empty"                    # new levels start empty (no sun, sky, fog or floor)
         root = self.project.root
 
         def work(log, cancelled):

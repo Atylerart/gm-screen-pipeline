@@ -21,7 +21,7 @@ def open_step(p):
             if not p.get("create"):
                 return {"ok": False, "code": "no_level", "level": want, "current": current_level(),
                         "error": f"The level {want} does not exist in Unreal yet."}
-            made = ue_level.create_level(want)     # saves unsaved work first (Unreal's dialog)
+            made = ue_level.create_level(want, template="")    # an empty level; saves unsaved work first (Unreal's dialog)
             if not made.get("ok"):
                 return {"ok": False, "code": "create_failed", "level": want, "error": made.get("error", ""),
                         "details": made.get("details", [])}
