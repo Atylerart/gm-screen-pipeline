@@ -59,12 +59,15 @@ def _bounds(view_layer, skip_helpers=True):
         ob = inst.object
         if ob.type != "MESH" or ob.name.startswith("__"):
             continue
+        # A mesh inside a collection instance (an asset placed in an environment) isn't in the view layer itself:
+        # its instancer's visibility counts.
+        owner = inst.parent if inst.is_instance and inst.parent else ob
         try:
-            if not ob.original.visible_get(view_layer=view_layer):
+            if not owner.original.visible_get(view_layer=view_layer):
                 continue
         except (ReferenceError, TypeError, RuntimeError):
             pass
-        if skip_helpers and _helper(ob):
+        if skip_helpers and (_helper(ob) or (owner is not ob and _helper(owner))):
             continue
         mw = inst.matrix_world
         for c in ob.bound_box:
