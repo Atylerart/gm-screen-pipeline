@@ -163,6 +163,44 @@ def test_failed_picture_job_is_not_remembered(win, proj, monkeypatch):
     assert not read_json(os.path.join(cache_dir(), open_actions.THUMBS_TRIED), [])
 
 
+def test_choose_files_to_publish(win, proj, monkeypatch):
+    """The popup lists only tasks with saved, unpublished changes; OK publishes the ticked ones, Publish all every
+    one, one after the other."""
+    from PySide6.QtCore import Qt
+    from gmscreen.ui import publish_dialog
+    crate, root = proj["crate"], proj["root"]
+    lamp = proj["lamp"]
+    for d in (crate, lamp):
+        open(model.asset_file(d), "wb").write(b"v1")
+
+    def exporter(d):
+        def export(*_a):
+            out = os.path.join(model.export_dir(d), "SM_X.fbx")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            open(out, "wb").write(b"fbx")
+            return {"files": [out], "validation": {"errors": [], "warnings": []}, "source": model.asset_file(d)}
+        return export
+    for d in (crate, lamp):
+        assert publish.publish_task(root, d, "MDL", exporter=exporter(d), log=lambda *_: None, update_ue=False)["ok"]
+        open(model.asset_file(d), "wb").write(b"v2, saved after the publish")
+    win.refresh()
+    wait(_app(), lambda: len(publish_dialog.changed_tasks(win.project)) == 2)
+    dlg = publish_dialog.PublishChoiceDialog(win.project, win)
+    assert [(e.name, k) for e, k in dlg.items] == [("Crate", "MDL"), ("Lamp", "MDL")]
+    assert not dlg.ok.isEnabled()
+    dlg.tree.topLevelItem(1).setCheckState(0, Qt.Checked)
+    assert dlg.ok.isEnabled() and [e.name for e, _k in dlg.chosen()] == ["Lamp"]
+    dlg._publish_all()
+    assert [e.name for e, _k in dlg.chosen()] == ["Crate", "Lamp"]
+    done = []
+    monkeypatch.setattr(publish, "publish_task", lambda r, d, t, **k: done.append((os.path.basename(d), t, k["comment"]))
+                        or {"ok": True, "message": "Published the mesh", "warnings": []})
+    win.settings["blender_exe"] = __file__
+    win.publish_many(dlg.chosen(), "batch note")
+    wait(_app(), lambda: len(done) == 2 and not win.jobs.running())
+    assert done == [("Crate", "MDL", "batch note"), ("Lamp", "MDL", "batch note")]
+
+
 def test_convert_and_check_windows(win, monkeypatch):
     """Convert lists loose files (Unreal closed), converts them; Check structure lists and fixes a misplaced mesh."""
     from PySide6.QtWidgets import QApplication
