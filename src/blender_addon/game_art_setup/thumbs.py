@@ -37,8 +37,15 @@ def _view3d():
     return best
 
 
-def _bounds(view_layer):
-    """(center, radius) of the visible meshes of the scene, or None."""
+def _helper(ob):
+    """Objects that aren't the work itself: the scale reference, wireframe / bounds guides, never-rendered ones."""
+    src = ob.original if ob.original else ob
+    return bool(src.get("gas_scale_ref")) or ob.display_type in ("WIRE", "BOUNDS") or src.hide_render
+
+
+def _bounds(view_layer, skip_helpers=True):
+    """(center, radius) of the visible meshes of the scene (scale reference and wireframe guides left out, unless
+    they are all there is), or None."""
     lo, hi = Vector((1e18, 1e18, 1e18)), Vector((-1e18, -1e18, -1e18))
     found = False
     dg = view_layer.depsgraph
@@ -51,6 +58,8 @@ def _bounds(view_layer):
                 continue
         except (ReferenceError, TypeError, RuntimeError):
             pass
+        if skip_helpers and _helper(ob):
+            continue
         mw = inst.matrix_world
         for c in ob.bound_box:
             w = mw @ Vector(c)
@@ -58,7 +67,7 @@ def _bounds(view_layer):
             hi = Vector(map(max, hi, w))
             found = True
     if not found:
-        return None
+        return _bounds(view_layer, False) if skip_helpers else None
     return (lo + hi) / 2, max((hi - lo).length / 2, 0.01)
 
 
