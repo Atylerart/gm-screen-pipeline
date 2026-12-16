@@ -225,9 +225,20 @@ def test_master_material_default_png(monkeypatch, tmp_path):
     ns = _import_ns(monkeypatch, mock.MagicMock())
     f = tmp_path / "T_Default_N.png"
     ns["_png"](str(f), (128, 128, 255))
-    from PIL import Image
-    img = Image.open(f)
-    assert img.size == (4, 4) and img.convert("RGB").getpixel((1, 1)) == (128, 128, 255)
+    import struct
+    import zlib
+    data = f.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    w, h = struct.unpack(">II", data[16:24])
+    pos, idat = 8, b""
+    while pos < len(data):                   # every chunk's CRC must match, as an image reader checks it
+        n = struct.unpack(">I", data[pos:pos + 4])[0]
+        kind, body = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + n]
+        assert struct.unpack(">I", data[pos + 8 + n:pos + 12 + n])[0] == zlib.crc32(kind + body) & 0xFFFFFFFF
+        idat += body if kind == b"IDAT" else b""
+        pos += 12 + n
+    rows = zlib.decompress(idat)
+    assert (w, h) == (4, 4) and rows[0] == 0 and rows[1:4] == bytes((128, 128, 255))
 
 
 def test_broken_master_material_is_repaired(monkeypatch):
