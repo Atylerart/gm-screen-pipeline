@@ -263,31 +263,42 @@ class OpenActions:
         one on every save) get one from a hidden background Blender, once per file version. New items without a
         model keep the category placeholder until their first save."""
         p = self.project
-        if not p or not p.loaded or getattr(self, "_thumb_job", None) or not self.settings["blender_exe"]:
+        if not p or not p.loaded or getattr(self, "_thumb_job", None) or getattr(self, "_thumbs_paused", False) \
+                or not self.settings["blender_exe"]:
             return
         tried_path = os.path.join(cache_dir(), THUMBS_TRIED)
         if not hasattr(self, "_thumbs_tried"):
             self._thumbs_tried = set(read_json(tried_path, []) or [])
-        todo, keys = [], []
+            self._thumbs_failed = set()          # failed this session: tried again next time GM's Screen starts
+        todo, keys = [], {}
         for e in list(p.assets.values()) + list(p.envs.values()):
             miss = e.missing_task_thumb()
             if not miss:
                 continue
             task, blend = miss
             key = f"{os.path.normcase(blend)}|{e.file_info(blend)}"
-            if key in self._thumbs_tried:
+            if key in self._thumbs_tried or key in self._thumbs_failed:
                 continue
             todo.append([blend, pc.task_thumb(e.dir, task), task])
-            keys.append(key)
+            keys[blend] = key
         if not todo:
             return
 
         def work(log, cancelled):
             return jobs.task_thumbs(todo, log, cancelled)
 
-        def done(_res):
+        def done(res):
             self._thumb_job = None
-            self._thumbs_tried.update(keys)
+            files = res.get("files") if isinstance(res, dict) else None
+            if not files:
+                # Blender didn't run the job (e.g. an older add-on installed): not remembered as tried, and not
+                # asked again until GM's Screen starts again (the failure notice says what to do).
+                self._thumbs_paused = True
+                return
+            for f in files:
+                key = keys.get(f.get("file"))
+                if key:      # made, or nothing to draw (no model yet): remembered; a file that failed: next start
+                    (self._thumbs_failed if f.get("error") else self._thumbs_tried).add(key)
             try:
                 write_json(tried_path, sorted(self._thumbs_tried))
             except OSError:

@@ -124,7 +124,7 @@ def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
             img = QImage(32, 32, QImage.Format_RGB32)
             img.fill(QColor("#c0392b"))
             img.save(png)
-        return {"ok": True}
+        return {"ok": True, "files": [{"file": f[0], "png": f[1], "made": True} for f in files]}
     monkeypatch.setattr(jobs, "task_thumbs", fake)
     win.settings["blender_exe"] = __file__
     win.refresh()
@@ -137,6 +137,30 @@ def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
     _app().processEvents()
     assert len(calls) == 1                                       # not asked again
     assert win.project.entity("Props/Prop/Crate").missing_task_thumb() is None
+
+
+def test_failed_picture_job_is_not_remembered(win, proj, monkeypatch):
+    """When Blender can't run the picture job (an older add-on installed), the files are not remembered as tried and
+    the job isn't started again in this session."""
+    from gmscreen.core import jobs
+    from gmscreen.ui import open_actions
+    crate = proj["crate"]
+    open(model.asset_file(crate), "wb").write(b"old model file")
+    calls = []
+
+    def fail(files, log, cancelled):
+        calls.append(files)
+        raise RuntimeError("The Game Art Setup add-on installed in Blender is older than this GM's Screen.")
+    monkeypatch.setattr(jobs, "task_thumbs", fail)
+    win.settings["blender_exe"] = __file__
+    win.refresh()
+    wait(_app(), lambda: calls and not win.jobs.running())
+    _app().processEvents()
+    assert win._thumbs_paused and not win._thumbs_tried
+    win.queue_task_thumbs()
+    assert len(calls) == 1
+    from gms_core.util import cache_dir, read_json
+    assert not read_json(os.path.join(cache_dir(), open_actions.THUMBS_TRIED), [])
 
 
 def test_convert_and_check_windows(win, monkeypatch):

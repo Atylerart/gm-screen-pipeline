@@ -66,4 +66,10 @@ def task_thumbs(files, log=print, cancelled=lambda: False):
     """Pictures for task files saved before Blender made one on every save: [[blend, png, task], ...], one
     background Blender for all of them (files are opened, never saved)."""
     log(f"Blender (background): pictures for {len(files)} file(s)")
-    return _run({"op": "task_thumbs", "files": files}, log, cancelled)
+    try:
+        return _run({"op": "task_thumbs", "files": files}, log, cancelled)
+    except RuntimeError as e:
+        if "Unknown background job" in str(e):
+            raise RuntimeError("The Game Art Setup add-on installed in Blender is older than this GM's Screen. "
+                               "Help > Setup check > Install / update installs this version's add-on.") from e
+        raise
