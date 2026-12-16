@@ -277,3 +277,49 @@ def test_broken_master_material_is_repaired(monkeypatch):
     textures = [c.args[1] for c in mel.create_material_expression.return_value.set_editor_property.call_args_list
                 if c.args and c.args[0] == "texture"]
     assert textures and all("/Defaults/T_Default_" in t.get_path_name() for t in textures)
+
+
+def test_master_with_hidden_old_nodes_is_replaced(monkeypatch):
+    """Old parameter nodes the rebuild can't remove keep an asset's texture as default: a fresh master takes over
+    (instances re-parented, references replaced, same name)."""
+    ue = mock.MagicMock()
+
+    class Tex:
+        def __init__(self, path):
+            self.path = path
+
+        def get_path_name(self):
+            return self.path
+
+    class MIC:
+        def __init__(self):
+            self.parent = None
+
+        def get_editor_property(self, _k):
+            return self.parent
+
+    ue.MaterialInstanceConstant = MIC
+    old, fresh, mi = mock.MagicMock(name="old"), mock.MagicMock(name="fresh"), MIC()
+    mi.parent = old
+    path, tmp = "/Game/TEST/Materials/M_Master_Standard", "/Game/TEST/Materials/M_Master_Standard_Rebuilt"
+    assets = {path: old, "/Game/TEST/Props/Car/MI_Body": mi}
+    eal, mel, tools = ue.EditorAssetLibrary, ue.MaterialEditingLibrary, ue.AssetToolsHelpers.get_asset_tools()
+    eal.does_asset_exist.side_effect = lambda p: p in assets or "/Defaults/" in p
+    eal.load_asset.side_effect = lambda p: assets.get(p) or Tex(p)
+    tools.create_asset.return_value = fresh
+    eal.find_package_referencers_for_asset.return_value = ["/Game/TEST/Props/Car/MI_Body"]
+    mel.set_material_instance_parent.side_effect = lambda m, parent: setattr(m, "parent", parent)
+    eal.consolidate_assets.side_effect = lambda to, olds: assets.pop(path)
+
+    def rename(a, b):
+        assets[b] = fresh
+        return True
+    eal.rename_asset.side_effect = rename
+    mel.get_material_default_texture_parameter_value.side_effect = lambda mat, name: (
+        Tex("/Game/TEST/Props/Prop/Crate/T_Crate_N") if mat is old and name == "Normal"
+        else Tex("/Game/TEST/Materials/Defaults/T_Default_X"))
+    ns = _import_ns(monkeypatch, ue, '{"master_material": "%s"}' % path)
+    assert ns["master_material"]() is fresh
+    assert mi.parent is fresh and eal.consolidate_assets.called
+    eal.rename_asset.assert_called_with(tmp, path)
+    assert ns["WARN"] == []

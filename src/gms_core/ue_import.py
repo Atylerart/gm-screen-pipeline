@@ -246,6 +246,45 @@ def _master_problems(mat):
     return out
 
 
+def _fix_redirector(path):
+    """Point everything that uses the redirector at `path` to its target, then remove the redirector."""
+    if not eal.does_asset_exist(path):
+        return
+    obj = eal.load_asset(path)
+    if obj is not None and isinstance(obj, getattr(unreal, "ObjectRedirector", ())):
+        tools.fixup_referencers([obj])
+    if eal.does_asset_exist(path) and isinstance(eal.load_asset(path), getattr(unreal, "ObjectRedirector", ())):
+        eal.delete_asset(path)
+
+
+def _replace_master(path, old, defaults):
+    """A new master built from scratch takes the old one's place: its instances are re-parented (their settings
+    stay), anything else that used it is pointed at the new one (Unreal's Replace References), and the new one gets
+    the old name. Returns the master now at `path` (the new one under its temporary name if the rename failed)."""
+    folder, name = path.rsplit("/", 1)
+    tmp = f"{folder}/{name}_Rebuilt"
+    if eal.does_asset_exist(tmp):
+        eal.delete_asset(tmp)
+    new = tools.create_asset(f"{name}_Rebuilt", folder, unreal.Material, unreal.MaterialFactoryNew())
+    _build_master(new, defaults)
+    eal.save_asset(tmp)
+    moved = 0
+    for pkg in eal.find_package_referencers_for_asset(path, False) or []:
+        a = eal.load_asset(str(pkg))
+        if isinstance(a, unreal.MaterialInstanceConstant) and a.get_editor_property("parent") == old:
+            mel.set_material_instance_parent(a, new)
+            eal.save_asset(str(pkg))
+            moved += 1
+    eal.consolidate_assets(new, [old])        # any other user; leaves a redirector at the old path
+    _fix_redirector(path)
+    if not eal.does_asset_exist(path) and eal.rename_asset(tmp, path):
+        _fix_redirector(tmp)
+        log(f"Rebuilt {name} ({moved} material instance(s) moved onto it)")
+        return eal.load_asset(path)
+    WARN.append(f"The rebuilt master is {tmp}: rename it to {name} in Unreal (Fix Up Redirectors afterwards)")
+    return new
+
+
 def master_material():
     """The project master material: made when missing, rebuilt (same asset, so every instance keeps its parent)
     when its texture parameters are broken. Returns the material or None."""
@@ -259,6 +298,11 @@ def master_material():
         log(f"Repairing {path.rsplit('/', 1)[-1]}: " + "; ".join(problems))
         _build_master(mat, defaults)
         eal.save_asset(path)
+        if not _master_problems(mat):
+            return mat
+        # Old parameter nodes the graph rebuild can't reach still hold the defaults: build a fresh master and move
+        # every user of the old one onto it, under the same name.
+        mat = _replace_master(path, mat, defaults)
         left = _master_problems(mat)
         if left:
             WARN.append(f"{path.rsplit('/', 1)[-1]} could not be repaired: " + "; ".join(left))
