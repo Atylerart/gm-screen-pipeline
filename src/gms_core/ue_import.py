@@ -246,21 +246,64 @@ def _master_problems(mat):
     return out
 
 
+def _redirector_at(path):
+    """The redirector object at `path`, or None. (Loading by path follows a redirector to its target, so the
+    redirector itself is looked up after its package is loaded.)"""
+    name = path.rsplit("/", 1)[-1]
+    try:
+        unreal.load_package(path)
+    except Exception:
+        eal.load_asset(path)
+    try:
+        o = unreal.find_object(None, f"{path}.{name}")
+    except Exception:
+        o = None
+    cls = getattr(unreal, "ObjectRedirector", None)
+    return o if isinstance(cls, type) and isinstance(o, cls) else None
+
+
+def _save(paths):
+    for p in paths:
+        try:
+            if eal.does_asset_exist(p):
+                eal.save_asset(p, only_if_is_dirty=False)
+        except Exception as e:  # noqa: BLE001
+            log(f"Could not save {p}: {e}")
+
+
 def _fix_redirector(path):
-    """Point everything that uses the redirector at `path` to its target, then remove the redirector."""
-    if not eal.does_asset_exist(path):
-        return
-    obj = eal.load_asset(path)
-    if obj is not None and isinstance(obj, getattr(unreal, "ObjectRedirector", ())):
-        tools.fixup_referencers([obj])
-    if eal.does_asset_exist(path) and isinstance(eal.load_asset(path), getattr(unreal, "ObjectRedirector", ())):
+    """Everything that uses the redirector at `path` is saved pointing at its target and the redirector is deleted.
+    True when `path` is free afterwards."""
+    r = _redirector_at(path)
+    if r is None:
+        return not eal.does_asset_exist(path)
+    _save([str(p) for p in eal.find_package_referencers_for_asset(path, False) or []])
+    try:
+        tools.fixup_referencers([r], False, unreal.RedirectFixupMode.DELETE_FIXED_UP_REDIRECTORS)
+    except Exception:
+        try:
+            tools.fixup_referencers([r])
+        except Exception as e:  # noqa: BLE001
+            log(f"Fix up redirector {path}: {e}")
+    if eal.does_asset_exist(path) and _redirector_at(path) is not None:
         eal.delete_asset(path)
+    return not eal.does_asset_exist(path)
+
+
+def _take_name(tmp, path):
+    """The master at `tmp` moves to `path` once the redirector there is gone; saved, and the redirector the rename
+    leaves at `tmp` cleared. Returns the master at `path`, or None."""
+    if not _fix_redirector(path) or not eal.rename_asset(tmp, path):
+        return None
+    _save([path])
+    _fix_redirector(tmp)
+    return eal.load_asset(path)
 
 
 def _replace_master(path, old, defaults):
     """A new master built from scratch takes the old one's place: its instances are re-parented (their settings
-    stay), anything else that used it is pointed at the new one (Unreal's Replace References), and the new one gets
-    the old name. Returns the master now at `path` (the new one under its temporary name if the rename failed)."""
+    stay), anything else that used it is pointed at the new one (Unreal's Replace References), everything touched
+    is saved, and the new one gets the old name. Returns the master (under its temporary name if the rename failed)."""
     folder, name = path.rsplit("/", 1)
     tmp = f"{folder}/{name}_Rebuilt"
     if eal.does_asset_exist(tmp):
@@ -268,21 +311,31 @@ def _replace_master(path, old, defaults):
     new = tools.create_asset(f"{name}_Rebuilt", folder, unreal.Material, unreal.MaterialFactoryNew())
     _build_master(new, defaults)
     eal.save_asset(tmp)
+    users = [str(p) for p in eal.find_package_referencers_for_asset(path, False) or []]
     moved = 0
-    for pkg in eal.find_package_referencers_for_asset(path, False) or []:
-        a = eal.load_asset(str(pkg))
+    for pkg in users:
+        a = eal.load_asset(pkg)
         if isinstance(a, unreal.MaterialInstanceConstant) and a.get_editor_property("parent") == old:
             mel.set_material_instance_parent(a, new)
-            eal.save_asset(str(pkg))
             moved += 1
     eal.consolidate_assets(new, [old])        # any other user; leaves a redirector at the old path
-    _fix_redirector(path)
-    if not eal.does_asset_exist(path) and eal.rename_asset(tmp, path):
-        _fix_redirector(tmp)
+    _save([tmp] + users)
+    done = _take_name(tmp, path)
+    if done is not None:
         log(f"Rebuilt {name} ({moved} material instance(s) moved onto it)")
-        return eal.load_asset(path)
+        return done
     WARN.append(f"The rebuilt master is {tmp}: rename it to {name} in Unreal (Fix Up Redirectors afterwards)")
     return new
+
+
+def _finish_replace(path):
+    """A replacement an earlier publish left half done (the old name a redirector to <name>_Rebuilt) is finished."""
+    tmp = path + "_Rebuilt"
+    if not eal.does_asset_exist(tmp) or _redirector_at(path) is None:
+        return
+    _save([tmp])
+    if _take_name(tmp, path) is not None:
+        log(f"Renamed {tmp.rsplit('/', 1)[-1]} to {path.rsplit('/', 1)[-1]}")
 
 
 def master_material():
@@ -291,6 +344,7 @@ def master_material():
     path = P["master_material"]
     defaults = default_textures()
     if eal.does_asset_exist(path):
+        _finish_replace(path)
         mat = eal.load_asset(path)
         problems = _master_problems(mat)
         if not problems:

@@ -279,9 +279,8 @@ def test_broken_master_material_is_repaired(monkeypatch):
     assert textures and all("/Defaults/T_Default_" in t.get_path_name() for t in textures)
 
 
-def test_master_with_hidden_old_nodes_is_replaced(monkeypatch):
-    """Old parameter nodes the rebuild can't remove keep an asset's texture as default: a fresh master takes over
-    (instances re-parented, references replaced, same name)."""
+def _master_world(monkeypatch, leftover=False):
+    """A stand-in Unreal where loading a path follows redirectors and consolidate/rename leave one behind."""
     ue = mock.MagicMock()
 
     class Tex:
@@ -298,28 +297,71 @@ def test_master_with_hidden_old_nodes_is_replaced(monkeypatch):
         def get_editor_property(self, _k):
             return self.parent
 
-    ue.MaterialInstanceConstant = MIC
+    class Redir:
+        def __init__(self, target):
+            self.target = target
+
+    ue.MaterialInstanceConstant, ue.ObjectRedirector = MIC, Redir
     old, fresh, mi = mock.MagicMock(name="old"), mock.MagicMock(name="fresh"), MIC()
-    mi.parent = old
     path, tmp = "/Game/TEST/Materials/M_Master_Standard", "/Game/TEST/Materials/M_Master_Standard_Rebuilt"
-    assets = {path: old, "/Game/TEST/Props/Car/MI_Body": mi}
+    mi.parent = fresh if leftover else old
+    assets = {"/Game/TEST/Props/Car/MI_Body": mi}
+    assets.update({path: Redir(tmp), tmp: fresh} if leftover else {path: old})
+    saved = []
     eal, mel, tools = ue.EditorAssetLibrary, ue.MaterialEditingLibrary, ue.AssetToolsHelpers.get_asset_tools()
-    eal.does_asset_exist.side_effect = lambda p: p in assets or "/Defaults/" in p
-    eal.load_asset.side_effect = lambda p: assets.get(p) or Tex(p)
-    tools.create_asset.return_value = fresh
-    eal.find_package_referencers_for_asset.return_value = ["/Game/TEST/Props/Car/MI_Body"]
-    mel.set_material_instance_parent.side_effect = lambda m, parent: setattr(m, "parent", parent)
-    eal.consolidate_assets.side_effect = lambda to, olds: assets.pop(path)
+
+    def load(p):
+        a = assets.get(p)
+        while isinstance(a, Redir):
+            a = assets.get(a.target)
+        return a or Tex(p)
 
     def rename(a, b):
-        assets[b] = fresh
+        if b in assets:
+            return False
+        assets[b], assets[a] = assets[a], Redir(b)
         return True
+
+    def consolidate(to, olds):
+        assets[path] = Redir(tmp)
+
+    def fixup(objs, *a):
+        for k in [k for k, v in assets.items() if v in objs]:
+            del assets[k]
+
+    eal.does_asset_exist.side_effect = lambda p: p in assets or "/Defaults/" in p
+    eal.load_asset.side_effect = load
+    eal.save_asset.side_effect = lambda p, **k: saved.append(p)
+    ue.find_object.side_effect = lambda _o, p: assets.get(p.split(".")[0])
+    tools.create_asset.side_effect = lambda *a: assets.__setitem__(tmp, fresh) or fresh
+    tools.fixup_referencers.side_effect = fixup
+    eal.find_package_referencers_for_asset.return_value = ["/Game/TEST/Props/Car/MI_Body"]
+    mel.set_material_instance_parent.side_effect = lambda m, parent: setattr(m, "parent", parent)
+    eal.consolidate_assets.side_effect = consolidate
     eal.rename_asset.side_effect = rename
     mel.get_material_default_texture_parameter_value.side_effect = lambda mat, name: (
         Tex("/Game/TEST/Props/Prop/Crate/T_Crate_N") if mat is old and name == "Normal"
         else Tex("/Game/TEST/Materials/Defaults/T_Default_X"))
     ns = _import_ns(monkeypatch, ue, '{"master_material": "%s"}' % path)
+    return ns, assets, saved, (path, tmp, old, fresh, mi)
+
+
+def test_master_with_hidden_old_nodes_is_replaced(monkeypatch):
+    """Old parameter nodes the rebuild can't remove keep an asset's texture as default: a fresh master takes over
+    (instances re-parented and saved, the old name's redirector fixed up, the new master renamed and saved)."""
+    ns, assets, saved, (path, tmp, old, fresh, mi) = _master_world(monkeypatch)
     assert ns["master_material"]() is fresh
-    assert mi.parent is fresh and eal.consolidate_assets.called
-    eal.rename_asset.assert_called_with(tmp, path)
+    assert mi.parent is fresh
+    assert assets[path] is fresh and tmp not in assets
+    assert "/Game/TEST/Props/Car/MI_Body" in saved and tmp in saved and path in saved
+    assert ns["WARN"] == []
+
+
+def test_half_done_master_replacement_is_finished(monkeypatch):
+    """An earlier publish left the old name a redirector to <name>_Rebuilt (unsaved): the next one saves it and
+    gives it the name."""
+    ns, assets, saved, (path, tmp, old, fresh, mi) = _master_world(monkeypatch, leftover=True)
+    assert ns["master_material"]() is fresh
+    assert assets[path] is fresh and tmp not in assets
+    assert tmp in saved and path in saved
     assert ns["WARN"] == []
