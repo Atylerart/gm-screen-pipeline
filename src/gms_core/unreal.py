@@ -402,13 +402,24 @@ def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: Fal
 
 
 def editor_ready(uproject, ue_exe=None):
-    """True when an editor with this project open answers and has the GM's Screen bridge loaded."""
+    """True when an editor with this project open answers, has the GM's Screen bridge loaded and has finished
+    starting up (its level loaded, the asset registry done scanning)."""
     try:
-        _ok, lines = run_in_editor("import gms_bridge.ops\nprint('GMS_READY')", uproject, ue_exe, wait=1.5,
-                                   strict=True)
+        _ok, lines = run_in_editor(READY_CODE, uproject, ue_exe, wait=3.0, strict=True)
     except Exception:
         return False
     return any("GMS_READY" in str(x) for x in lines)
+
+
+READY_CODE = """import unreal
+import gms_bridge.ops
+try:
+    _w = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+    _busy = unreal.AssetRegistryHelpers.get_asset_registry().is_loading_assets()
+except Exception:
+    _w, _busy = True, False
+print('GMS_READY' if _w is not None and not _busy else 'GMS_STARTING')
+"""
 
 
 def start_editor(root, env_dir=""):

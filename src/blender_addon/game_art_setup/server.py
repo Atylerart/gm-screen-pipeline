@@ -12,7 +12,7 @@ from bpy.app.handlers import persistent
 from bpy.props import BoolProperty, EnumProperty, StringProperty
 
 from .common import (COLL_LOW, LOW_SUFFIX, log, notify, props_dialog, root_layer_active, run_op,
-                     same_file, set_task, update_entity, win_ctx)
+                     same_file, set_task, ui_ctx, update_entity, win_ctx)
 from .gms_core import apps, layout, model, ue_paths, unreal
 from .gms_core.util import now_iso, os_user, read_json
 from .scene import clear_startup_objects, ensure_collection, export_collection_name, setup_model_scene
@@ -472,8 +472,9 @@ def startup_job():
             if cmd.get("op") == "open_asset" and bpy.data.filepath and not cmd.get("create"):
                 post_open(cmd)
             elif cmd.get("op") == "level_sync" and bpy.data.filepath:
-                run_op("gameart.level_sync", "INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),
-                       select=json.dumps(cmd.get("select", [])))
+                with ui_ctx():
+                    bpy.ops.gameart.level_sync("INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),
+                                               select=json.dumps(cmd.get("select", [])), auto=True)
             else:
                 handle(cmd)
         except Exception as e:  # noqa: BLE001

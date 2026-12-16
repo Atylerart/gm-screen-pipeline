@@ -208,6 +208,21 @@ def props_dialog(context, op, width, title, confirm_text):
         return wm.invoke_props_dialog(op, width=width)
 
 
+def ui_ctx():
+    """Context with a window, screen, area and region (the largest 3D view, else the largest area), for running an
+    operator that opens a dialog from a timer: a dialog needs a region to open in."""
+    win = bpy.context.window or any_window()
+    if win is None:
+        return contextlib.nullcontext()
+    areas = sorted(win.screen.areas, key=lambda a: (a.type == "VIEW_3D", a.width * a.height), reverse=True)
+    area = areas[0] if areas else None
+    region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
+    kw = {"window": win, "screen": win.screen}
+    if area is not None and region is not None:
+        kw.update(area=area, region=region)
+    return bpy.context.temp_override(**kw)
+
+
 def win_ctx():
     """Context with a window (timers and handlers have none, and some operators need one)."""
     if bpy.context.window is not None:

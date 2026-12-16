@@ -10,7 +10,7 @@ import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, IntProperty, StringProperty
 
 from . import server, steps
-from .common import current_env, log, notify, project_root, props_dialog, run_op
+from .common import current_env, log, notify, project_root, props_dialog, run_op, ui_ctx
 from .gms_core import model, project, ue_paths, unreal
 from .gms_core import levelsync as ls
 from .levelsync_scene import (UE_MESH_PREFIX, apply_blender_ops, blender_state, cache_dir, ensure_assets_in_ue,
@@ -49,8 +49,9 @@ def from_command(cmd):
     path = ue_paths.env_layout_file(env_dir, task)
 
     def go():
-        run_op("gameart.level_sync", "INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),
-               select=json.dumps(cmd.get("select", [])))
+        with ui_ctx():
+            bpy.ops.gameart.level_sync("INVOKE_DEFAULT", prefer=cmd.get("prefer", "ue"),
+                                       select=json.dumps(cmd.get("select", [])), auto=True)
     if path:
         return server.open_file(path, go)
     target = model.env_file(env_dir, task)
@@ -162,6 +163,7 @@ def start_unreal_then_sync(prefer, select="[]"):
         t0 = time.time()
         while time.time() - t0 < UE_WAIT_SECONDS:
             if unreal.editor_ready(uproject):
+                time.sleep(3)                      # let the editor settle (first frame, level streaming)
                 state["ready"] = True
                 break
             time.sleep(3)
@@ -177,7 +179,13 @@ def start_unreal_then_sync(prefer, select="[]"):
         elif bpy.data.filepath != blend:
             notify("Unreal is ready. Open the step file again and Sync Level (another file was opened meanwhile).")
         else:
-            run_op("gameart.level_sync", "INVOKE_DEFAULT", prefer=prefer, select=select)
+            log("Unreal is ready: running Sync Level")
+            try:
+                with ui_ctx():
+                    bpy.ops.gameart.level_sync("INVOKE_DEFAULT", prefer=prefer, select=select, auto=True)
+            except Exception as e:  # noqa: BLE001
+                log(traceback.format_exc())
+                notify(f"Unreal is ready, but Sync Level could not start: {e}. Press Sync Level again.", "ERROR")
         return None
     bpy.app.timers.register(tick, first_interval=2.0, persistent=True)
     log("Starting Unreal Editor for Sync Level")
@@ -292,22 +300,30 @@ class GAS_OT_level_sync(bpy.types.Operator):
                          default="blender")
     select: StringProperty(default="[]", options={"HIDDEN"})
     index: IntProperty(options={"HIDDEN"})
+    auto: BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})   # run by itself once Unreal started
+
+    def _say(self, level, message):
+        """Operators run from a timer have nowhere to show a report: show it as a popup instead."""
+        if self.auto:
+            notify(message, level)
+        else:
+            self.report({level}, message)
 
     def invoke(self, context, event):
         status, msg = prepare_sync(context, self.prefer)
         if status == "no_editor":
             level, msg = start_unreal_then_sync(self.prefer, self.select)
-            self.report({level}, msg)
+            self._say(level, msg)
             return {"CANCELLED"}
         if status == "no_level":
             bpy.ops.gameart.level_pick("INVOKE_DEFAULT", prefer=self.prefer)
             return {"CANCELLED"}
         if status == "error":
-            self.report({"ERROR"}, msg)
+            self._say("ERROR", msg)
             return {"CANCELLED"}
         if status == "in_sync":
             _select_ids(self.select)
-            self.report({"INFO"}, msg)
+            self._say("INFO", msg)
             return {"FINISHED"}
         return props_dialog(context, self, 760, msg, "Apply")
 
@@ -327,7 +343,7 @@ class GAS_OT_level_sync(bpy.types.Operator):
             status, msg = prepare_sync(context, self.prefer)
             if status != "review":
                 bad = status in ("error", "no_level", "no_editor")
-                self.report({"ERROR"} if bad else {"INFO"}, msg)
+                self._say("ERROR" if bad else "INFO", msg)
                 return {"CANCELLED"} if bad else {"FINISHED"}
         rows = {r.key: r for r in context.window_manager.gms_level_changes}
         changes = _sync["all_changes"]
@@ -396,7 +412,7 @@ class GAS_OT_level_sync(bpy.types.Operator):
         if errors:
             notify(f"Applied {n} change(s); {len(errors)} problem(s):\n" + "\n".join(errors[:12]), "ERROR")
         else:
-            self.report({"INFO"}, f"Synced: {n} change(s) applied in Blender and Unreal")
+            self._say("INFO", f"Synced: {n} change(s) applied in Blender and Unreal")
         return {"FINISHED"}
 
     def cancel(self, context):
