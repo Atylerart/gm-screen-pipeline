@@ -2,6 +2,8 @@
 list. The merge rules are in gms_core.levelsync; levelsync_scene.py reads and writes the Blender side."""
 import json
 import os
+import threading
+import time
 import traceback
 
 import bpy
@@ -83,8 +85,11 @@ def prepare_sync(context, prefer, create=False):
     try:
         bstate, env_meshes = blender_state(scene, root, env_name)
         # attended: switching or creating the level may need Unreal's Save dialog for unsaved work
-        ue = unreal.bridge_call("level_state", {"root": root, "env_dir": env_dir, "task": task, "create": create},
-                                root, log=log, wait=3.0, unattended=False)
+        try:
+            ue = unreal.bridge_call("level_state", {"root": root, "env_dir": env_dir, "task": task,
+                                                    "create": create}, root, log=log, wait=3.0, unattended=False)
+        except unreal.NoEditor:
+            return "no_editor", "Unreal is not open"
         if not ue.get("ok") and ue.get("code") == "no_level":
             _level_pick.clear()
             _level_pick.update(env_dir=env_dir, level=ue.get("level", ""), current=ue.get("current", ""))
@@ -128,6 +133,55 @@ def prepare_sync(context, prefer, create=False):
         if r.conflict:
             r.winner = "ue" if c["to"] == "blender" else "blender"
     return "review", f"Sync {env_name} {model.ENV_STEP.get(task, task)} with Unreal ({ue.get('sub') or ''})"
+
+
+UE_WAIT_SECONDS = 600
+_ue_wait = {}
+
+
+def start_unreal_then_sync(prefer, select="[]"):
+    """Unreal is closed: start it on the environment's level and run the sync once the editor answers (checked in a
+    thread so Blender stays usable). Returns (level, message) for the operator's report."""
+    if _ue_wait:
+        return "INFO", "Unreal is still starting: the sync runs when it's ready"
+    root = project_root()
+    env_dir, _data = current_env()
+    if unreal.editor_running():
+        return "ERROR", ("Unreal is open, but not with this project or without Python remote execution. Open this "
+                         "project in Unreal (GM's Screen > Settings > Project > Set up Unreal project turns remote "
+                         "execution on), or close Unreal and sync again.")
+    err = unreal.start_editor(root, env_dir)
+    if err:
+        return "ERROR", err
+    uproject = ue_paths.uproject_for_root(root)
+    blend = bpy.data.filepath
+    state = {"ready": False, "done": False}
+    _ue_wait.update(file=blend)
+
+    def poll():
+        t0 = time.time()
+        while time.time() - t0 < UE_WAIT_SECONDS:
+            if unreal.editor_ready(uproject):
+                state["ready"] = True
+                break
+            time.sleep(3)
+        state["done"] = True
+    threading.Thread(target=poll, daemon=True).start()
+
+    def tick():
+        if not state["done"]:
+            return 2.0
+        _ue_wait.clear()
+        if not state["ready"]:
+            notify("Unreal did not answer within 10 minutes. Sync Level again once it is open.", "ERROR")
+        elif bpy.data.filepath != blend:
+            notify("Unreal is ready. Open the step file again and Sync Level (another file was opened meanwhile).")
+        else:
+            run_op("gameart.level_sync", "INVOKE_DEFAULT", prefer=prefer, select=select)
+        return None
+    bpy.app.timers.register(tick, first_interval=2.0, persistent=True)
+    log("Starting Unreal Editor for Sync Level")
+    return "INFO", "Starting Unreal… the sync continues on its own when the editor is ready"
 
 
 def _select_ids(select_json):
@@ -241,6 +295,10 @@ class GAS_OT_level_sync(bpy.types.Operator):
 
     def invoke(self, context, event):
         status, msg = prepare_sync(context, self.prefer)
+        if status == "no_editor":
+            level, msg = start_unreal_then_sync(self.prefer, self.select)
+            self.report({level}, msg)
+            return {"CANCELLED"}
         if status == "no_level":
             bpy.ops.gameart.level_pick("INVOKE_DEFAULT", prefer=self.prefer)
             return {"CANCELLED"}
@@ -268,7 +326,7 @@ class GAS_OT_level_sync(bpy.types.Operator):
         if not _sync:   # scripted call without the review list: apply the default choices
             status, msg = prepare_sync(context, self.prefer)
             if status != "review":
-                bad = status in ("error", "no_level")
+                bad = status in ("error", "no_level", "no_editor")
                 self.report({"ERROR"} if bad else {"INFO"}, msg)
                 return {"CANCELLED"} if bad else {"FINISHED"}
         rows = {r.key: r for r in context.window_manager.gms_level_changes}

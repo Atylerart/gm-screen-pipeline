@@ -401,6 +401,31 @@ def open_level(root, env_dir, template_id=None, log=print, cancelled=lambda: Fal
     return {"ok": True, "level": level, "created": created, "via": "launch"}
 
 
+def editor_ready(uproject, ue_exe=None):
+    """True when an editor with this project open answers and has the GM's Screen bridge loaded."""
+    try:
+        _ok, lines = run_in_editor("import gms_bridge.ops\nprint('GMS_READY')", uproject, ue_exe, wait=1.5,
+                                   strict=True)
+    except Exception:
+        return False
+    return any("GMS_READY" in str(x) for x in lines)
+
+
+def start_editor(root, env_dir=""):
+    """Start Unreal on the project, on the environment's main level when it exists. Returns "" or an error."""
+    uproject = ue_paths.uproject_for_root(root)
+    if not uproject:
+        return "Set the Unreal project in GM's Screen > Settings > Project first."
+    level = ue_paths.env_level(root, env_dir) if env_dir else ""
+    if level and not level_exists(uproject, level):
+        level = ""
+    try:
+        launch_editor(uproject, level)
+    except Exception as e:  # noqa: BLE001
+        return str(e)
+    return ""
+
+
 def launch_editor(uproject, level="", ue_exe=None):
     exe = app_binary(ue_exe or project.tool("ue_editor_exe"))
     if not exe or not os.path.isfile(exe):

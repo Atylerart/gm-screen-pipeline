@@ -494,3 +494,24 @@ def test_command_server_answers_ping_without_queueing():
         assert [c["op"] for c in srv.pop_all()] == ["open_file"]
     finally:
         srv.stop()
+
+
+def test_start_editor_opens_the_env_level_when_it_exists(proj, monkeypatch):
+    """Sync Level with Unreal closed starts the editor: on the environment's main level when that exists, else
+    on the project alone; an editor counts as ready once the bridge answers."""
+    from gms_core import unreal
+    root, env = proj["root"], proj["harbor"]
+    monkeypatch.setattr(ue_paths, "uproject_for_root", lambda r: "/x/TEST/TEST.uproject")
+    calls = []
+    monkeypatch.setattr(unreal, "launch_editor", lambda up, level="", ue_exe=None: calls.append(level))
+    monkeypatch.setattr(unreal, "level_exists", lambda up, level: False)
+    assert unreal.start_editor(root, env) == "" and calls == [""]
+    monkeypatch.setattr(unreal, "level_exists", lambda up, level: True)
+    assert unreal.start_editor(root, env) == "" and calls[-1] == ue_paths.env_level(root, env)
+
+    def fail(*a, **k):
+        raise unreal.NoEditor("none")
+    monkeypatch.setattr(unreal, "run_in_editor", fail)
+    assert unreal.editor_ready("/x/TEST/TEST.uproject") is False
+    monkeypatch.setattr(unreal, "run_in_editor", lambda *a, **k: (True, ["GMS_READY\n"]))
+    assert unreal.editor_ready("/x/TEST/TEST.uproject") is True
