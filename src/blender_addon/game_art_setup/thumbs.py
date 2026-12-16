@@ -201,6 +201,11 @@ def render_open_file(path, size=SIZE, task=""):
     cam_data.clip_end = dist + radius * 2
     scene.camera = cam
     r = scene.render
+    for attr in ("use_compositing", "use_sequencer"):   # the plain render: a compositor (File Output nodes write
+        try:                                             # files of their own) or sequencer must not change it
+            setattr(r, attr, False)
+        except (AttributeError, TypeError):
+            pass
     r.resolution_x = r.resolution_y = size
     r.resolution_percentage = 100
     r.film_transparent = False
