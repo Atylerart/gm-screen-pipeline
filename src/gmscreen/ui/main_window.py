@@ -187,6 +187,7 @@ class MainWindow(QMainWindow, Actions):
             b.delete_requested.connect(self.delete_entities)
             b.bulk_assign.connect(self.set_assignee)
         self.assets.new_requested.connect(self.new_asset)
+        self.assets.publish_requested.connect(self.choose_publish)
         self.envs.new_requested.connect(self.new_env)
         self.pages = {
             "dashboard": self.dashboard,
@@ -259,6 +260,8 @@ class MainWindow(QMainWindow, Actions):
         tm.addAction("Refresh", self.refresh, QKeySequence.Refresh)
         tm.addAction("My tasks", self.my_tasks, QKeySequence("Ctrl+M"))
         tm.addSeparator()
+        a = tm.addAction("Choose files to publish…", self.choose_publish, QKeySequence("Ctrl+Shift+P"))
+        a.setToolTip("List every file saved after its last publish; tick the ones to publish, or Publish all.")
         tm.addAction("Open Unreal project", self.open_ue)
         a = tm.addAction("Convert / check structure…", self.convert_project)
         a.setToolTip("Move art files and Unreal content that aren't in the pipeline yet into assets and "

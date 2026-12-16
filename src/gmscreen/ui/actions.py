@@ -147,6 +147,61 @@ class Actions(OpenActions, ProjectActions):
                     key=f"pub:{e.key}:{task}")
         self.jobs.run(f"Publishing {e.name} {e.task_label(task)}", work, on_done=done, quiet=True)
 
+    def choose_publish(self):
+        """Choose files to publish: a list of every task with saved, unpublished changes to tick, or Publish all."""
+        if not self.project:
+            return
+        from .publish_dialog import PublishChoiceDialog
+        dlg = PublishChoiceDialog(self.project, self)
+        if not dlg.exec():
+            return
+        items = dlg.chosen()
+        if items:
+            self.publish_many(items, dlg.comment())
+
+    def publish_many(self, items, comment=""):
+        """Publish [(entity, task)] one after the other in one background job (exports and Unreal imports don't
+        run side by side), then one notice with what worked and what didn't."""
+        need_blender = [(e, k) for e, k in items if not (k == "TEX" and not e.work_file("TEX"))]
+        if need_blender and not self.need_app("blender_exe"):
+            return
+        root, user = self.project.root, self.project.user_name(self.project.user_id)
+        todo = [(e.key, e.name, e.dir, k, e.task_label(k)) for e, k in items]
+
+        def work(log, cancelled):
+            results = []
+            for i, (key, name, edir, task, tl) in enumerate(todo, 1):
+                if cancelled():
+                    break
+                log(f"--- {i}/{len(todo)}: {name} {tl}")
+                try:
+                    res = publish.publish_task(root, edir, task, comment=comment, user=user, log=log)
+                except Exception as ex:  # noqa: BLE001  (one failure must not stop the others)
+                    res = {"ok": False, "message": str(ex)}
+                results.append((key, name, task, tl, res))
+            return {"results": results}
+
+        def done(res):
+            self._after_change()
+            results = (res or {}).get("results") if isinstance(res, dict) else None
+            if not results:
+                return
+            ok = [r for r in results if r[4].get("ok")]
+            bad = [r for r in results if not r[4].get("ok")]
+            warn = [r for r in ok if r[4].get("warnings")]
+            text = f"Published {len(ok)} of {len(results)}"
+            if ok:
+                text += ": " + ", ".join(f"{r[1]} {r[3]}" for r in ok)
+            if warn:
+                text += ". With warnings: " + ", ".join(f"{r[1]} {r[3]}" for r in warn)
+            if bad:
+                text += ". Not published: " + "; ".join(f"{r[1]} {r[3]} ({r[4].get('message')})" for r in bad)
+                text += ". Their Export folders and Unreal are unchanged"
+            level = "error" if bad else ("warn" if warn else "ok")
+            actions = [("Choose again", self.choose_publish, "Open Choose files to publish again")] if bad else []
+            self.notices.show_notice(text + ".", level, actions, key="pub:many")
+        self.jobs.run(f"Publishing {len(todo)} file{'s' if len(todo) != 1 else ''}", work, on_done=done, quiet=True)
+
     def update_unreal_from_publish(self, e, task):
         root = self.project.root
 

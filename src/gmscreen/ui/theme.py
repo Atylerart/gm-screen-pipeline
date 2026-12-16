@@ -104,6 +104,12 @@ QSplitter::handle:vertical {{ border-top: 1px solid {BORDER}; margin: 3px 0; }}
 QSplitter::handle:hover {{ background: {ACCENT}; border: none; }}
 QToolTip {{ background: {PANEL2}; color: {TEXT}; border: 1px solid #44444d; border-radius: 6px; padding: 6px 8px; }}
 QCheckBox, QRadioButton {{ background: transparent; spacing: 8px; }}
+QCheckBox::indicator, QTreeView::indicator, QListView::indicator, QTableView::indicator {{
+    width: 14px; height: 14px; border: 1px solid #5a5a63; border-radius: 4px; background: {PANEL2}; }}
+QCheckBox::indicator:hover, QTreeView::indicator:hover, QListView::indicator:hover, QTableView::indicator:hover {{
+    border-color: {ACCENT}; }}
+QCheckBox::indicator:checked, QTreeView::indicator:checked, QListView::indicator:checked,
+QTableView::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url(@CHECK@); }}
 QDialog {{ background: {BG}; }}
 QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; padding: 10px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {MUTED}; }}
@@ -129,6 +135,25 @@ def _chevron():
     return path.replace("\\", "/")
 
 
+def _check():
+    """A dark tick for ticked check boxes (drawn once into the temp folder, like the chevron)."""
+    import os
+    import tempfile
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QImage, QPainter, QPen
+    path = os.path.join(tempfile.gettempdir(), "gmscreen_check_v1.png")
+    if not os.path.isfile(path):
+        img = QImage(40, 40, QImage.Format_ARGB32)
+        img.fill(Qt.transparent)
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor("#141417"), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolyline([QPointF(9, 21), QPointF(17, 29), QPointF(31, 12)])
+        p.end()
+        img.save(path)
+    return path.replace("\\", "/")
+
+
 def apply(app: QApplication):
     app.setStyle("Fusion")
     pal = QPalette()
@@ -147,4 +172,4 @@ def apply(app: QApplication):
         f.setPointSizeF(10)
         f.setHintingPreference(QFont.PreferNoHinting)
         app.setFont(f)
-    app.setStyleSheet(QSS.replace("@CHEVRON@", _chevron()))
+    app.setStyleSheet(QSS.replace("@CHEVRON@", _chevron()).replace("@CHECK@", _check()))

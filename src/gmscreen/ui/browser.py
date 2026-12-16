@@ -291,6 +291,7 @@ class Browser(QWidget):
     delete_requested = Signal(list)        # entities
     bulk_assign = Signal(list, str, str)   # entities, task, user
     new_requested = Signal()
+    publish_requested = Signal()
 
     def __init__(self, mode, thumbs, parent=None):
         super().__init__(parent)
@@ -349,6 +350,12 @@ class Browser(QWidget):
         self.btn_grid.toggled.connect(lambda on: self._set_view(not on))
         bar.addWidget(self.btn_grid)
         bar.addWidget(self.btn_list)
+        if mode == "asset":
+            self.btn_publish = QToolButton(text="Choose files to publish")
+            self.btn_publish.setToolTip("List every file saved after its last publish (orange dot). Tick the ones "
+                                        "to publish and press OK, or Publish all.")
+            self.btn_publish.clicked.connect(self.publish_requested.emit)
+            bar.addWidget(self.btn_publish)
         new_btn = QToolButton(text="+ New")
         new_btn.setToolTip(f"Create a new {what[:-1]}: makes the folders and the first work file, then opens it.")
         new_btn.clicked.connect(self.new_requested.emit)

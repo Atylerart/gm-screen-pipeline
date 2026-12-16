@@ -9,6 +9,9 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Choose files to publish** (Assets page, Tools menu, Ctrl+Shift+P): a list of every task file saved after its
+  last publish (the orange dot) with a tick box each; OK publishes the ticked ones, Publish all every one, one after
+  the other in the background, with one optional note and one notice saying what worked.
 - **Task thumbnails**: every save of a task file in Blender draws a picture of it into
   `<entity>/.pipeline/thumbs/<TASK>.png`; GM's Screen shows the latest task's picture (a textured asset shows its
   Texturing file, an environment its latest step). Blank or black `.blend` previews are skipped.
