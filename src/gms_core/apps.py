@@ -203,8 +203,25 @@ def run_blender_job(cmd, blend_file="", timeout=3600, factory_startup=False, log
     return res, tail
 
 
-def blender_do(cmd, blend_file=""):
-    """Send cmd to a running Blender, else start Blender with blend_file and cmd. Returns a short status."""
+OPEN_OPS = ("open_file", "open_asset")    # commands that open a file: ask which Blender when one is running
+
+
+def blender_running():
+    """True when a Blender with the add-on answers on its command port (nothing is sent to it)."""
+    return send_to_blender({"op": "ping"}) is not None
+
+
+def blender_do(cmd, blend_file="", choose=None):
+    """Send cmd to a running Blender, else start Blender with blend_file and cmd. Returns a short status.
+    choose(): for a command that opens a file while a Blender is running, ask the person: "this" (the running
+    Blender), "new" (start another Blender with the file) or None (cancel)."""
+    if choose is not None and cmd.get("op") in OPEN_OPS and blender_running():
+        pick = choose()
+        if pick is None:
+            return "cancelled"
+        if pick == "new":
+            launch_blender(cmd, blend_file)
+            return "starting a new Blender"
     reply = send_to_blender(cmd)
     if reply is not None:
         if not reply.get("ok", True):
@@ -280,6 +297,9 @@ class CommandServer:
                     reply = {"ok": False, "error": "bad token"}
                 elif not isinstance(msg.get("cmd"), dict):
                     reply = {"ok": False, "error": "no command"}
+                elif msg["cmd"].get("op") == "ping":          # "is a Blender with the add-on running?"
+                    reply = {"ok": True, "pid": os.getpid()}
+                    reply.update(self.info)
                 else:
                     with self.lock:
                         self.queue.append(msg["cmd"])

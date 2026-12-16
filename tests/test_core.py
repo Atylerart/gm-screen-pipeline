@@ -431,3 +431,35 @@ def test_blender_leaves_out_implementation(proj):
     assert "IMPLEMENT" not in model.steps(crate, skip_apps=("unreal",))
     assert model.next_step(crate, "TEX", 1) == "IMPLEMENT"
     assert model.next_step(crate, "TEX", 1, skip_apps=("unreal",)) == ""
+
+
+def test_open_asks_which_blender_when_one_is_running(monkeypatch):
+    """Opening a file while a Blender is running asks: this Blender, a new one, or cancel. Other commands don't."""
+    from gms_core import apps
+    sent, launched = [], []
+    monkeypatch.setattr(apps, "send_to_blender", lambda cmd, **k: sent.append(cmd["op"]) or {"ok": True})
+    monkeypatch.setattr(apps, "launch_blender", lambda cmd, f="": launched.append(f))
+    cmd = {"op": "open_file", "path": "C.blend"}
+    assert apps.blender_do(cmd, "C.blend", choose=lambda: "this") == "sent to Blender"
+    assert sent == ["ping", "open_file"] and not launched
+    sent.clear()
+    assert apps.blender_do(cmd, "C.blend", choose=lambda: "new") == "starting a new Blender"
+    assert sent == ["ping"] and launched == ["C.blend"]
+    sent.clear()
+    assert apps.blender_do(cmd, "C.blend", choose=lambda: None) == "cancelled" and sent == ["ping"]
+    sent.clear()
+    asked = []
+    apps.blender_do({"op": "level_sync"}, "", choose=lambda: asked.append(1))
+    assert not asked and sent == ["level_sync"]
+
+
+def test_command_server_answers_ping_without_queueing():
+    from gms_core import apps
+    srv = apps.CommandServer(port=60099)
+    assert srv.start()
+    try:
+        assert apps.send_to_blender({"op": "ping"}, port=60099)["ok"]
+        assert apps.send_to_blender({"op": "open_file", "path": "x"}, port=60099)["ok"]
+        assert [c["op"] for c in srv.pop_all()] == ["open_file"]
+    finally:
+        srv.stop()

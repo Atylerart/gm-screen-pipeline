@@ -25,18 +25,38 @@ class OpenActions:
         else:
             open_path(e.dir)
 
+    def _which_blender(self, name):
+        """Asked when a Blender is already running: "this", "new" or None (cancel)."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Blender is already open")
+        box.setText(f"Open {name} in the Blender that is already open, or in a new Blender?")
+        box.setInformativeText("The open Blender asks to save its current file first.")
+        this = box.addButton("This Blender", QMessageBox.AcceptRole)
+        new = box.addButton("New Blender", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(this)
+        box.exec()
+        return {id(this): "this", id(new): "new"}.get(id(box.clickedButton()))
+
+    @staticmethod
+    def _blender_how(how):
+        return {"sent to Blender": "opened in your running Blender",
+                "starting a new Blender": "starting a new Blender…"}.get(how, "starting Blender…")
+
     def open_blend(self, path, e=None, task=None):
-        """A .blend goes to the Blender that is already running (it asks to save the open file first); a new
-        Blender starts only when none is running."""
+        """A .blend opens in Blender. When one is already running, asks whether to open it there (it asks to save
+        its open file first) or in a new Blender."""
         if not self.need_app("blender_exe"):
             return False
         try:
-            how = apps.blender_do({"op": "open_file", "path": path}, path)
+            how = apps.blender_do({"op": "open_file", "path": path}, path,
+                                  choose=lambda: self._which_blender(os.path.basename(path)))
         except RuntimeError as ex:
             self.warn(f"Could not open {os.path.basename(path)}: {ex}")
             return False
-        self.statusBar().showMessage(f"{os.path.basename(path)}: " + (
-            "opened in your running Blender" if how == "sent to Blender" else "starting Blender…"), 8000)
+        if how == "cancelled":
+            return False
+        self.statusBar().showMessage(f"{os.path.basename(path)}: " + self._blender_how(how), 8000)
         self._started(e, task, path)
         return True
 
@@ -112,12 +132,14 @@ class OpenActions:
         key = "env_dir" if e.type == "environment" else "asset_dir"
         try:
             how = apps.blender_do({"op": "open_asset", "root": self.project.root, key: e.dir, "task": task,
-                                   "create": True}, src)
+                                   "create": True}, src, choose=lambda: self._which_blender(os.path.basename(out)))
         except RuntimeError as ex:
             self.warn(f"Could not create the {e.task_label(task)} file: {ex}")
             return
+        if how == "cancelled":
+            return
         self.statusBar().showMessage(f"{os.path.basename(out)}: " + (
-            "being made in your running Blender" if how == "sent to Blender" else "starting Blender…"), 8000)
+            "being made in your running Blender" if how == "sent to Blender" else self._blender_how(how)), 8000)
         self._started(e, task, out)
 
     def open_step(self, e, task, direction):

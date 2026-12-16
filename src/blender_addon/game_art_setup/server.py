@@ -63,6 +63,8 @@ def handle(cmd):
     root = cmd.get("root", "")
     if root and not layout.is_project_root(root):
         raise RuntimeError(f"Not a GM's Screen project: {root}")
+    if op == "ping":
+        return None
     apps.bring_to_front()
     if op == "open_asset":
         return open_asset(cmd)
@@ -84,6 +86,8 @@ def after_load(fn):
 
 @persistent
 def on_load_post(*_a):
+    if not bpy.app.background and _server is None:
+        bpy.app.timers.register(lambda: (start(), None)[1], first_interval=0.2)
     fns = list(_after_load)
     _after_load.clear()
     for fn in fns:
@@ -503,7 +507,9 @@ classes = (GAS_OT_switch_file, GAS_OT_adopt, GAS_OT_show_in_gmscreen)
 def register():
     bpy.app.handlers.load_post.append(on_load_post)
     if not bpy.app.background:
-        bpy.app.timers.register(lambda: (start(), startup_job(), None)[2], first_interval=0.5)
+        # persistent: Blender started with a .blend loads it after the add-ons; a plain timer would be dropped by
+        # that load, and the command port would never open
+        bpy.app.timers.register(lambda: (start(), startup_job(), None)[2], first_interval=0.5, persistent=True)
 
 
 def unregister():

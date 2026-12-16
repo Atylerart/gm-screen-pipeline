@@ -9,6 +9,9 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Which Blender?**: opening a file from GM's Screen or Unreal while a Blender is already open asks whether to
+  open it there or in a new Blender. A Blender started with a file now listens for GM's Screen and Unreal (it
+  didn't, so every Open started another Blender and Sync / Edit in Blender couldn't reach it).
 - **Open in Painter** replaces Send to Painter. An existing `<Asset>.spp` is opened exactly as it was saved: no mesh
   reload, no re-bake, never rewritten (Send to Painter reloaded the mesh and baked again, which could lose painted
   layers). Only an asset without a Painter project gets the low / high export, a new project and a bake. A new

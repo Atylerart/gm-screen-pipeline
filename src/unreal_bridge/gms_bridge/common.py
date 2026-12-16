@@ -272,9 +272,22 @@ def adopt_payload(root, mesh, then, anims=(), env=""):
 # ---------------------------------------------------------------------------
 # Menu actions
 # ---------------------------------------------------------------------------
+def which_blender():
+    """Asked when a Blender is already running and a file is to be opened: "this", "new" or None (cancel)."""
+    try:
+        r = unreal.EditorDialog.show_message(
+            "Blender is already open",
+            "Open this in the Blender that is already open?\n\nYes: the open Blender (it asks to save its current "
+            "file first)\nNo: a new Blender\nCancel: don't open it",
+            unreal.AppMsgType.YES_NO_CANCEL, unreal.AppReturnType.YES)
+    except Exception:
+        return "this"
+    return {unreal.AppReturnType.YES: "this", unreal.AppReturnType.NO: "new"}.get(r)
+
+
 def _send(cmd, blend_file=""):
     try:
-        how = apps.blender_do(cmd, blend_file)
+        how = apps.blender_do(cmd, blend_file, choose=which_blender)
         log(f"{cmd.get('op')}: {how}")
     except Exception as e:
         message(f"Could not reach Blender: {e}")
