@@ -12,7 +12,7 @@ from gms_core import model as pc
 from gms_core import publish, ue_paths
 from gms_core.util import open_path
 from ..core.store import ISSUE_STATUS_LABEL
-from .widgets import ChoiceCombo, Pill, button, label, status_choices, status_tip, user_choices
+from .widgets import ChoiceCombo, FlowLayout, Pill, button, label, status_choices, status_tip, user_choices
 
 
 PRIORITY_COLOR = {"urgent": "#ef4444", "high": "#f97316", "medium": "#eab308", "low": "#3b82f6"}
@@ -115,7 +115,7 @@ class DetailPanel(QWidget):
         self.entity = None
         self._shown_key = None
         thumbs.changed.connect(self._thumbs_changed)
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(320)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 0, 0, 0)
 
@@ -123,7 +123,7 @@ class DetailPanel(QWidget):
         self.thumb = QLabel()
         self.thumb.setFixedSize(128, 128)
         self.thumb.setAlignment(Qt.AlignCenter)
-        self.thumb.setStyleSheet("background:#27272a; border-radius:8px;")
+        self.thumb.setStyleSheet("background:#24242a; border-radius:10px;")
         self.thumb.setContextMenuPolicy(Qt.CustomContextMenu)
         self.thumb.customContextMenuRequested.connect(self._thumb_menu)
         self.thumb.setToolTip("Right-click to set or clear the thumbnail.")
@@ -291,8 +291,7 @@ class DetailPanel(QWidget):
         cur = next((k for k in order if (e.task(k) or {}).get("status") not in ("approved", "omitted")),
                    order[-1] if order else "")
         w = QWidget()
-        r = QHBoxLayout(w)
-        r.setContentsMargins(0, 0, 0, 0)
+        r = FlowLayout(w)
         prev, nxt = pc.next_step(e.dir, cur, -1, e.data), pc.next_step(e.dir, cur, 1, e.data)
         bp = button("◀ " + (e.task_label(prev) if prev else "Previous step"),
                     lambda: self.actions.open_task(self.entity, prev),
@@ -307,7 +306,7 @@ class DetailPanel(QWidget):
                     tip="Open the step after the current one in its app (its file is made first if needed).")
         bn.setEnabled(bool(nxt))
         r.addWidget(bp)
-        r.addWidget(cur_l, 1, Qt.AlignCenter)
+        r.addWidget(cur_l)
         r.addWidget(bc)
         r.addWidget(bn)
         return w
@@ -373,7 +372,6 @@ class DetailPanel(QWidget):
         btns.addStretch(1)
         box = QFrame()
         box.setObjectName("TaskRow")
-        box.setStyleSheet("#TaskRow { background: #232327; border-radius: 6px; }")
         bl = QVBoxLayout(box)
         bl.setContentsMargins(10, 6, 8, 6)
         bl.setSpacing(4)
@@ -382,9 +380,10 @@ class DetailPanel(QWidget):
         bl.addLayout(btns)
         if publishes:
             stt = e.publish_status(k)
-            pl = label(publish_line(stt, e.publish_tip(k)), wrap=True)
-            pl.setStyleSheet("font-size:11px;")
-            pl.setToolTip("Publish exports this task's work into the asset's Export folder and imports it into your "
+            pl = label(publish_line(stt), wrap=True)
+            pl.setStyleSheet("font-size:9pt;")
+            pl.setToolTip(f"<b>{publish.STATE_LABEL.get(stt, stt)}</b><br>{e.publish_tip(k)}<br><br>"
+                          "Publish exports this task's work into the asset's Export folder and imports it into your "
                           "Unreal. Check the Export folder in to share it.<br>" + "<br>".join(
                               f"<span style='color:{publish.STATE_COLOR[x]}'>●</span> {publish.STATE_LABEL[x]}"
                               for x in publish.STATES))

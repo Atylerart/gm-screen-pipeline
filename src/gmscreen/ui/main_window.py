@@ -29,6 +29,11 @@ POLL_MS = (3000, 10000, 30000, 60000)   # change checks: more often on fast driv
 FULL_SCAN_MIN_S = 180                   # full re-read (new work files) at most this often
 PAGES = [("dashboard", "Dashboard"), ("assets", "Assets"), ("envs", "Environments"), ("dev", "Dev Tracker"),
          ("activity", "Activity")]
+PAGE_TIPS = {"dashboard": "Overview: counts, progress, your open work, what waits for review, recent activity",
+             "assets": "Every asset: filter, see its tasks, open and publish them",
+             "envs": "Every environment: its steps (Blockout to Polish), open them in Blender or Unreal",
+             "dev": "Code and design issues: list or board, like Jira / Linear",
+             "activity": "Everything that happened in the project, newest first"}
 PageRole = Qt.UserRole + 1
 
 
@@ -141,6 +146,10 @@ class MainWindow(QMainWindow, Actions):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(0)
+        brand = QLabel(APP_NAME)
+        brand.setObjectName("Brand")
+        brand.setToolTip(f"{APP_NAME} {APP_VERSION}")
+        sl.addWidget(brand)
         sl.addWidget(self.sidebar, 1)
         self.ue_button = QPushButton("Open Unreal")
         self.ue_button.setObjectName("OpenUnreal")
@@ -210,8 +219,11 @@ class MainWindow(QMainWindow, Actions):
     @staticmethod
     def _split(a, b, sizes=(860, 640)):
         s = QSplitter()
+        s.setHandleWidth(7)
+        s.setChildrenCollapsible(False)
         s.addWidget(a)
         s.addWidget(b)
+        s.handle(1).setToolTip("Drag to make the panels wider or narrower.")
         s.setStretchFactor(0, 3)
         s.setStretchFactor(1, 2)
         s.setSizes(list(sizes))
@@ -220,13 +232,10 @@ class MainWindow(QMainWindow, Actions):
     def _fill_sidebar(self):
         self.sidebar.blockSignals(True)
         self.sidebar.clear()
-        brand = QListWidgetItem(APP_NAME)
-        brand.setFlags(Qt.NoItemFlags)
-        brand.setForeground(Qt.GlobalColor.yellow)
-        self.sidebar.addItem(brand)
-        for key, text in PAGES:
+        for n, (key, text) in enumerate(PAGES, 1):
             it = QListWidgetItem(text)
             it.setData(PageRole, key)
+            it.setToolTip(f"{PAGE_TIPS.get(key, text)} (Ctrl+{n})")
             self.sidebar.addItem(it)
         self.sidebar.blockSignals(False)
 
@@ -261,8 +270,8 @@ class MainWindow(QMainWindow, Actions):
         self.folders_menu.setToolTip("Open one of the project-wide folders (Ref, Documents, Story).")
         self.folders_menu.aboutToShow.connect(self._fill_folders_menu)
         vm = mb.addMenu("&Go")
-        for n in range(1, len(PAGES) + 1):
-            vm.addAction(f"Page {n}", lambda n=n: self.sidebar.setCurrentRow(n), QKeySequence(f"Ctrl+{n}"))
+        for n, (_key, text) in enumerate(PAGES, 1):
+            vm.addAction(text, lambda n=n: self.sidebar.setCurrentRow(n - 1), QKeySequence(f"Ctrl+{n}"))
         hm = mb.addMenu("&Help")
         hm.setToolTipsVisible(True)
         a = hm.addAction("Setup check…", lambda: self.setup_check(show=True))
@@ -272,12 +281,37 @@ class MainWindow(QMainWindow, Actions):
         a.setToolTip("Every folder and file name of this project.")
         hm.addSeparator()
         hm.addAction("About", lambda: QMessageBox.about(self, APP_NAME, f"{APP_NAME} {APP_VERSION}"))
+        for menu in (fm, cm, tm, vm, hm, self.recent_menu, self.folders_menu):
+            menu.setToolTipsVisible(True)
+        menu_tips = {
+            "New Project…": "Make a new project in a folder you pick.",
+            "Open Project…": "Open a folder that is a GM's Screen project (has a .gmscreen folder).",
+            "Settings…": "Applications, integrations, project settings, folder layout and users.",
+            "Quit": "Close GM's Screen.",
+            "New Asset…": "Create a new asset: makes its folders and first work file.",
+            "New Environment…": "Create a new environment: its folders, step files and Unreal level.",
+            "New Issue…": "Log a bug, task or idea in the Dev Tracker.",
+            "Search this page": "Jump to the search box of the page you are on.",
+            "Refresh": "Read the project from disk again (new files, changes made elsewhere).",
+            "My tasks": "Show only the tasks assigned to you.",
+            "Open Unreal project": "Open this project's .uproject in Unreal Editor.",
+            "Open project folder": "Show the project's top folder in Explorer / Finder.",
+            "Status key…": "What each status and its short code mean.",
+            "About": "Version of GM's Screen.",
+        }
+        menu_tips.update({text: PAGE_TIPS[key] for key, text in PAGES})
+        for menu in (fm, cm, tm, vm, hm):
+            for act in menu.actions():
+                if not act.toolTip() or act.toolTip() == act.text().replace("&", ""):
+                    if act.text() in menu_tips:
+                        act.setToolTip(menu_tips[act.text()])
+        self.recent_menu.setToolTip("Projects you opened before.")
         self._fill_recent()
 
     def _fill_recent(self):
         self.recent_menu.clear()
         for r in self.settings["recent_projects"]:
-            self.recent_menu.addAction(r, lambda r=r: self.open_project(r))
+            self.recent_menu.addAction(r, lambda r=r: self.open_project(r)).setToolTip(f"Open {r}")
 
     def _page_key(self, row=None):
         it = self.sidebar.item(self.sidebar.currentRow() if row is None else row)

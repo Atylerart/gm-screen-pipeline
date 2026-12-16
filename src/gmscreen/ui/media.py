@@ -28,7 +28,26 @@ def _hash(text):
 
 def thumb_file(path, stamp):
     """Cached png for a source file."""
-    return os.path.join(cache_dir("thumbs"), _hash(f"{os.path.normcase(path)}|{int(stamp[0])}|{stamp[1]}") + ".png")
+    return os.path.join(cache_dir("thumbs"),
+                        _hash(f"v2|{os.path.normcase(path)}|{int(stamp[0])}|{stamp[1]}") + ".png")
+
+
+def blank(img):
+    """True for a preview with nothing on it: all (nearly) one colour, or almost black. Blender writes such
+    previews (e.g. a camera view of an empty or unlit scene); the next thumbnail source is used instead."""
+    w, h = img.width(), img.height()
+    if not w or not h:
+        return True
+    lo, hi, bright = 255, 0, 0
+    for yi in range(16):
+        for xi in range(16):
+            c = img.pixelColor(min(w - 1, xi * w // 16 + w // 32), min(h - 1, yi * h // 16 + h // 32))
+            if c.alpha() < 10:
+                continue
+            v = c.lightness()
+            lo, hi = min(lo, v), max(hi, v)
+            bright = max(bright, v)
+    return hi < lo or hi - lo < 6 or bright < 24
 
 
 def make_thumb(kind, path):
@@ -42,6 +61,8 @@ def make_thumb(kind, path):
             return None
         w, h, px = t
         img = QImage(px, w, h, w * 4, QImage.Format_RGBA8888).copy()
+        if blank(img):
+            return None
     else:
         with open(path, "rb") as f:
             data = f.read()

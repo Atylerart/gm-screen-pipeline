@@ -27,6 +27,7 @@ class Entity:
         self._work = {}                        # task -> work file path (existing only)
         self._files = {}                       # path -> (mtime, size)
         self._custom_thumb = None
+        self._task_thumbs = None               # task -> (png path, (mtime, size)): pictures Blender made on save
         self._ref_image = None
         self._tex_sets = None
         self._thumbs = None
@@ -125,21 +126,21 @@ class Entity:
             return ""
         if self._pub is None:
             self._read_publish()
-        if not task_id:
-            return self._pub.get("", "")
-        return self._pub.get(publish.part_of(task_id), "")
+        return self._pub.get(task_id or "", "")
 
     def publish_tip(self, task_id):
-        part = publish.part_of(task_id)
-        return publish.status_tip(self.dir, part, self.data) if part and self.type == "asset" else ""
+        if self.type != "asset" or not publish.part_of(task_id):
+            return ""
+        return publish.task_tip(self.dir, task_id, self.data, state=self.publish_status(task_id))
 
     def _read_publish(self):
+        """Each task's own state (see publish.task_state), and the asset's: the tasks' combined."""
         pub = {}
         if self.type == "asset":
             for t, _ in self.tasks():
-                part = publish.part_of(t)
-                if part and part not in pub:
-                    pub[part] = publish.status(self.dir, part, self.data)
+                st = publish.task_state(self.dir, t, self.data)
+                if st:
+                    pub[t] = st
             pub[""] = publish.combine(list(pub.values()))
         self._pub = pub
 
@@ -176,6 +177,17 @@ class Entity:
                     return path, file_stamp(path)
         return None
 
+    def _task_thumb_files(self):
+        if self.scanned and self._task_thumbs is not None:
+            return self._task_thumbs
+        out = {}
+        for k, _t in self.tasks():
+            p = model.task_thumb(self.dir, k)
+            st = file_stamp(p)
+            if st:
+                out[k] = (p, st)
+        return out
+
     def _custom(self):
         if self.scanned:
             return self._custom_thumb
@@ -196,9 +208,17 @@ class Entity:
         c = self._custom()
         if c:
             out.append(("image",) + c)
-        for task in (("MDL", "RIG", "ANIM") if self.type == "asset" else tuple(reversed(model.ENV_TASK_IDS))):
+        # The latest task first: its picture (made by Blender on save), else the preview inside its .blend. So a
+        # textured asset shows its Texturing file, and an environment its latest step.
+        latest = [k for k, _t in reversed(self.tasks())]
+        thumbs = self._task_thumb_files()
+        for task in latest:
+            if task in thumbs:
+                out.append(("image",) + thumbs[task])
+                break
+        for task in latest:
             f = self.work_file(task)
-            if f:
+            if f and f.lower().endswith(".blend"):
                 out.append(self._src("blend", f))
                 break
         for s in self.texture_sets().values():
@@ -221,6 +241,7 @@ class Entity:
         t = entries.file(model.THUMBNAIL_FILE)
         self._custom_thumb = (os.path.join(self.dir, t.name), (t.mtime, t.size)) if t else None
         listed = {}
+        self._task_thumbs = {}
 
         def sub(*names):
             path, ents = self.dir, entries
@@ -270,6 +291,10 @@ class Entity:
         refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(model.IMAGE_EXT)
                             and not n.lower().endswith(".exr")))
         self._ref_image = (refs[0][1], self._files[refs[0][1]]) if refs else None
+        if entries.folder(layout.PIPELINE_DIR):
+            tfolder, tents = sub(layout.PIPELINE_DIR, model.TASK_THUMBS_DIR)
+            for name, p in files(tfolder, tents, lambda n: n.lower().endswith(".png")):
+                self._task_thumbs[os.path.splitext(name)[0].upper()] = (p, self._files[p])
         self._read_publish()
         self.scanned = True
         self._thumbs = None

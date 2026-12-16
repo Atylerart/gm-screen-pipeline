@@ -1,0 +1,156 @@
+"""Task thumbnails: every save of a task file (model, Texturing, rig, animation, environment step) draws a small
+picture of what is in it into <entity>/.pipeline/thumbs/<TASK>.png. GM's Screen shows the latest task's picture as
+the asset's or environment's thumbnail (so a textured asset shows its textures).
+
+The picture is the open 3D view drawn off screen from a three-quarter angle that frames every visible mesh: no render
+engine, nothing added to the file, a fraction of a second. Solid shading with textures (so Texturing shows its
+maps), no overlays. Only with a window (background Blender has no 3D view): files saved in the background keep the
+last picture until someone saves them in Blender.
+"""
+import math
+import os
+import struct
+import zlib
+
+import bpy
+from bpy.app.handlers import persistent
+from mathutils import Matrix, Vector
+
+from .common import log
+from .gms_core import model
+
+SIZE = 256
+VIEW_DIR = Vector((1.0, -1.25, 0.8)).normalized()     # from the front right, a little above
+FOV = math.radians(35.0)
+
+
+def _view3d():
+    """(window, area, space, region) of the largest 3D view, or None."""
+    best = None
+    for win in bpy.context.window_manager.windows:
+        for area in win.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            region = next((r for r in area.regions if r.type == "WINDOW"), None)
+            if region and (best is None or area.width * area.height > best[1].width * best[1].height):
+                best = (win, area, area.spaces.active, region)
+    return best
+
+
+def _bounds(view_layer):
+    """(center, radius) of the visible meshes of the scene, or None."""
+    lo, hi = Vector((1e18, 1e18, 1e18)), Vector((-1e18, -1e18, -1e18))
+    found = False
+    dg = view_layer.depsgraph
+    for inst in dg.object_instances:
+        ob = inst.object
+        if ob.type != "MESH" or ob.name.startswith("__"):
+            continue
+        try:
+            if not ob.original.visible_get(view_layer=view_layer):
+                continue
+        except (ReferenceError, TypeError, RuntimeError):
+            pass
+        mw = inst.matrix_world
+        for c in ob.bound_box:
+            w = mw @ Vector(c)
+            lo = Vector(map(min, lo, w))
+            hi = Vector(map(max, hi, w))
+            found = True
+    if not found:
+        return None
+    return (lo + hi) / 2, max((hi - lo).length / 2, 0.01)
+
+
+def _matrices(center, radius):
+    dist = radius / math.sin(FOV / 2) * 1.05
+    eye = center + VIEW_DIR * dist
+    rot = (-VIEW_DIR).to_track_quat("-Z", "Y").to_matrix().to_4x4()
+    view = (Matrix.Translation(eye) @ rot).inverted()
+    near, far = max(dist - radius * 2, dist * 0.01), dist + radius * 2
+    f = 1.0 / math.tan(FOV / 2)
+    proj = Matrix(((f, 0, 0, 0), (0, f, 0, 0),
+                   (0, 0, (far + near) / (near - far), 2 * far * near / (near - far)), (0, 0, -1, 0)))
+    return view, proj
+
+
+def _png(path, w, h, rgba_rows):
+    """Write an RGBA PNG (rows top to bottom, bytes) without making a Blender image (that would change the file)."""
+    raw = b"".join(b"\x00" + r for r in rgba_rows)
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def draw(path, size=SIZE):
+    """Draw the scene's visible meshes into a png. False when there is no 3D view or nothing to draw."""
+    import gpu
+    found = _view3d()
+    if not found:
+        return False
+    _win, _area, space, region = found
+    scene, view_layer = bpy.context.scene, bpy.context.view_layer
+    b = _bounds(view_layer)
+    if not b:
+        return False
+    view, proj = _matrices(*b)
+    sh, ov = space.shading, space.overlay
+    saved = (sh.type, sh.color_type, sh.light, ov.show_overlays)
+    try:
+        sh.type = "SOLID"
+        sh.color_type = "TEXTURE"
+        sh.light = "STUDIO"
+        ov.show_overlays = False
+        off = gpu.types.GPUOffScreen(size, size)
+        try:
+            off.draw_view3d(scene, view_layer, space, region, view, proj, do_color_management=True)
+            buf = off.texture_color.read()
+            buf.dimensions = size * size * 4
+            px = buf.to_list() if hasattr(buf, "to_list") else list(buf)
+        finally:
+            off.free()
+    finally:
+        sh.type, sh.color_type, sh.light, ov.show_overlays = saved
+    if px and isinstance(px[0], float):
+        px = [max(0, min(255, int(v * 255 + 0.5))) for v in px]
+    data = bytes(px)
+    stride = size * 4
+    rows = [data[y * stride:(y + 1) * stride] for y in range(size - 1, -1, -1)]   # GPU rows are bottom-up
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _png(path, size, size, rows)
+    return True
+
+
+@persistent
+def on_save_pre(filepath="", *_args):
+    """Before every save of a task file with a window: its picture for GM's Screen (written before the .blend, so
+    GM's Screen, which notices the saved .blend, finds the new picture with it). Never stops the save."""
+    if bpy.app.background:
+        return
+    path = filepath if isinstance(filepath, str) and filepath else bpy.data.filepath
+    if not path:
+        return
+    try:
+        ed, tasks = model.file_tasks(path)
+        if not ed or not tasks:
+            return
+        draw(model.task_thumb(ed, tasks[0]))
+    except Exception as e:  # noqa: BLE001 (a thumbnail must never get in the way of saving)
+        log(f"No thumbnail for GM's Screen: {e}")
+
+
+def register():
+    if on_save_pre not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(on_save_pre)
+
+
+def unregister():
+    if on_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(on_save_pre)

@@ -1,19 +1,21 @@
 """Asset / environment browser: filter bar, grid and table views, bulk actions."""
 from PySide6.QtCore import (QAbstractTableModel, QEvent, QModelIndex, QRect, QSize, QSortFilterProxyModel, Qt,
                             Signal)
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPainterPath
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHeaderView, QLineEdit,
                                QListView, QMenu, QStackedWidget, QStyle, QStyledItemDelegate,
-                               QTableView, QToolButton, QVBoxLayout, QWidget)
+                               QTableView, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
 from gms_core import publish
-from .widgets import ChoiceCombo, paint_pill, pill_width, status_choices, status_key_button, status_tip, user_choices
+from . import theme
+from .widgets import (ChoiceCombo, FlowLayout, paint_pill, pill_width, status_choices, status_key_button, status_tip,
+                      user_choices)
 
 ASSET_TASK_COLS = {pc.TASK_CODES[t]: t for t in pc.ASSET_TASKS}     # column (short code) -> task id
 ASSET_COLS = ["Name", "Status", "Unreal", "Category", "Environment"] + list(ASSET_TASK_COLS) + \
     ["Priority", "Milestone", "Assignees", "Updated"]
-PUB_SHORT = {"none": "Not published", "placeholder": "Placeholder", "current": "Up to date", "changed": "Changed"}
+PUB_SHORT = {"none": "Not published", "placeholder": "Placeholder", "current": "Up to date", "changed": "Unpublished changes"}
 PUB_COLOR = {PUB_SHORT[k]: publish.STATE_COLOR[k] for k in PUB_SHORT}
 PUB_TIP = ("<b>Unreal</b>: what the asset's Export folder (what Unreal imports) holds.<br>" + "<br>".join(
     f"<span style='color:{publish.STATE_COLOR[k]}'>●</span> {PUB_SHORT[k]}: {publish.STATE_LABEL[k]}"
@@ -180,36 +182,63 @@ class FilterProxy(QSortFilterProxyModel):
 
 class GridDelegate(QStyledItemDelegate):
     W, H = 176, 230
+    MIN_W, MAX_W = 176, 250
 
     def __init__(self, parent=None, rows=1):
         super().__init__(parent)
-        self.H = GridDelegate.H + 20 * (rows - 1)    # a second row of task pills (environments have five tasks)
+        self.W = GridDelegate.W
+        self._base_h = GridDelegate.H + 20 * (rows - 1)    # a second row of task pills (environments have five tasks)
+        self.H = self._base_h
 
     def sizeHint(self, option, index):
         return QSize(self.W, self.H)
 
+    def fit(self, width):
+        """Card size for a view this wide: the cards share the row evenly (no ragged gap on the right), between
+        MIN_W and MAX_W each. Returns the card size."""
+        n = max(1, width // self.MIN_W)
+        while n > 1 and width // n < self.MIN_W:
+            n -= 1
+        while width // n > self.MAX_W:
+            n += 1
+        self.W = max(self.MIN_W, width // n)
+        self.H = self._base_h + (self.W - GridDelegate.W)
+        return QSize(self.W, self.H)
+
+    @staticmethod
+    def parts(rect):
+        """(card, image, status pill, publish dot) rectangles of a card drawn in rect."""
+        r = rect.adjusted(6, 6, -6, -6)
+        img = QRect(r.x() + 8, r.y() + 8, r.width() - 16, r.width() - 16)
+        return r, img, QRect(img.right() - 70, img.y() + 6, 64, 18), QRect(img.x() + 6, img.y() + 6, 14, 14)
+
     def paint(self, p: QPainter, option, index):
         e = index.data(EntityRole)
-        r = option.rect.adjusted(6, 6, -6, -6)
+        r, img, pill_r, dot_r = self.parts(option.rect)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         sel = option.state & QStyle.State_Selected
-        p.setBrush(QColor("#2a2a30" if sel else "#1f1f23"))
-        p.setPen(QColor("#f59e0b" if sel else "#3f3f46"))
-        p.drawRoundedRect(r, 8, 8)
+        hover = option.state & QStyle.State_MouseOver
+        p.setBrush(QColor("#26262c" if sel or hover else "#1b1b1f"))
+        p.setPen(QColor(theme.ACCENT if sel else ("#44444d" if hover else theme.BORDER)))
+        p.drawRoundedRect(r, 10, 10)
         pm = index.data(Qt.DecorationRole)
-        img = QRect(r.x() + 8, r.y() + 8, r.width() - 16, r.width() - 16)
+        p.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(img, 7, 7)
+        p.setClipPath(clip)
+        p.fillRect(img, QColor(theme.PANEL2))
         if pm:
             spm = pm.scaled(img.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
             p.drawPixmap(img.x() + (img.width() - spm.width()) // 2, img.y() + (img.height() - spm.height()) // 2, spm)
+        p.restore()
         st = e.status()
-        paint_pill(p, QRect(img.right() - 70, img.y() + 6, 64, 18), pc.STATUS_CODE.get(st, st).upper(),
-                   pc.STATUS_COLOR.get(st, "#6b7280"))
+        paint_pill(p, pill_r, pc.STATUS_CODE.get(st, st).upper(), pc.STATUS_COLOR.get(st, "#6b7280"))
         pub = e.publish_status()
         if pub:                                   # publish dot: grey / blue / green / orange
-            p.setPen(QColor("#18181b"))
+            p.setPen(QColor("#141417"))
             p.setBrush(QColor(publish.STATE_COLOR[pub]))
-            p.drawEllipse(QRect(img.x() + 6, img.y() + 6, 14, 14))
+            p.drawEllipse(dot_r)
         p.setPen(QColor("#e4e4e7"))
         f = p.font()
         f.setBold(True)
@@ -229,6 +258,15 @@ class GridDelegate(QStyledItemDelegate):
             paint_pill(p, QRect(x, y, w, 16), txt, pc.STATUS_COLOR.get(s, "#6b7280"))
             x += w + 4
         p.restore()
+
+
+def publish_dot_tip(e):
+    """Hover text of an asset's publish dot: what its colour means, then each task's publish state."""
+    st = e.publish_status()
+    head = (f"<span style='color:{publish.STATE_COLOR.get(st, '#a1a1aa')}'>●</span> "
+            f"<b>{publish.STATE_LABEL.get(st, st)}</b>")
+    parts = [f"{e.task_label(k)}: {e.publish_tip(k)}" for k, _ in e.tasks() if e.publish_tip(k)]
+    return head + "<br>" + PUB_TIP + ("<br><br>" + "<br>".join(parts) if parts else "")
 
 
 class PillDelegate(QStyledItemDelegate):
@@ -265,7 +303,7 @@ class Browser(QWidget):
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        bar = QHBoxLayout()
+        bar = FlowLayout()
         self.search = QLineEdit(placeholderText="Search name, tag, description…")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(200)
@@ -323,8 +361,10 @@ class Browser(QWidget):
         self.grid.setResizeMode(QListView.Adjust)
         self.grid.setMovement(QListView.Static)
         self.grid.setUniformItemSizes(True)
-        self.grid.setSpacing(2)
-        self.grid.setItemDelegate(GridDelegate(self.grid, rows=2 if mode == "env" else 1))
+        self.grid.setSpacing(0)
+        self.grid.setMouseTracking(True)
+        self.grid_delegate = GridDelegate(self.grid, rows=2 if mode == "env" else 1)
+        self.grid.setItemDelegate(self.grid_delegate)
         self.grid.setModel(self.proxy)
         self.table = QTableView()
         self.table.setModel(self.proxy)
@@ -408,6 +448,24 @@ class Browser(QWidget):
         return False
 
     def eventFilter(self, obj, ev):
+        if obj is self.grid.viewport() and ev.type() == QEvent.Resize:
+            size = self.grid_delegate.fit(ev.size().width() - self.grid.verticalScrollBar().sizeHint().width() - 4)
+            if self.grid.gridSize() != size:
+                self.grid.setGridSize(size)
+        if obj is self.grid.viewport() and ev.type() == QEvent.ToolTip:
+            pos = ev.pos()
+            idx = self.grid.indexAt(pos)
+            if idx.isValid():
+                e = idx.data(EntityRole)
+                _r, _img, pill_r, dot_r = GridDelegate.parts(self.grid.visualRect(idx))
+                tip = None
+                if dot_r.adjusted(-3, -3, 3, 3).contains(pos) and e.publish_status():
+                    tip = publish_dot_tip(e)
+                elif pill_r.contains(pos):
+                    tip = status_tip(e.status()) + "<br><i>Overall status, worked out from the tasks.</i>"
+                if tip:
+                    QToolTip.showText(ev.globalPos(), tip, self.grid)
+                    return True
         # A click on empty space clears the selection (and the panel on the right).
         if ev.type() == QEvent.MouseButtonPress:
             for v in (self.grid, self.table):

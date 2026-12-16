@@ -9,6 +9,16 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Task thumbnails**: every save of a task file in Blender draws a picture of it into
+  `<entity>/.pipeline/thumbs/<TASK>.png`; GM's Screen shows the latest task's picture (a textured asset shows its
+  Texturing file, an environment its latest step). Blank or black `.blend` previews are skipped.
+- **Publish dots per task**: a task's dot turns orange only when that task's own file was saved after its last
+  publish ("Saved, not published"); moving on to Texturing no longer turns the Modeling row orange. Every dot has a
+  tooltip saying what it means and when it was last published.
+- **Window fits any screen**: the filter bars wrap instead of forcing the window to 2100 px, so the panel divider
+  drags again and the window works down to about 900 px wide; grid cards share the row evenly.
+- **Sleeker look**: new dark theme (softer borders, rounded cards and menus, combo arrows, accent hover on the panel
+  divider), menu items with tooltips.
 - **Material instances set up on every publish**: the master material has its own default textures
   (`Materials/Defaults/T_Default_*`, never an asset's), is rebuilt in place when its texture parameters are broken,
   and each `MI_` is checked (parent, every map); anything that can't be fixed is listed in the publish result.

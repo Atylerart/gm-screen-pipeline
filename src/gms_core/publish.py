@@ -41,7 +41,7 @@ PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"
 PART_LABEL = {"mesh": "Mesh", "textures": "Textures", "anims": "Animations"}
 STATES = ("none", "placeholder", "current", "changed")
 STATE_LABEL = {"none": "Not published", "placeholder": "Placeholder in Unreal", "current": "Published, up to date",
-               "changed": "Changed since the last publish"}
+               "changed": "Saved, not published"}
 STATE_COLOR = {"none": "#6b7280", "placeholder": "#3b82f6", "current": "#22c55e", "changed": "#f59e0b"}
 REQUIRED_MAPS = ("BC", "N", "ORM")
 PLACEHOLDER_TOLERANCE = 0.25     # final mesh size / pivot may differ this much from the placeholder before a warning
@@ -187,6 +187,55 @@ def status(asset_dir, part, data=None):
     return "placeholder" if rec.get("placeholder") else "current"
 
 
+TASK_FILES = {"MDL": model.asset_file, "RIG": model.rig_file, "TEX": model.tex_file, "ANIM": model.anim_file}
+
+
+def _task_files(asset_dir, task):
+    """(this task's own work files, every other task's work files), relative to the asset folder. Texturing also
+    owns the Painter project, so Painter's maps under a publish count as Texturing work."""
+    own, other = set(), set()
+    for t, fn in TASK_FILES.items():
+        (own if t == task else other).add(rel(fn(asset_dir), asset_dir))
+    (own if task == "TEX" else other).add(rel(model.painter_project(asset_dir), asset_dir))
+    return own, other
+
+
+def task_state(asset_dir, task, data=None):
+    """none | placeholder | current | changed for ONE task's row: "changed" only when a file of this task was saved
+    after the last publish that used it (the Modeling row stays green when Texturing publishes the mesh from the
+    Texturing file, and turns orange again only when the model file itself changes). "" for tasks with nothing to
+    publish."""
+    data = data if data is not None else model.entity_data(asset_dir)
+    part = part_of(task)
+    if not part or model.entity_kind(asset_dir) != "asset":
+        return ""
+    own, other = _task_files(asset_dir, task)
+    parts = [part] + [p for p in parts_of_task(asset_dir, task, data) if p != part]
+    states = []
+    for p in parts:
+        rec = record(asset_dir, p, data)
+        if not rec:
+            states.append("none")
+            continue
+        files = {}
+        src = rec.get("source") or rel(source_file(asset_dir, p, data), asset_dir)
+        if src:
+            files[src] = rec.get("fingerprint")
+        files.update(rec.get("inputs") or {})
+        mine = {f: fp for f, fp in files.items() if f in own or (task == "TEX" and p == "textures" and f not in other)}
+        if not mine:
+            # This task's file wasn't part of that publish (e.g. the rig file of a character that only had its model
+            # published): nothing of this task is in Unreal yet, if it has a work file.
+            states.append("none" if any(os.path.isfile(os.path.join(asset_dir, f.replace("/", os.sep)))
+                                        for f in own) else "")
+            continue
+        if not all(unchanged(os.path.join(asset_dir, f.replace("/", os.sep)), fp) for f, fp in mine.items()):
+            states.append("changed")
+        else:
+            states.append("placeholder" if rec.get("placeholder") else "current")
+    return combine(states)
+
+
 def task_status(asset_dir, task, data=None):
     """Status of the parts a task publishes ("" for tasks with nothing to publish)."""
     if model.entity_kind(asset_dir) != "asset":
@@ -219,6 +268,33 @@ def entity_status(asset_dir, data=None):
         if p and p not in parts:
             parts.append(p)
     return combine([status(asset_dir, p, data) for p in parts])
+
+
+TASK_STATE_HELP = {
+    "none": "Not published yet: Unreal doesn't have this task's work.",
+    "placeholder": "Unreal has the blockout as a placeholder, and nothing was saved since.",
+    "current": "Published, up to date: Unreal has everything saved in this task's file.",
+    "changed": "Saved, not published: this task's file was saved after its last publish. Publish to send the "
+               "changes to Unreal.",
+}
+
+
+def task_tip(asset_dir, task, data=None, state=None):
+    """Tooltip text for a task's publish dot: what the state means, and when / who published last."""
+    data = data if data is not None else model.entity_data(asset_dir)
+    st = task_state(asset_dir, task, data) if state is None else state
+    if not st:
+        return ""
+    text = TASK_STATE_HELP.get(st, st)
+    recs = [record(asset_dir, p, data) for p in parts_of_task(asset_dir, task, data)]
+    rec = max((r for r in recs if r), key=lambda r: r.get("time", ""), default=None)
+    if rec:
+        text += f" Last published {rec.get('time', '')[:16].replace('T', ' ')}"
+        text += f" by {rec['user']}." if rec.get("user") else "."
+    if part_of(task) == "mesh" and model_newer_than_rig(asset_dir, data):
+        text += (f" The model file is newer than {os.path.basename(model.rig_file(asset_dir))}: open the rig file and"
+                 " use Update Mesh from Model.")
+    return text
 
 
 def status_tip(asset_dir, part, data=None, team=None):
