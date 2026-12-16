@@ -2,6 +2,7 @@
 # __PARAMS__ with a JSON object (see unreal.import_params) and sends it to the editor. Reimports go to the same paths, so every
 # level and Blueprint that uses the asset keeps its reference.
 import json
+import os
 import time
 
 import unreal
@@ -128,14 +129,7 @@ def import_textures(dest):
                 continue
             tp = obj_path(imported[0])
             tex = eal.load_asset(tp)
-            if m == "N":
-                tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
-                tex.set_editor_property("srgb", False)
-            elif m == "ORM":
-                tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
-                tex.set_editor_property("srgb", False)
-            else:
-                tex.set_editor_property("srgb", True)
+            _texture_settings(tex, m)
             eal.save_asset(tp)
             tag(tp)
             out.setdefault(set_name, {})[m] = tex
@@ -148,25 +142,74 @@ SAMPLER = {"BC": "SAMPLERTYPE_COLOR", "E": "SAMPLERTYPE_COLOR", "N": "SAMPLERTYP
 PARAM = {"BC": "BaseColor", "N": "Normal", "ORM": "ORM", "E": "Emissive"}
 
 
-def master_material(defaults):
-    """Create the project master material once. Its default textures are this asset's own maps, so
-    every sampler matches its texture type and the material compiles."""
-    path = P["master_material"]
-    if eal.does_asset_exist(path):
-        return eal.load_asset(path)
-    if not all(k in defaults for k in ("BC", "N", "ORM")):
-        log("Master material needs BC, N and ORM maps on the first asset; skipped")
-        return None
-    folder, name = path.rsplit("/", 1)
-    mat = tools.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
+DEFAULT_PIXEL = {"BC": (128, 128, 128), "N": (128, 128, 255), "ORM": (255, 128, 0), "E": (0, 0, 0)}
+WARN = []        # problems to show in the publish result (sent back with the log)
+
+
+def _png(path, rgb, size=4):
+    """A tiny solid-colour PNG (plain zlib: Unreal's Python has no imaging library)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        c = kind + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    row = b"\0" + bytes(rgb) * size
+    raw = zlib.compress(row * size)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
+
+
+def _texture_settings(tex, m):
+    if m == "N":
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_NORMALMAP)
+        tex.set_editor_property("srgb", False)
+    elif m == "ORM":
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
+        tex.set_editor_property("srgb", False)
+    else:
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
+        tex.set_editor_property("srgb", True)
+
+
+def default_textures():
+    """The master material's own default textures, <master folder>/Defaults/T_Default_<Map> (grey, flat normal,
+    AO 1 / rough 0.5 / metal 0, black emissive), made once. The master never uses an asset's textures: a reimport
+    of those could leave it without defaults, and then it (and every instance) fails to compile."""
+    import tempfile
+    folder = P["master_material"].rsplit("/", 1)[0] + "/Defaults"
+    out = {}
+    for m, rgb in DEFAULT_PIXEL.items():
+        path = f"{folder}/T_Default_{m}"
+        if not eal.does_asset_exist(path):
+            f = os.path.join(tempfile.gettempdir(), f"T_Default_{m}.png")
+            _png(f, rgb)
+            run_task(f, folder, f"T_Default_{m}")
+            tex = eal.load_asset(path)
+            if tex is None:
+                raise RuntimeError(f"Could not make {path}")
+            _texture_settings(tex, m)
+            eal.save_asset(path)
+            log(f"Made {path}")
+        out[m] = eal.load_asset(path)
+    return out
+
+
+def _build_master(mat, defaults):
+    """The master's graph: one texture parameter per map (sampler type matching its texture), ORM split, emissive
+    times EmissiveStrength. Any old graph is replaced; instances keep the same parameter names."""
+    try:
+        mel.delete_all_material_expressions(mat)
+    except Exception:  # noqa: BLE001
+        pass
     nodes = {}
     y = -300
     for m in ("BC", "N", "ORM", "E"):
-        tex = defaults.get(m) or (defaults["BC"] if m == "E" else None)
         n = mel.create_material_expression(mat, unreal.MaterialExpressionTextureSampleParameter2D, -800, y)
         n.set_editor_property("parameter_name", PARAM[m])
         n.set_editor_property("sampler_type", getattr(unreal.MaterialSamplerType, SAMPLER[m]))
-        n.set_editor_property("texture", tex)
+        n.set_editor_property("texture", defaults[m])
         nodes[m] = n
         y += 260
     mel.connect_material_property(nodes["BC"], "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
@@ -182,23 +225,91 @@ def master_material(defaults):
     mel.connect_material_expressions(strength, "", mult, "B")
     mel.connect_material_property(mult, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.recompile_material(mat)
+
+
+def _master_problems(mat):
+    """Why the master won't work: a texture parameter with no default (it can't compile), or a default that is an
+    asset's texture (a reimport can take it away again). [] when it is fine."""
+    folder = P["master_material"].rsplit("/", 1)[0] + "/Defaults/"
+    out = []
+    for m in ("BC", "N", "ORM", "E"):
+        try:
+            tex = mel.get_material_default_texture_parameter_value(mat, PARAM[m])
+        except Exception:  # noqa: BLE001
+            tex = None
+        if tex is None:
+            out.append(f"{PARAM[m]} has no default texture")
+            continue
+        path = tex.get_path_name()
+        if not path.startswith(folder) and not path.startswith("/Engine/"):
+            out.append(f"{PARAM[m]} uses {path.split('.')[0]} as its default")
+    return out
+
+
+def master_material():
+    """The project master material: made when missing, rebuilt (same asset, so every instance keeps its parent)
+    when its texture parameters are broken. Returns the material or None."""
+    path = P["master_material"]
+    defaults = default_textures()
+    if eal.does_asset_exist(path):
+        mat = eal.load_asset(path)
+        problems = _master_problems(mat)
+        if not problems:
+            return mat
+        log(f"Repairing {path.rsplit('/', 1)[-1]}: " + "; ".join(problems))
+        _build_master(mat, defaults)
+        eal.save_asset(path)
+        left = _master_problems(mat)
+        if left:
+            WARN.append(f"{path.rsplit('/', 1)[-1]} could not be repaired: " + "; ".join(left))
+        return mat
+    folder, name = path.rsplit("/", 1)
+    mat = tools.create_asset(name, folder, unreal.Material, unreal.MaterialFactoryNew())
+    _build_master(mat, defaults)
     eal.save_asset(path)
     log(f"Created master material {path}")
     return mat
+
+
+def _check_instance(mi, master, maps, name):
+    """The instance has the master as parent and each map on its parameter; fixed where it isn't, reported where
+    that doesn't hold."""
+    try:
+        if mi.get_editor_property("parent") != master:
+            mel.set_material_instance_parent(mi, master)
+            log(f"{name}: parent set to {master.get_name()}")
+    except Exception as e:  # noqa: BLE001
+        WARN.append(f"{name}: parent not checked ({e})")
+    wrong = []
+    for m, tex in maps.items():
+        try:
+            have = mel.get_material_instance_texture_parameter_value(mi, PARAM[m])
+        except Exception:  # noqa: BLE001
+            have = None
+        if have != tex:
+            mel.set_material_instance_texture_parameter_value(mi, PARAM[m], tex)
+            have = mel.get_material_instance_texture_parameter_value(mi, PARAM[m])
+            if have != tex:
+                wrong.append(PARAM[m])
+    if wrong:
+        WARN.append(f"{name}: {', '.join(wrong)} could not be set")
+    try:
+        mel.update_material_instance(mi)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def material_instances(dest, textures):
     out = {}
     if not textures:
         return out
-    first = next(iter(textures.values()))
-    master = master_material(first)
+    master = master_material()
     if master is None:
         return out
     for set_name, maps in textures.items():
         mi_path = f"{dest}/MI_{set_name}"
         if eal.does_asset_exist(mi_path):
-            # Existing instance: only the texture slots change; parent, tints, tiling etc. set in Unreal stay.
+            # Existing instance: only the texture slots change; tints, tiling etc. set in Unreal stay.
             mi = eal.load_asset(mi_path)
             new = False
         else:
@@ -210,6 +321,7 @@ def material_instances(dest, textures):
             mel.set_material_instance_texture_parameter_value(mi, PARAM[m], tex)
         if new or "E" in maps:
             mel.set_material_instance_scalar_parameter_value(mi, "EmissiveStrength", 1.0 if "E" in maps else 0.0)
+        _check_instance(mi, master, maps, f"MI_{set_name}")
         eal.save_asset(mi_path)
         tag(mi_path, {"gms.texture_set": set_name})
         out[set_name] = mi
@@ -331,8 +443,8 @@ def main():
 
 try:
     main()
-    print("GMS_UE_RESULT " + json.dumps({"ok": True, "log": LOG}))
+    print("GMS_UE_RESULT " + json.dumps({"ok": True, "log": LOG, "warnings": WARN}))
 except Exception as e:  # noqa: BLE001
     import traceback
-    print("GMS_UE_RESULT " + json.dumps({"ok": False, "log": LOG, "error": str(e),
+    print("GMS_UE_RESULT " + json.dumps({"ok": False, "log": LOG, "warnings": WARN, "error": str(e),
                                           "trace": traceback.format_exc()}))

@@ -210,3 +210,59 @@ def test_reimport_drops_unused_material_slots(monkeypatch):
     assert ns["drop_unused_slots"]("/Game/Props/Prop/Crate/SM_Crate") == 1
     assert [s.name for s in state["slots"]] == ["M_Crate"] and state["sections"][(0, 0)] == 0
     assert ns["drop_unused_slots"]("/Game/Props/Prop/Crate/SM_Crate") == 0          # nothing left to remove
+
+
+def _import_ns(monkeypatch, ue, params="{}"):
+    monkeypatch.setitem(sys.modules, "unreal", ue)
+    src = open(os.path.join(ROOT, "src", "gms_core", "ue_import.py"), encoding="utf-8").read()
+    ns = {}
+    exec(src.replace("__PARAMS__", params).replace("\n    main()\n", "\n    pass\n"), ns)
+    return ns
+
+
+def test_master_material_default_png(monkeypatch, tmp_path):
+    """The master's default textures are written without an imaging library and are valid PNGs."""
+    ns = _import_ns(monkeypatch, mock.MagicMock())
+    f = tmp_path / "T_Default_N.png"
+    ns["_png"](str(f), (128, 128, 255))
+    from PIL import Image
+    img = Image.open(f)
+    assert img.size == (4, 4) and img.convert("RGB").getpixel((1, 1)) == (128, 128, 255)
+
+
+def test_broken_master_material_is_repaired(monkeypatch):
+    """A master whose texture parameters lost their defaults (or use an asset's texture) is rebuilt in place."""
+    ue = mock.MagicMock()
+    ue.EditorAssetLibrary.does_asset_exist.return_value = True
+    defaults = {}
+
+    class Tex:
+        def __init__(self, path):
+            self.path = path
+
+        def get_path_name(self):
+            return self.path
+
+    def load(path):
+        if "/Defaults/" in path:
+            return defaults.setdefault(path, Tex(path + "." + path.rsplit("/", 1)[-1]))
+        return master
+    master = mock.MagicMock()
+    ue.EditorAssetLibrary.load_asset.side_effect = load
+    state = {"broken": True}
+    mel = ue.MaterialEditingLibrary
+
+    def default_value(mat, name):
+        if state["broken"]:
+            return None if name != "ORM" else Tex("/Game/TEST/Props/Crate/T_Crate_ORM.T_Crate_ORM")
+        return Tex("/Game/TEST/Materials/Defaults/T_Default_X.T_Default_X")
+    mel.get_material_default_texture_parameter_value.side_effect = default_value
+    mel.delete_all_material_expressions.side_effect = lambda m: state.__setitem__("broken", False)
+    ns = _import_ns(monkeypatch, ue, '{"master_material": "/Game/TEST/Materials/M_Master_Standard"}')
+    assert len(ns["_master_problems"](master)) == 4
+    assert ns["master_material"]() is master
+    assert mel.delete_all_material_expressions.called and mel.recompile_material.called
+    assert ns["_master_problems"](master) == [] and ns["WARN"] == []
+    textures = [c.args[1] for c in mel.create_material_expression.return_value.set_editor_property.call_args_list
+                if c.args and c.args[0] == "texture"]
+    assert textures and all("/Defaults/T_Default_" in t.get_path_name() for t in textures)

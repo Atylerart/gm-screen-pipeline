@@ -9,6 +9,9 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Material instances set up on every publish**: the master material has its own default textures
+  (`Materials/Defaults/T_Default_*`, never an asset's), is rebuilt in place when its texture parameters are broken,
+  and each `MI_` is checked (parent, every map); anything that can't be fixed is listed in the publish result.
 - **Which Blender?**: opening a file from GM's Screen or Unreal while a Blender is already open asks whether to
   open it there or in a new Blender. A Blender started with a file now listens for GM's Screen and Unreal (it
   didn't, so every Open started another Blender and Sync / Edit in Blender couldn't reach it).

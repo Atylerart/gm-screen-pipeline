@@ -426,7 +426,9 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
     result = {"ok": True, "warnings": warnings, "placeholder": placeholder,
               "message": f"Published the {what}" + (f", with warnings: {warn}" if warn else "")}
     if update_ue:
-        result["unreal"] = update_unreal(root, asset_dir, part, log=log).get("message", "")
+        ue = update_unreal(root, asset_dir, part, log=log)
+        result["unreal"] = ue.get("message", "")
+        result["warnings"] += ue.get("warnings") or []
         if part == "mesh" and library:
             update_library(root, asset_dir, log)
     return result
@@ -518,7 +520,9 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
            "message": "; ".join(f"{PART_LABEL[p]}: {r.get('message', '')}" for p, r in zip(parts, results)),
            "placeholder": any(r.get("placeholder") for r in results)}
     if update_ue and out["ok"]:      # one import: the mesh with every texture set (import_params "mesh")
-        out["unreal"] = update_unreal(root, entity_dir, "mesh", log=log).get("message", "")
+        ue = update_unreal(root, entity_dir, "mesh", log=log)
+        out["unreal"] = ue.get("message", "")
+        out["warnings"] = list(out.get("warnings") or []) + (ue.get("warnings") or [])
         if library and "mesh" in parts:
             update_library(root, entity_dir, log)
     return out
@@ -570,8 +574,10 @@ def update_unreal(root, asset_dir, part, log=print, offline=True):
         log(f"{name}: {msg}")
         return {"ok": False, "message": msg}
     set_pending(root, asset_dir, part, False)
-    log(f"{name}: imported into Unreal ({params['dest']})")
-    return {"ok": True, "message": f"Imported into Unreal ({params['dest']})."}
+    warns = list(res.get("warnings") or [])
+    log(f"{name}: imported into Unreal ({params['dest']})" + (f"; problems: {'; '.join(warns)}" if warns else ""))
+    return {"ok": True, "warnings": warns, "message": f"Imported into Unreal ({params['dest']})."
+            + (" Problems: " + "; ".join(warns) if warns else "")}
 
 
 # Publishes Unreal didn't get (the import failed): kept on this PC and imported when Unreal next opens the project

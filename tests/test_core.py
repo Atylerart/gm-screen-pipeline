@@ -454,12 +454,16 @@ def test_open_asks_which_blender_when_one_is_running(monkeypatch):
 
 
 def test_command_server_answers_ping_without_queueing():
+    import socket
     from gms_core import apps
-    srv = apps.CommandServer(port=60099)
+    with socket.socket() as s:                 # a free port (a fixed one can still be in use from an earlier run)
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = apps.CommandServer(port=port)
     assert srv.start()
     try:
-        assert apps.send_to_blender({"op": "ping"}, port=60099)["ok"]
-        assert apps.send_to_blender({"op": "open_file", "path": "x"}, port=60099)["ok"]
+        assert apps.send_to_blender({"op": "ping"}, port=port)["ok"]
+        assert apps.send_to_blender({"op": "open_file", "path": "x"}, port=port)["ok"]
         assert [c["op"] for c in srv.pop_all()] == ["open_file"]
     finally:
         srv.stop()
