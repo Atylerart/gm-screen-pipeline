@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDial
 from ..core.store import (ISSUE_COLORS, ISSUE_PRIORITIES, ISSUE_PRIORITY_LABEL, ISSUE_STATUS_LABEL,
                               ISSUE_STATUSES, ISSUE_TYPE_LABEL, ISSUE_TYPES)
 from .detail import NotesWidget
-from .widgets import ChoiceCombo, label, user_choices
+from .widgets import ChoiceCombo, FlowLayout, label, user_choices
 
 PRIORITY_ORDER = [p[0] for p in ISSUE_PRIORITIES]
 
@@ -151,7 +151,7 @@ class DevTracker(QWidget):
         self.issues = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        bar = QHBoxLayout()
+        bar = FlowLayout()
         self.search = QLineEdit(placeholderText="Search issues…")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.refresh_views)

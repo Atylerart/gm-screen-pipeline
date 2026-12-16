@@ -60,3 +60,16 @@ def build_env_scene(env_dir, task="BLOCKOUT", log=print, cancelled=lambda: False
 def remap_paths(job, log=print, cancelled=lambda: False):
     """Fix library / image paths inside .blend files after a folder rename (job from gms_core.relayout.apply)."""
     return _run(job, log, cancelled)
+
+
+def task_thumbs(files, log=print, cancelled=lambda: False):
+    """Pictures for task files saved before Blender made one on every save: [[blend, png, task], ...], one
+    background Blender for all of them (files are opened, never saved)."""
+    log(f"Blender (background): pictures for {len(files)} file(s)")
+    try:
+        return _run({"op": "task_thumbs", "files": files}, log, cancelled)
+    except RuntimeError as e:
+        if "Unknown background job" in str(e):
+            raise RuntimeError("The Game Art Setup add-on installed in Blender is older than this GM's Screen. "
+                               "Help > Setup check > Install / update installs this version's add-on.") from e
+        raise

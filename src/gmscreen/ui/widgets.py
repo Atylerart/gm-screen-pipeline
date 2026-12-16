@@ -3,10 +3,10 @@ import threading
 import traceback
 import weakref
 
-from PySide6.QtCore import QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel,
-                               QPlainTextEdit, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QLayout,
+                               QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout)
 
 from gms_core import model as pc
 from . import theme
@@ -188,6 +188,98 @@ def user_choices(project, include_none="Unassigned"):
         if u.get("active", True):
             out.append((uid, u.get("name", uid), u.get("color", "#6b7280")))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Flow layout (tool bars that wrap instead of forcing the window wider)
+# ---------------------------------------------------------------------------
+class FlowLayout(QLayout):
+    """Lays widgets out left to right and wraps onto the next line when the space runs out, so a row of filters
+    never sets a minimum width wider than its widest widget. addWidget(w, stretch): on each line, the spare width
+    goes to the widgets with a stretch (e.g. the search box)."""
+
+    def __init__(self, parent=None, spacing=6):
+        super().__init__(parent)
+        self._items = []
+        self._stretch = {}
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(spacing)
+
+    def addWidget(self, w, stretch=0):  # noqa: N802 (Qt name)
+        super().addWidget(w)
+        if stretch:
+            self._stretch[id(w)] = stretch
+
+    def addItem(self, item):  # noqa: N802
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):  # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):  # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientations(0)
+
+    def hasHeightForWidth(self):  # noqa: N802
+        return True
+
+    def heightForWidth(self, width):  # noqa: N802
+        return self._do(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):  # noqa: N802
+        super().setGeometry(rect)
+        self._do(rect, apply=True)
+
+    def sizeHint(self):  # noqa: N802
+        w = sum(i.sizeHint().width() for i in self._visible()) + self.spacing() * max(0, len(self._visible()) - 1)
+        h = max((i.sizeHint().height() for i in self._visible()), default=0)
+        return QSize(w, h)
+
+    def minimumSize(self):  # noqa: N802
+        s = QSize()
+        for i in self._visible():
+            s = s.expandedTo(i.minimumSize())
+        m = self.contentsMargins()
+        return s + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _visible(self):
+        return [i for i in self._items if not (i.widget() and i.widget().isHidden())]
+
+    def _do(self, rect, apply):
+        m = self.contentsMargins()
+        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        sp = self.spacing()
+        lines, line, used = [], [], 0
+        for it in self._visible():
+            w = min(it.sizeHint().width(), r.width())
+            if line and used + sp + w > r.width():
+                lines.append(line)
+                line, used = [], 0
+            line.append((it, w))
+            used += (sp if len(line) > 1 else 0) + w
+        if line:
+            lines.append(line)
+        y = r.y()
+        for ln in lines:
+            h = max(it.sizeHint().height() for it, _ in ln)
+            spare = r.width() - sum(w for _, w in ln) - sp * (len(ln) - 1)
+            st = sum(self._stretch.get(id(it.widget()), 0) for it, _ in ln)
+            x = r.x()
+            for it, w in ln:
+                k = self._stretch.get(id(it.widget()), 0)
+                if st and k and spare > 0:
+                    w += int(spare * k / st)
+                if apply:
+                    it.setGeometry(QRect(QPoint(x, y + (h - it.sizeHint().height()) // 2),
+                                         QSize(w, it.sizeHint().height())))
+                x += w + sp
+            y += h + sp
+        return y - sp - rect.y() + m.bottom() if lines else 0
 
 
 # ---------------------------------------------------------------------------

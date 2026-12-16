@@ -11,6 +11,8 @@ Ops:
     open_in_painter    {}                                     the existing .spp, or bake meshes + a new one
     build_library      {root}                                 the project's Blender asset library
     remap_paths        {files, pairs}                         fix paths inside .blend files after folders moved
+    task_thumbs        {files: [[blend, png, task], ...]}           pictures for task files saved before task pictures
+                                                              existed (files opened, never saved)
 Each job prints one line "GMS_RESULT {json}" with at least "ok" (and "error" when it failed).
 Only functions are called here, never this add-on's operators (they may not be registered in a background Blender).
 """
@@ -185,8 +187,25 @@ def remap_paths(cmd):
     return {"files": files, "ok": not errors, "error": "; ".join(errors)}
 
 
+def task_thumbs(cmd):
+    """Pictures for task files that have none yet: open each file (without saving it), render its picture."""
+    from .thumbs import render_open_file
+    out = []
+    for blend, png, task in cmd.get("files", []):
+        res = {"file": blend, "png": png}
+        try:
+            bpy.ops.wm.open_mainfile(filepath=blend, load_ui=False)
+            res["made"] = bool(render_open_file(png, task=task))
+        except Exception as e:  # noqa: BLE001  (report it and go on with the other files)
+            res["made"], res["error"] = False, str(e)
+        log(f"{os.path.basename(blend)}: " + ("picture made" if res["made"] else res.get("error") or "nothing to draw"))
+        out.append(res)
+    return {"files": out}
+
+
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
-       "open_in_painter": open_in_painter, "library_entry": library_entry, "remap_paths": remap_paths}
+       "open_in_painter": open_in_painter, "library_entry": library_entry, "remap_paths": remap_paths,
+       "task_thumbs": task_thumbs}
 
 
 def run_job():

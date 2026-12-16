@@ -14,6 +14,7 @@ Modules:
     rig        rig files: Update Mesh from Model
     painter    Open in Painter, materials from Painter's textures, live textures
     publish    the Publish button (Export folder + Unreal, placeholders) and its status
+    thumbs     a picture of the task on every save, for GM's Screen's thumbnails
     server     command port for Unreal and GM's Screen; Bring into Library
     levelsync_ops, library   Sync Level, the asset library
     jobs       background Blender jobs (GM's Screen)
@@ -30,7 +31,7 @@ bl_info = {
     "category": "Pipeline",
 }
 
-_MODULES = ("refcopy", "assets", "linking", "breakdown", "steps", "rig", "export", "painter", "texturing", "publish", "server", "levelsync_ops", "library", "ui_presets", "panels")
+_MODULES = ("refcopy", "assets", "linking", "breakdown", "steps", "rig", "export", "painter", "texturing", "publish", "thumbs", "server", "levelsync_ops", "library", "ui_presets", "panels")
 
 
 def _modules():

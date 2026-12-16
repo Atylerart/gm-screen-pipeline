@@ -6,8 +6,10 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from gms_core import apps, ue_paths, unreal
 from gms_core import model as pc
-from gms_core.util import open_path
+from gms_core.util import cache_dir, open_path, read_json, write_json
 from ..core import jobs
+
+THUMBS_TRIED = "task_thumbs_tried.json"     # files a background picture was tried for (per PC): not tried again
 
 
 class OpenActions:
@@ -254,6 +256,56 @@ class OpenActions:
                 self.open_blend(out, self._fresh(e), task)
         self.jobs.run(f"Creating {os.path.basename(out)}", work, on_done=done,
                       success_text=f"{os.path.basename(out)} created" + ("; opening it in Blender" if open_after else ""))
+
+    # ------------------------------------------------------------------ pictures for older files
+    def queue_task_thumbs(self):
+        """After a read of the project: items whose latest task file has no picture yet (saved before Blender made
+        one on every save) get one from a hidden background Blender, once per file version. New items without a
+        model keep the category placeholder until their first save."""
+        p = self.project
+        if not p or not p.loaded or getattr(self, "_thumb_job", None) or getattr(self, "_thumbs_paused", False) \
+                or not self.settings["blender_exe"]:
+            return
+        tried_path = os.path.join(cache_dir(), THUMBS_TRIED)
+        if not hasattr(self, "_thumbs_tried"):
+            self._thumbs_tried = set(read_json(tried_path, []) or [])
+            self._thumbs_failed = set()          # failed this session: tried again next time GM's Screen starts
+        todo, keys = [], {}
+        for e in list(p.assets.values()) + list(p.envs.values()):
+            miss = e.missing_task_thumb()
+            if not miss:
+                continue
+            task, blend = miss
+            key = f"{os.path.normcase(blend)}|{e.file_info(blend)}"
+            if key in self._thumbs_tried or key in self._thumbs_failed:
+                continue
+            todo.append([blend, pc.task_thumb(e.dir, task), task])
+            keys[blend] = key
+        if not todo:
+            return
+
+        def work(log, cancelled):
+            return jobs.task_thumbs(todo, log, cancelled)
+
+        def done(res):
+            self._thumb_job = None
+            files = res.get("files") if isinstance(res, dict) else None
+            if not files:
+                # Blender didn't run the job (e.g. an older add-on installed): not remembered as tried, and not
+                # asked again until GM's Screen starts again (the failure notice says what to do).
+                self._thumbs_paused = True
+                return
+            for f in files:
+                key = keys.get(f.get("file"))
+                if key:      # made, or nothing to draw (no model yet): remembered; a file that failed: next start
+                    (self._thumbs_failed if f.get("error") else self._thumbs_tried).add(key)
+            try:
+                write_json(tried_path, sorted(self._thumbs_tried))
+            except OSError:
+                pass
+            self.refresh()
+        self._thumb_job = self.jobs.run(f"Making pictures for {len(todo)} older file(s)", work, on_done=done,
+                                        quiet=True)
 
     # ------------------------------------------------------------------ Unreal levels
     def open_env_level(self, e, task=None, template=None, allow_second=False):

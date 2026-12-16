@@ -309,8 +309,9 @@ def status_of_open_file():
     if not parts:
         return "", ""
     _d, data = current_entity()
-    states = [publish.status(asset_dir, p, data) for p in parts]
-    return publish.combine(states), " ".join(publish.status_tip(asset_dir, p, data) for p in parts)
+    task = model.file_tasks(bpy.data.filepath)[1][0]
+    state = publish.task_state(asset_dir, task, data)        # only this file's own saves count (as in GM's Screen)
+    return state, publish.task_tip(asset_dir, task, data, state=state)
 
 
 classes = (GAS_OT_publish,)

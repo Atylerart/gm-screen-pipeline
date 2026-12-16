@@ -179,6 +179,33 @@ def test_status_dots_follow_the_source_file(proj):
     assert publish.combine(["placeholder", "current"]) == "placeholder"
 
 
+def test_task_rows_turn_orange_only_for_their_own_saved_files(proj):
+    """The Modeling row stays green after Texturing exists and publishes the mesh from the Texturing file; it turns
+    orange only when the model file itself is saved after the publish that used it."""
+    root, crate = proj["root"], proj["crate"]
+    mdl, tex = model.asset_file(crate), model.tex_file(crate)
+    open(mdl, "wb").write(b"model v1")
+    assert publish.task_state(crate, "MDL") == "none"
+    assert publish.publish_task(root, crate, "MDL", exporter=_fbx_exporter(crate), log=lambda *_: None)["ok"]
+    assert publish.task_state(crate, "MDL") == "current"
+    open(tex, "wb").write(b"texturing v1")                      # moving on to Texturing
+    assert publish.task_state(crate, "MDL") == "current"        # was "changed" (mesh source moved to the Tex file)
+    assert publish.task_state(crate, "TEX") == "none"
+
+    def tex_export(*_a):
+        out = os.path.join(model.export_dir(crate), "SM_Crate.fbx")
+        open(out, "wb").write(b"fbx2")
+        return {"files": [out], "validation": {"errors": [], "warnings": []}, "source": tex, "inputs": [mdl]}
+    assert publish.publish(root, crate, "mesh", exporter=tex_export, log=lambda *_: None, update_ue=False)["ok"]
+    assert publish.task_state(crate, "MDL") == "current"
+    open(tex, "wb").write(b"texturing v2, saved")
+    assert publish.task_state(crate, "MDL") == "current"
+    assert publish.task_state(crate, "TEX") == "changed"
+    open(mdl, "wb").write(b"model v2, saved")
+    assert publish.task_state(crate, "MDL") == "changed"
+    assert "Saved, not published" in publish.task_tip(crate, "MDL")
+
+
 def test_publish_removes_files_the_last_publish_wrote(proj):
     root = proj["root"]
     hero = model.create_asset(root, "Hero", "Character", "SKELETAL")

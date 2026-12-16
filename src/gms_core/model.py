@@ -391,6 +391,15 @@ def export_dir(entity_dir):
     return os.path.join(entity_dir, layout.for_path(entity_dir).export)
 
 
+TASK_THUMBS_DIR = "thumbs"         # <entity>/.pipeline/thumbs/<TASK>.png: picture of the task's work (Blender, on save)
+
+
+def task_thumb(entity_dir, task):
+    """<entity>/.pipeline/thumbs/<TASK>.png: a picture of the task's work file, made by Blender every time it is
+    saved. GM's Screen shows the latest task's picture as the item's thumbnail."""
+    return os.path.join(entity_dir, layout.PIPELINE_DIR, TASK_THUMBS_DIR, f"{task}.png")
+
+
 def local_dir(entity_dir, *sub):
     """<entity>/.local/...: this person's scratch output, never shared."""
     return os.path.join(entity_dir, layout.LOCAL_DIR, *sub)
