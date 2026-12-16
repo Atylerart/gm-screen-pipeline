@@ -146,7 +146,32 @@ def _redirector(package):
         o = unreal.find_object(None, f"{package}.{name}")
     except Exception:
         o = None
-    return o if o is not None and isinstance(o, unreal.ObjectRedirector) else None
+    cls = getattr(unreal, "ObjectRedirector", None)      # not exposed to Python in newer engines
+    return o if isinstance(cls, type) and isinstance(o, cls) else None
+
+
+def _drop_redirector(package, errors):
+    """Everything that uses the redirector is loaded and saved (loading follows it, so they are saved pointing at
+    the moved asset), then the redirector is deleted once nothing uses it."""
+    def users():
+        try:
+            return [str(r) for r in eal.find_package_referencers_for_asset(package, False) or []]
+        except Exception:
+            return []
+    for u in users():
+        try:
+            eal.load_asset(u)
+            eal.save_asset(u, only_if_is_dirty=False)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"Save {u}: {e}")
+    left = users()
+    if left:
+        errors.append(f"{package} is still used by {', '.join(left[:3])}")
+        return
+    try:
+        eal.delete_asset(package)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"Delete {package}: {e}")
 
 
 def fixup_redirectors(p):
@@ -156,7 +181,8 @@ def fixup_redirectors(p):
     tools = unreal.AssetToolsHelpers.get_asset_tools()
     paths = _redirectors(folders)
     errors = []
-    objs = [o for o in (_redirector(r) for r in paths) if o is not None]
+    fixup = getattr(tools, "fixup_referencers", None)    # missing in newer engines
+    objs = [o for o in (_redirector(r) for r in paths) if o is not None] if fixup else []
     if objs:
         try:
             tools.fixup_referencers(objs, False, unreal.RedirectFixupMode.DELETE_FIXED_UP_REDIRECTORS)
@@ -166,6 +192,8 @@ def fixup_redirectors(p):
             except Exception as e:  # noqa: BLE001
                 errors.append(f"Fix up redirectors: {e}")
         unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+    for r in _redirectors(folders):        # what fixup_referencers didn't handle (or can't, where it's missing)
+        _drop_redirector(r, errors)
     left = _redirectors(folders)
     removed = []
     for f in sorted(folders, key=len, reverse=True):

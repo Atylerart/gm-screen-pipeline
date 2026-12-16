@@ -301,7 +301,9 @@ def _master_world(monkeypatch, leftover=False):
         def __init__(self, target):
             self.target = target
 
-    ue.MaterialInstanceConstant, ue.ObjectRedirector = MIC, Redir
+    ue.MaterialInstanceConstant = MIC              # UE 5.8: no ObjectRedirector class, no fixup_referencers
+    del ue.ObjectRedirector
+    del ue.AssetToolsHelpers.get_asset_tools.return_value.fixup_referencers
     old, fresh, mi = mock.MagicMock(name="old"), mock.MagicMock(name="fresh"), MIC()
     path, tmp = "/Game/TEST/Materials/M_Master_Standard", "/Game/TEST/Materials/M_Master_Standard_Rebuilt"
     mi.parent = fresh if leftover else old
@@ -325,17 +327,25 @@ def _master_world(monkeypatch, leftover=False):
     def consolidate(to, olds):
         assets[path] = Redir(tmp)
 
-    def fixup(objs, *a):
-        for k in [k for k, v in assets.items() if v in objs]:
-            del assets[k]
+    mi_path = "/Game/TEST/Props/Car/MI_Body"
+
+    def referencers(p, *_a):
+        if p != path or (isinstance(assets.get(p), Redir) and mi_path in saved):
+            return []
+        return [mi_path]
+
+    def registry_entry(p):
+        ad = mock.MagicMock()
+        ad.asset_class_path.asset_name = "ObjectRedirector" if isinstance(assets.get(p), Redir) else "Material"
+        return [ad] if p in assets else []
 
     eal.does_asset_exist.side_effect = lambda p: p in assets or "/Defaults/" in p
     eal.load_asset.side_effect = load
     eal.save_asset.side_effect = lambda p, **k: saved.append(p)
-    ue.find_object.side_effect = lambda _o, p: assets.get(p.split(".")[0])
+    eal.delete_asset.side_effect = lambda p: assets.pop(p, None) is not None
+    ue.AssetRegistryHelpers.get_asset_registry().get_assets_by_package_name.side_effect = registry_entry
     tools.create_asset.side_effect = lambda *a: assets.__setitem__(tmp, fresh) or fresh
-    tools.fixup_referencers.side_effect = fixup
-    eal.find_package_referencers_for_asset.return_value = ["/Game/TEST/Props/Car/MI_Body"]
+    eal.find_package_referencers_for_asset.side_effect = referencers
     mel.set_material_instance_parent.side_effect = lambda m, parent: setattr(m, "parent", parent)
     eal.consolidate_assets.side_effect = consolidate
     eal.rename_asset.side_effect = rename
@@ -365,3 +375,38 @@ def test_half_done_master_replacement_is_finished(monkeypatch):
     assert assets[path] is fresh and tmp not in assets
     assert tmp in saved and path in saved
     assert ns["WARN"] == []
+
+
+def test_redirectors_fixed_without_redirector_class(tmp_path, monkeypatch):
+    """UE 5.8 has no ObjectRedirector class in Python and no AssetTools.fixup_referencers: the redirector's users
+    are resaved and the redirector deleted once nothing uses it."""
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import vendor
+    ue_dir = os.path.join(vendor.build_integrations(str(tmp_path / "integrations")), "unreal")
+    ue = mock.MagicMock()
+    del ue.ObjectRedirector
+    del ue.AssetToolsHelpers.get_asset_tools.return_value.fixup_referencers
+    monkeypatch.setitem(sys.modules, "unreal", ue)
+    monkeypatch.syspath_prepend(ue_dir)
+    for name in [m for m in sys.modules if m == "gms_bridge" or m.startswith("gms_bridge.")]:
+        monkeypatch.delitem(sys.modules, name)
+    content = importlib.import_module("gms_bridge.content")
+    redirs, saved = {"/Game/Old/SM_Moved"}, []
+    user = "/Game/Levels/L_Test"
+
+    def ad(pkg):
+        a = mock.MagicMock()
+        a.asset_class_path.asset_name = "ObjectRedirector"
+        a.package_name = pkg
+        return a
+    ar = ue.AssetRegistryHelpers.get_asset_registry.return_value
+    ar.get_assets_by_path.side_effect = lambda f, recursive=True: [ad(r) for r in redirs if r.startswith(f + "/")]
+    ar.get_sub_paths.return_value = []
+    eal = ue.EditorAssetLibrary
+    eal.does_directory_exist.return_value = True
+    eal.find_package_referencers_for_asset.side_effect = lambda p, *a: [] if user in saved else [user]
+    eal.save_asset.side_effect = lambda p, **k: saved.append(p)
+    eal.delete_asset.side_effect = lambda p: redirs.discard(p) or True
+    res = content.fixup_redirectors({"folders": ["/Game/Old"]})
+    assert res["fixed"] == 1 and res["left"] == 0 and res["errors"] == []
+    assert saved == [user]

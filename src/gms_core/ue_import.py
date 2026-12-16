@@ -246,20 +246,28 @@ def _master_problems(mat):
     return out
 
 
-def _redirector_at(path):
-    """The redirector object at `path`, or None. (Loading by path follows a redirector to its target, so the
-    redirector itself is looked up after its package is loaded.)"""
-    name = path.rsplit("/", 1)[-1]
+def _is_redirector(path):
+    """True when the package at `path` is a redirector (asked of the asset registry: loading by path follows a
+    redirector, and newer engines have no ObjectRedirector class in Python)."""
     try:
-        unreal.load_package(path)
+        ads = unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_package_name(path) or []
     except Exception:
-        eal.load_asset(path)
+        return False
+    for ad in ads:
+        try:
+            cls = str(ad.asset_class_path.asset_name)
+        except AttributeError:            # older engine versions
+            cls = str(ad.asset_class)
+        if cls == "ObjectRedirector":
+            return True
+    return False
+
+
+def _referencers(path):
     try:
-        o = unreal.find_object(None, f"{path}.{name}")
+        return [str(p) for p in eal.find_package_referencers_for_asset(path, False) or []]
     except Exception:
-        o = None
-    cls = getattr(unreal, "ObjectRedirector", None)
-    return o if isinstance(cls, type) and isinstance(o, cls) else None
+        return []
 
 
 def _save(paths):
@@ -272,21 +280,20 @@ def _save(paths):
 
 
 def _fix_redirector(path):
-    """Everything that uses the redirector at `path` is saved pointing at its target and the redirector is deleted.
-    True when `path` is free afterwards."""
-    r = _redirector_at(path)
-    if r is None:
+    """Everything that uses the redirector at `path` is loaded and saved (loading follows the redirector, so the
+    saved packages point at its target), then the redirector is deleted once nothing uses it. True when `path` is
+    free afterwards."""
+    if not _is_redirector(path):
         return not eal.does_asset_exist(path)
-    _save([str(p) for p in eal.find_package_referencers_for_asset(path, False) or []])
-    try:
-        tools.fixup_referencers([r], False, unreal.RedirectFixupMode.DELETE_FIXED_UP_REDIRECTORS)
-    except Exception:
-        try:
-            tools.fixup_referencers([r])
-        except Exception as e:  # noqa: BLE001
-            log(f"Fix up redirector {path}: {e}")
-    if eal.does_asset_exist(path) and _redirector_at(path) is not None:
-        eal.delete_asset(path)
+    users = _referencers(path)
+    for u in users:
+        eal.load_asset(u)
+    _save(users)
+    left = _referencers(path)
+    if left:
+        log(f"{path} is still used by {', '.join(left[:3])}")
+        return False
+    eal.delete_asset(path)
     return not eal.does_asset_exist(path)
 
 
@@ -311,7 +318,7 @@ def _replace_master(path, old, defaults):
     new = tools.create_asset(f"{name}_Rebuilt", folder, unreal.Material, unreal.MaterialFactoryNew())
     _build_master(new, defaults)
     eal.save_asset(tmp)
-    users = [str(p) for p in eal.find_package_referencers_for_asset(path, False) or []]
+    users = _referencers(path)
     moved = 0
     for pkg in users:
         a = eal.load_asset(pkg)
@@ -331,7 +338,7 @@ def _replace_master(path, old, defaults):
 def _finish_replace(path):
     """A replacement an earlier publish left half done (the old name a redirector to <name>_Rebuilt) is finished."""
     tmp = path + "_Rebuilt"
-    if not eal.does_asset_exist(tmp) or _redirector_at(path) is None:
+    if not eal.does_asset_exist(tmp) or not _is_redirector(path):
         return
     _save([tmp])
     if _take_name(tmp, path) is not None:
