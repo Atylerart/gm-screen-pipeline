@@ -247,6 +247,39 @@ def assign_materials(mesh_path, mis, skeletal, sets=()):
     log(f"Assigned {hits} material slot(s) on {mesh_path.rsplit('/', 1)[-1]}")
 
 
+def drop_unused_slots(mesh_path):
+    """Remove material slots no section uses. Reimporting over an existing static mesh keeps its old slots (from a
+    placeholder or an earlier material name) next to the new ones; they show as extra, unused WorldGridMaterial
+    slots. Used slots keep their order; sections are pointed at the new indices before the list is shortened."""
+    sms = getattr(unreal, "StaticMeshEditorSubsystem", None)
+    if sms is None or not eal.does_asset_exist(mesh_path):
+        return 0
+    sub = unreal.get_editor_subsystem(sms)
+    mesh = eal.load_asset(mesh_path)
+    if not isinstance(mesh, unreal.StaticMesh):
+        return 0
+    slots = list(mesh.get_editor_property("static_materials"))
+    sections = []                                       # (lod, section, slot index)
+    for lod in range(mesh.get_num_lods()):
+        for sec in range(mesh.get_num_sections(lod)):
+            sections.append((lod, sec, sub.get_lod_material_slot(mesh, lod, sec)))
+    used = sorted({i for _l, _s, i in sections if 0 <= i < len(slots)})
+    if not sections or len(used) == len(slots):
+        return 0
+    unused = [i for i in range(len(slots)) if i not in used]
+    order = used + unused                               # same length first, so every section stays valid
+    mesh.set_editor_property("static_materials", [slots[i] for i in order])
+    new_index = {old: new for new, old in enumerate(order)}
+    for lod, sec, i in sections:
+        if new_index[i] != i:
+            sub.set_lod_material_slot(mesh, new_index[i], lod, sec)
+    mesh.set_editor_property("static_materials", [slots[i] for i in used])
+    eal.save_asset(mesh_path)
+    names = ", ".join(str(slots[i].get_editor_property("material_slot_name")) for i in unused)
+    log(f"Removed {len(unused)} unused material slot(s) on {mesh_path.rsplit('/', 1)[-1]}: {names}")
+    return len(unused)
+
+
 def main():
     dest = P["dest"]
     name = P["engine_name"]
@@ -266,6 +299,11 @@ def main():
             run_task(P["mesh"], dest, name, fbx_options("static", collision=P.get("placeholder")))
         log(f"Imported {mesh_path}" + (" (placeholder)" if P.get("placeholder") else ""))
         tag(mesh_path, {"gms.placeholder": "1" if P.get("placeholder") else "0"})
+        if not skeletal:
+            try:
+                drop_unused_slots(mesh_path)
+            except Exception as e:  # noqa: BLE001  (an older engine without these calls: the slot just stays)
+                log(f"Unused material slots not removed: {e}")
 
     mis = material_instances(dest, textures)
     for slot, path in (P.get("trims") or {}).items():       # trim sheet slots: the trim's own shared material

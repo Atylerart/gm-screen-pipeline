@@ -289,7 +289,12 @@ def run():
     level = P["level"]
     exists = unreal.EditorAssetLibrary.does_asset_exist(level)
     if exists and P.get("load") and current_level() == level:
-        res.update(ok=True, loaded=True, note="already open")
+        res.update(loaded=True, note="already open")   # just focus the task's step sublevel in the open level
+        if P.get("subs"):
+            res["sublevels"] = ensure_sublevels(P["subs"])
+            if P.get("current"):
+                res["current"] = make_current(P["current"])
+        res["ok"] = True
         return
     if P.get("save_first") and not save_changes_first():   # Cancel keeps the current level open
         res["error"] = "Cancelled in Unreal (unsaved changes)"

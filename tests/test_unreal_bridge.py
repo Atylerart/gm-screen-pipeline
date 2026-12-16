@@ -170,3 +170,43 @@ def test_level_state_reads_only_the_steps_sublevel(tmp_path, monkeypatch):
     assert res["sub"] == main + "_Layout" and calls["current"] == main + "_Layout"
     assert len(calls["subs"]) == 5 and main + "_Polish" in calls["subs"]
     assert [i["name"] for i in res["items"].values()] == ["Tree"]
+
+
+def test_reimport_drops_unused_material_slots(monkeypatch):
+    """A reimport keeps the mesh's old slot next to the new one: it is removed, and the section keeps its material."""
+    ue = mock.MagicMock()
+
+    class StaticMesh:
+        pass
+
+    class Slot:
+        def __init__(self, name):
+            self.name = name
+
+        def get_editor_property(self, _k):
+            return self.name
+
+    mesh = StaticMesh()
+    state = {"slots": [Slot("Crate"), Slot("M_Crate")], "sections": {(0, 0): 1}}
+    mesh.get_editor_property = lambda k: list(state["slots"])
+    mesh.set_editor_property = lambda k, v: state.__setitem__("slots", list(v))
+    mesh.get_num_lods = lambda: 1
+    mesh.get_num_sections = lambda lod: 1
+    sub = mock.MagicMock()
+    sub.get_lod_material_slot.side_effect = lambda m, lod, sec: state["sections"][(lod, sec)]
+
+    def set_slot(m, idx, lod, sec):
+        assert idx < len(state["slots"]), "a section must never point past the slot list"
+        state["sections"][(lod, sec)] = idx
+    sub.set_lod_material_slot.side_effect = set_slot
+    ue.StaticMesh = StaticMesh
+    ue.get_editor_subsystem.return_value = sub
+    ue.EditorAssetLibrary.does_asset_exist.return_value = True
+    ue.EditorAssetLibrary.load_asset.return_value = mesh
+    monkeypatch.setitem(sys.modules, "unreal", ue)
+    src = open(os.path.join(ROOT, "src", "gms_core", "ue_import.py"), encoding="utf-8").read()
+    ns = {}
+    exec(src.replace("__PARAMS__", "{}").replace("\n    main()\n", "\n    pass\n"), ns)
+    assert ns["drop_unused_slots"]("/Game/Props/Prop/Crate/SM_Crate") == 1
+    assert [s.name for s in state["slots"]] == ["M_Crate"] and state["sections"][(0, 0)] == 0
+    assert ns["drop_unused_slots"]("/Game/Props/Prop/Crate/SM_Crate") == 0          # nothing left to remove
