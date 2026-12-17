@@ -79,10 +79,15 @@ class SettingsDialog(QDialog):
         b_inst.clicked.connect(self._install_integrations)
         b_inst.setEnabled(bool(integrations.bundled_addons()))
         b_inst.setToolTip("Copy the bundled add-on, plugin and Unreal menus into place (only changed files).")
+        b_claude = QPushButton("Connect to Claude")
+        b_claude.setToolTip("Add GM's Screen's tools to Claude Desktop and Claude Code on this PC, so you can ask "
+                            "Claude in any chat to work in your GM's Screen projects. Restart Claude Desktop after.")
+        b_claude.clicked.connect(self._connect_claude)
         b_ref = QPushButton("Refresh")
         b_ref.setToolTip("Check the installed versions again.")
         b_ref.clicked.connect(self._fill_integrations)
         row.addWidget(b_inst)
+        row.addWidget(b_claude)
         row.addWidget(b_ref)
         row.addStretch(1)
         il.addLayout(row)
@@ -181,7 +186,7 @@ class SettingsDialog(QDialog):
         self.integ.clear()
         for what, have, bundled in integrations.status():
             if not have:
-                state = "not installed"
+                state = "not connected" if what.startswith("Claude") else "not installed"
             elif bundled and have != bundled:
                 state = f"{have}  (update available: {bundled})"
             else:
@@ -200,6 +205,15 @@ class SettingsDialog(QDialog):
             return {"ok": ok}
 
         JobDialog("Install the Blender add-on, Painter plugin and Unreal menus", run, self).exec()
+        self._fill_integrations()
+
+    def _connect_claude(self):
+        from ..mcp import connect
+
+        def run(log, cancelled):
+            return {"ok": connect.connect(log)}
+
+        JobDialog("Connect GM's Screen to Claude Desktop and Claude Code", run, self).exec()
         self._fill_integrations()
 
     def _fill_users(self):

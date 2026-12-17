@@ -9,6 +9,14 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **GM's Screen for Claude** (MCP server, `src/gmscreen/mcp/`): Claude Desktop and Claude Code can work in GM's Screen
+  projects from any chat: read projects, assets, environments, tasks, notes, activity and Dev Tracker issues; set
+  task status, assign, edit fields, add notes; create assets and environments; open tasks in Blender / Painter /
+  Designer / Unreal; list unpublished changes and publish; push a publish to Unreal again; open an environment's
+  level; create and update issues. Long work runs as a background job (`job_status`). Changes are logged in Activity
+  under this PC's user. **Connect to Claude** (Settings > Integrations, an installer option, `integrations install
+  --claude`, and `dev_update.bat`) adds the server to Claude Desktop's and Claude Code's settings; uninstalling
+  GM's Screen takes it out again.
 - **Choose files to publish** (Assets page, Tools menu, Ctrl+Shift+P): a list of every task file saved after its
   last publish (the orange dot) with a tick box each; OK publishes the ticked ones, Publish all every one, one after
   the other in the background, with one optional note and one notice saying what worked.

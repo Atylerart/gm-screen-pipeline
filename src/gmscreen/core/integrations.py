@@ -8,10 +8,12 @@
   * Unreal Editor (per user, every project): the GM's Screen bridge (menus Edit in Blender / Edit in Substance /
     Edit Level in Blender) in Documents/UnrealEngine/Python: gms_bridge/ and an
     init_unreal.py that loads it. An init_unreal.py of your own there is kept; two marked lines are added to it.
+  * Claude (Connect to Claude): GM's Screen's MCP server in Claude Desktop's and Claude Code's settings, so Claude
+    can work in GM's Screen projects (gmscreen.mcp.connect).
 
 Used by the Windows installer and uninstaller, and by Settings > Integrations:
 
-    python -m gmscreen.core.integrations install [--blender] [--painter] [--unreal] [--no-enable]
+    python -m gmscreen.core.integrations install [--blender] [--painter] [--unreal] [--claude] [--no-enable]
     python -m gmscreen.core.integrations uninstall
     python -m gmscreen.core.integrations status
 
@@ -434,6 +436,11 @@ def uninstall(log=print):
                 elif "gms_bridge.startup()" in text:
                     os.remove(init)
     save_manifest(manifest)
+    try:
+        from ..mcp import connect
+        ok = connect.disconnect(log) and ok
+    except Exception as e:  # noqa: BLE001  (never stop an uninstall over Claude's settings)
+        log(f"Claude: could not remove GM's Screen from Claude's settings: {e}")
     return ok
 
 
@@ -454,6 +461,8 @@ def status():
     src = bundled_ue_bridge()
     have = bridge_version(ue_python_dir()) if os.path.isdir(os.path.join(ue_python_dir(), "gms_bridge")) else ""
     rows.append(("Unreal Editor menus (all projects)", have, bridge_version(src) if src else ""))
+    from ..mcp import connect
+    rows += [(what, state, "") for what, state in connect.status_rows()]
     return rows
 
 
@@ -472,6 +481,7 @@ def main(argv=None):
     i.add_argument("--blender", action="store_true")
     i.add_argument("--painter", action="store_true")
     i.add_argument("--unreal", action="store_true")
+    i.add_argument("--claude", action="store_true", help="connect GM's Screen to Claude Desktop and Claude Code")
     i.add_argument("--no-enable", action="store_true", help="copy the add-on but leave Blender's preferences alone")
     sub.add_parser("uninstall")
     sub.add_parser("status")
@@ -488,6 +498,9 @@ def main(argv=None):
             ok = install_painter(log) and ok
         if args.unreal:
             ok = install_unreal(log) and ok
+        if args.claude:
+            from ..mcp import connect
+            ok = connect.connect(log) and ok
         return 0 if ok else 1
     if args.cmd == "uninstall":
         return 0 if uninstall(log) else 1

@@ -5,6 +5,8 @@ Run from the repository with Python 3.13 + PySide6 (python src/gm_screen.py, aft
 Python. Without a console (GMScreen.exe / pythonw), output and errors go to the log file
 (%LOCALAPPDATA%\\GMScreen\\logs\\gmscreen.log on Windows).
 
+--mcp                  run as the MCP server for Claude Desktop / Claude Code (stdin / stdout, no window); Connect to
+                       Claude (Settings > Integrations) puts this command into Claude's settings
 GMS_SETTINGS=<path>    use another settings.json (tests)
 GMS_SELFTEST=<png>     save a screenshot of the main window a moment after start, then quit (install test)
 """
@@ -181,7 +183,17 @@ class _FreezeWatch:
             pass
 
 
+def mcp_main():
+    """--mcp: GM's Screen for Claude (gmscreen.mcp), no Qt. Errors go to stderr, which Claude keeps as its log."""
+    if APP_DIR not in sys.path:
+        sys.path.insert(0, APP_DIR)
+    from gmscreen.mcp.server import run
+    return run()
+
+
 def main():
+    if "--mcp" in sys.argv[1:]:
+        return mcp_main()
     _fix_std_handles()
     _setup_logging()
     _install_excepthooks()
