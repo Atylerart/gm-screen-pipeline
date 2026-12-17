@@ -29,9 +29,9 @@ if not exist "%PY%" (
 echo == 3/5 Building GM's Screen from the code
 "%PY%" tools\vendor.py --app .dev\app >nul || goto :fail
 
-echo == 4/5 Installing the Blender add-on, Painter plugin and Unreal bridge
+echo == 4/5 Installing the Blender add-on, Painter plugin, Unreal bridge and the GM's Screen tools for Claude
 pushd .dev\app
-"%PY%" -m gmscreen.core.integrations install --blender --painter --unreal
+"%PY%" -m gmscreen.core.integrations install --blender --painter --unreal --claude
 set RC=%ERRORLEVEL%
 popd
 if not "%RC%"=="0" echo    Some integrations were not installed: see above. Close Blender / Painter / Unreal and run this again.

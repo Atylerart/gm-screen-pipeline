@@ -170,6 +170,15 @@ Section "Unreal Editor menus (Edit in Blender / Substance)" SecUnreal
   ${EndIf}
 SectionEnd
 
+Section "Connect to Claude (Claude Desktop / Claude Code)" SecClaude
+  DetailPrint "Claude:"
+  nsExec::ExecToLog '"$INSTDIR\python.exe" -u -m gmscreen.core.integrations install --claude'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Claude: finished with warnings (see above)."
+  ${EndIf}
+SectionEnd
+
 Section "-Finish"
   ${IfNot} ${SectionIsSelected} ${SecDesktop}
     Delete "$DESKTOP\${APPNAME}.lnk"
@@ -193,6 +202,7 @@ FunctionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBlender} "Copies the Game Art Setup add-on into every Blender 5.3 or newer on this PC and switches it on (Blender must be closed)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPainter} "Copies the pipeline plugin to Documents\Adobe\Adobe Substance 3D Painter\python\startup, and the shared gms_core module to ...\python\modules."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecUnreal} "For your Windows user, all Unreal projects: Edit in Blender, Edit in Substance, Edit Level in Blender and Sync Blender Asset Library menus (Documents\UnrealEngine\Python). Each project still needs Settings > Project > Set up Unreal project."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecClaude} "Adds the GM's Screen tools to Claude Desktop and Claude Code for your Windows user, so you can ask Claude in any chat to work in your GM's Screen projects. Restart Claude Desktop afterwards."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---------------------------------------------------------------------------

@@ -23,6 +23,14 @@ How the code works, file by file: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md). Ch
 Every version is a [GitHub Release](../../releases) with `GMScreen-Setup-<version>.exe` (Windows) and
 `GMScreen-<version>-mac-arm64.zip` (Apple Silicon). Every pull request's CI run also has them under Artifacts.
 
+## GM's Screen for Claude
+GM's Screen includes an MCP server, so Claude Desktop and Claude Code on your PC can work in your projects from any
+chat ("what's left on the Harbor environment?", "set Crate's Modeling to Review", "publish everything I saved
+today", "file a bug about the LOD import"). Turn it on with **Settings > Integrations > Connect to Claude** (the
+Windows installer does it when "Connect to Claude" is ticked), then restart Claude Desktop. Claude asks before it
+uses a tool unless you allow it. The server runs on your PC (`gm_screen.py --mcp`), so the claude.ai website and the
+phone apps can't reach it. Tools: `src/gmscreen/mcp/tools.py`.
+
 ## Running from source
 ```
 python -m venv .venv && .venv/Scripts/activate      # macOS: source .venv/bin/activate

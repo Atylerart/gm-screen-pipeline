@@ -203,7 +203,7 @@ See the table in section 2.
 ### GM's Screen (`src/gm_screen.py`, `src/gmscreen/`)
 | File | What it does |
 |---|---|
-| `gm_screen.py` | Entry point: logging, crash and freeze logs, Windows handle fix, `GMS_SELFTEST` for CI |
+| `gm_screen.py` | Entry point: logging, crash and freeze logs, Windows handle fix, `GMS_SELFTEST` for CI, `--mcp` |
 | `core/store.py` | The project in memory: scan snapshot, task writes, create, delete |
 | `core/entity.py` | One asset or environment in memory: fields, tasks, work files, publish state |
 | `core/tracker.py` | Notes, activity and Dev Tracker issues (mixed into Store) |
@@ -213,6 +213,9 @@ See the table in section 2.
 | `core/jobs.py` | Background Blender work: first asset / environment file, path remap after a layout change |
 | `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
 | `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
+| `mcp/server.py` | GM's Screen for Claude: the MCP protocol over stdin / stdout (`gm_screen.py --mcp`, no Qt) |
+| `mcp/tools.py` | The tools Claude gets, each doing what a GM's Screen button does through `core/` and `gms_core` |
+| `mcp/connect.py` | Connect to Claude: the server's entry in Claude Desktop's and Claude Code's settings |
 | `ui/main_window.py` | The window: sidebar pages, opening a project, background reading, Show in GM's Screen |
 | `ui/actions.py` | Tracker changes, Publish, create, delete (the window inherits it and the two below) |
 | `ui/open_actions.py` | Opening a task in its app, Previous / Next step, first Blender files, levels and sublevels |
