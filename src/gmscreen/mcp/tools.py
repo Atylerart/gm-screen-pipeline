@@ -36,24 +36,26 @@ class ToolError(Exception):
     """A problem Claude should tell the person about (bad name, missing app, ...)."""
 
 
-INSTRUCTIONS = f"""GM's Screen is a game-art pipeline and tracker (Unreal Engine 5, Blender, Substance 3D Painter).
-A project is a folder with a .gmscreen folder; GM's Screen keeps the list of this PC's projects. Every tool takes an
-optional "project" (its folder path or name); without it, the project last opened in GM's Screen is used.
+SKILL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill", "gm-screen", "SKILL.md")
 
-Items are assets (category {", ".join(pc.CATEGORY_IDS)}; optionally inside an environment) and environments.
-Refer to an item by its name or its key (its folder path in the project, e.g. Props/Prop/Crate).
-Asset tasks in pipeline order: {", ".join(f"{t} ({pc.TASK_LABELS[t]})" for t in pc.ASSET_TASKS)}. The category
-decides which an asset has. Environment tasks: {", ".join(f"{t} ({pc.TASK_LABELS[t]})" for t in pc.ENV_TASK_IDS)};
-each has its own Blender file and Unreal sublevel.
-Task statuses: {", ".join(f"{s} ({pc.STATUS_LABEL[s]})" for s in STATUS_IDS)}. An item's status is the rollup of
-its tasks.
-Publish exports a task's saved work file (Blender, or Painter's textures) into the asset's Export folder, checks it
-and imports it into Unreal; list_unpublished shows tasks saved after their last publish. Unsaved changes in an open
-Blender are not included.
-Dev Tracker issues (keys like GMS-12) track code and production work: types {", ".join(ISSUE_TYPE_IDS)}, statuses
-{", ".join(ISSUE_STATUS_IDS)}, priorities {", ".join(ISSUE_PRIORITY_IDS)}.
-Users are the project's team members; "me" is this PC's user. Changes are recorded in Activity under this user.
-Opening tasks starts or uses Blender / Painter / Unreal on this PC, and the person sees those apps open."""
+
+def skill_text(path=SKILL_FILE):
+    """The gm-screen skill without its front matter: the pipeline, its rules and how to use these tools."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        text = text[end + 4:] if end > 0 else text
+    return text.strip()
+
+
+INSTRUCTIONS = skill_text() or f"""GM's Screen is a game-art pipeline and tracker (Unreal Engine 5, Blender, Substance 3D Painter).
+Every tool takes an optional "project" (folder path or name); without it, the project last opened in GM's Screen is
+used. Items are assets and environments, named by name or key. Asset tasks: {", ".join(pc.ASSET_TASKS)}.
+Environment tasks: {", ".join(pc.ENV_TASK_IDS)}. Task statuses: {", ".join(STATUS_IDS)}."""
 
 
 # ---------------------------------------------------------------------------

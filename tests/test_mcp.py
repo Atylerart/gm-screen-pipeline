@@ -288,12 +288,14 @@ def test_connect_and_disconnect(tmp_path, monkeypatch):
     assert entry["args"][-1] == "--mcp" and entry["args"][0].endswith("gm_screen.py")
     assert os.path.isfile(entry["command"]) and os.path.isfile(entry["args"][0])
     assert json.load(open(code))["mcpServers"]["gmscreen"] == entry and json.load(open(code))["numStartups"] == 3
-    assert [s for _, s in connect.status_rows()] == ["connected", "connected"]
+    assert [s for _, s in connect.status_rows()] == ["connected", "connected", "connected"]
+    assert open(connect.skill_dest(), encoding="utf-8").read() == open(connect.skill_source(), encoding="utf-8").read()
     assert connect.connect(log.append)                                   # again: nothing changes
     assert any("already in" in m for m in log)
     assert connect.disconnect(log.append)
     assert "gmscreen" not in json.load(open(cfg))["mcpServers"] and "other" in json.load(open(cfg))["mcpServers"]
     assert "gmscreen" not in json.load(open(code))["mcpServers"]
+    assert not os.path.exists(os.path.dirname(connect.skill_dest()))
 
 
 def test_connect_leaves_a_broken_config_alone(monkeypatch):
@@ -315,9 +317,18 @@ def test_integrations_cli_connects(monkeypatch):
     from gmscreen.mcp import connect
     monkeypatch.setattr(connect, "claude_cli", lambda: "")
     assert integrations.main(["install", "--claude"]) == 0
-    assert connect.desktop_connected()
-    assert integrations.uninstall(print)
-    assert not connect.desktop_connected()
+    assert connect.desktop_connected() and os.path.isfile(connect.skill_dest())
+    assert integrations.uninstall(print)            # what the Windows uninstaller runs
+    assert not connect.desktop_connected() and not os.path.exists(os.path.dirname(connect.skill_dest()))
+
+
+def test_server_instructions_are_the_skill():
+    from gmscreen.mcp import tools
+    text = open(tools.SKILL_FILE, encoding="utf-8").read()
+    assert text.startswith("---\nname: gm-screen\ndescription: ")
+    assert not tools.INSTRUCTIONS.startswith("---") and tools.INSTRUCTIONS.startswith("# GM's Screen")
+    for name in tools.TOOL_NAMES:                  # the skill explains every tool
+        assert f"`{name}`" in text, name
 
 
 def test_vendored_app_has_the_server(tmp_path):
@@ -328,3 +339,4 @@ def test_vendored_app_has_the_server(tmp_path):
         sys.path.pop(0)
     out = vendor.build_app(str(tmp_path / "app"))
     assert os.path.isfile(os.path.join(out, "gmscreen", "mcp", "server.py"))
+    assert os.path.isfile(os.path.join(out, "gmscreen", "mcp", "skill", "gm-screen", "SKILL.md"))
