@@ -97,7 +97,6 @@ Rules:
 - Use industry-standard practice by default. Keep it simple and modular, with no giant scripts.
 - Answers should be informative and plain, with no flattery.
 - Code goes in through a branch and a PR. Once the work is finished and CI passes, merge it and give him the build.
-- Art: photoreal, and every asset is made high-to-low with performance as a key goal. Low polys are clean, hand-built topology (never just decimated) and as light as the silhouette allows. Highs are sculpted in Blender. Foliage is baked to cards. Texturing is done in Painter only. Lighting is done in Blender, then sent to Unreal. Blockouts and each asset need his sign-off.
 
 ## Using the gmscreen tools (when the connector is available)
 
