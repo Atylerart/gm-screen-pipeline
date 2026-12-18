@@ -17,6 +17,10 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   under this PC's user. **Connect to Claude** (Settings > Integrations, an installer option, `integrations install
   --claude`, and `dev_update.bat`) adds the server to Claude Desktop's and Claude Code's settings; uninstalling
   GM's Screen takes it out again.
+- **gm-screen skill** (`src/gmscreen/mcp/skill/gm-screen/SKILL.md`): what GM's Screen is, the folder layout, naming,
+  tasks, publish rules, Austin's standing rules and which tool to use for what. The MCP server sends it to every
+  Claude chat as its instructions; Connect to Claude also installs it for Claude Code (`~/.claude/skills/gm-screen`),
+  and the uninstaller removes it.
 - **Choose files to publish** (Assets page, Tools menu, Ctrl+Shift+P): a list of every task file saved after its
   last publish (the orange dot) with a tick box each; OK publishes the ticked ones, Publish all every one, one after
   the other in the background, with one optional note and one notice saying what worked.

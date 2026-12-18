@@ -7,7 +7,10 @@ again), so any Claude chat or Claude Code session can work in GM's Screen projec
                     macOS    ~/Library/Application Support/Claude
                   Claude Desktop reads it when it starts: restart it after connecting.
   Claude Code     user scope (every folder): `claude mcp add-json --scope user` when the claude command is found,
-                  else "mcpServers" in ~/.claude.json.
+                  else "mcpServers" in ~/.claude.json; and the gm-screen skill (what GM's Screen is, the pipeline's
+                  rules, how to use the tools) in ~/.claude/skills/gm-screen/SKILL.md.
+The MCP server also sends the same skill text to every client as its instructions. Skills in a claude.ai account
+(Claude Desktop chats, the website, the phone apps) can only be added by the person, in Claude's settings.
 
 The server entry is {"command": <python / app>, "args": [..., "--mcp"]} from server_command(): the Python that
 runs this GM's Screen, so it always matches the installed version.
@@ -24,6 +27,7 @@ from gms_core.util import IS_MAC, IS_WIN, no_window_flags
 from . import SERVER_NAME
 
 CONFIG_FILE = "claude_desktop_config.json"
+SKILL_NAME = "gm-screen"
 
 
 def app_root():
@@ -186,6 +190,42 @@ def _cli(args, timeout=60):
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
+def skill_source():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill", SKILL_NAME, "SKILL.md")
+
+
+def skill_dest():
+    return os.path.join(os.path.expanduser("~"), ".claude", "skills", SKILL_NAME, "SKILL.md")
+
+
+def install_skill(log=print):
+    """The gm-screen skill for Claude Code (every folder). Replaced on every connect: it ships with GM's Screen."""
+    src, dst = skill_source(), skill_dest()
+    if not os.path.isfile(src):
+        log("Claude Code skill: not in this copy of GM's Screen (skipped)")
+        return True
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+    except OSError as e:
+        log(f"Claude Code skill: could not write {dst} ({e})")
+        return False
+    log(f"Claude Code skill: {dst}")
+    return True
+
+
+def remove_skill(log=print):
+    d = os.path.dirname(skill_dest())
+    if os.path.isdir(d):
+        try:
+            shutil.rmtree(d)
+            log(f"Claude Code skill: removed {d}")
+        except OSError as e:
+            log(f"Claude Code skill: could not remove {d} ({e})")
+            return False
+    return True
+
+
 def connect_code(log=print, entry=None):
     entry = entry or server_entry()
     if claude_cli():
@@ -230,6 +270,7 @@ def connect(log=print):
     log(f"GM's Screen for Claude: {entry['command']} {' '.join(entry['args'])}")
     ok = connect_desktop(log, entry)
     ok = connect_code(log, entry) and ok
+    ok = install_skill(log) and ok
     log("Restart Claude Desktop (quit it from the tray / menu bar) to load GM's Screen. Claude Code picks it up "
         "in new sessions.")
     return ok
@@ -237,6 +278,7 @@ def connect(log=print):
 
 def disconnect(log=print):
     ok = disconnect_desktop(log)
+    ok = remove_skill(log) and ok
     return disconnect_code(log) and ok
 
 
@@ -244,4 +286,5 @@ def status_rows():
     """[(what, state)] for Settings > Integrations."""
     d = desktop_connected()
     return [("Claude Desktop: GM's Screen tools", "connected" if d else ""),
-            ("Claude Code: GM's Screen tools", "connected" if code_connected() else "")]
+            ("Claude Code: GM's Screen tools", "connected" if code_connected() else ""),
+            ("Claude Code: gm-screen skill", "connected" if os.path.isfile(skill_dest()) else "")]
