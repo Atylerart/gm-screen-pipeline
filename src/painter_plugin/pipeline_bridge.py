@@ -10,6 +10,7 @@ with the shared gms_core package in python/modules.
   rewritten). Only when there is no .spp yet: new project from <Asset>_low.fbx (DirectX normals, per-fragment
   tangents, texture size from asset.json), high-poly bake matched by _low / _high names, saved as <Asset>.spp.
 - Each save exports T_<Set>_BC / _N / _ORM (+ _E) to <asset>/.local/Textures (Blender's preview reloads them).
+  A texture set with an Opacity channel exports it in the BaseColor alpha.
 - File menu: GM's Screen: Export Textures, Publish Textures (into the asset's Export folder and your Unreal; check
   Export in to share it).
 
@@ -238,9 +239,60 @@ def _setup_and_bake(job, save_as):
             baking.set_textures_to_bake(ts, None)  # all texture sets
         except Exception:
             pass
+        if ts.name() in (job.get("bake_opacity") or []):
+            _setup_opacity_bake(ts, params)
     _state["after_bake_save"] = save_as
     _info("Baking all texture sets")
     baking.bake_selected_textures_async()
+
+
+# Card ray settings for "Painter: bake Opacity map from High mesh" (Blender, per material): thin cards only pick up
+# their own high pieces. Painter's default distance is 0.01 (relative to the bounding box).
+OPACITY_RAY_DISTANCE = 0.02
+
+
+def _param_key(params, *names):
+    """A baking parameter by one of its names (spaces and case ignored), or None."""
+    want = {n.replace(" ", "").lower() for n in names}
+    for k in list(params.keys()):
+        if str(k).replace(" ", "").lower() in want:
+            return params[k]
+    return None
+
+
+def _setup_opacity_bake(ts, params):
+    """For a texture set Blender marked "bake Opacity map from High mesh": an Opacity channel (exported in the
+    BaseColor alpha), the Opacity baker on, backfaces ignored, short ray distances. Each step that fails is reported."""
+    name = ts.name()
+    try:
+        stack = ts.get_stack()
+        if not stack.has_channel(textureset.ChannelType.Opacity):
+            stack.add_channel(textureset.ChannelType.Opacity, textureset.ChannelFormat.L8)
+        _info(f"{name}: Opacity channel added")
+    except Exception as e:  # noqa: BLE001
+        _warn(f"{name}: could not add the Opacity channel ({e}); add it in Texture Set Settings")
+    try:
+        usage = getattr(baking, "MeshMapUsage", None) or textureset.MeshMapUsage
+        params.set_baker_enabled(usage.Opacity, True)
+        _info(f"{name}: Opacity baker on")
+    except Exception as e:  # noqa: BLE001
+        _warn(f"{name}: could not turn on the Opacity baker ({e}); tick Opacity in the Baking window")
+    common = params.common()
+    values, missing = {}, []
+    for names, value in ((("IgnoreBackface", "Ignore Backface"), True),
+                         (("MaxFrontal", "Max Frontal Distance", "MaxHeight"), OPACITY_RAY_DISTANCE),
+                         (("MaxRear", "Max Rear Distance", "MaxDepth"), OPACITY_RAY_DISTANCE)):
+        prop = _param_key(common, *names)
+        if prop is None:
+            missing.append(names[1])
+        else:
+            values[prop] = value
+    if values:
+        baking.BakingParameters.set(values)
+    if missing:
+        _warn(f"{name}: set {', '.join(missing)} in the Baking window (not found in this Painter version)")
+    _info(f"{name}: to see the cut-out in Painter's viewport, pick a shader with alpha test in Shader Settings "
+          f"(the Python API can't change a texture set's shader)")
 
 
 def _on_bake_ended(e):
@@ -263,16 +315,18 @@ def _save(save_as):
 
 
 # ---------------------------------------------------------------------------
-# Export (T_<Set>_BC / _N / _ORM / _E, UE5 convention, DirectX normals)
+# Export (T_<Set>_BC / _N / _ORM / _E, UE5 convention, DirectX normals; Opacity channel -> BaseColor alpha)
 # ---------------------------------------------------------------------------
 def _ch(dest, src_type, src_name, src_ch="L"):
     return {"destChannel": dest, "srcChannel": src_ch, "srcMapType": src_type, "srcMapName": src_name}
 
 
-def _preset(name, emissive):
+def _preset(name, emissive, opacity=False):
+    bc = [_ch(c, "documentMap", "basecolor", c) for c in "RGB"]
+    if opacity:                       # opacity travels in the BaseColor alpha (Unreal: Masked, Two Sided)
+        bc.append(_ch("A", "documentMap", "opacity", "L"))
     maps = [
-        {"fileName": "T_$textureSet_BC",
-         "channels": [_ch(c, "documentMap", "basecolor", c) for c in "RGB"]},
+        {"fileName": "T_$textureSet_BC", "channels": bc},
         {"fileName": "T_$textureSet_N",
          "channels": [_ch(c, "virtualMap", "Normal_DirectX", c) for c in "RGB"]},
         {"fileName": "T_$textureSet_ORM",
@@ -289,12 +343,19 @@ def _preset(name, emissive):
     return {"name": name, "maps": maps}
 
 
-def _has_emissive(ts):
+def _has_channel(ts, kind):
     try:
-        stack = ts.get_stack()
-        return stack.has_channel(textureset.ChannelType.Emissive)
+        return ts.get_stack().has_channel(getattr(textureset.ChannelType, kind))
     except Exception:
         return False
+
+
+def _preset_name(ts):
+    """UE5 + _E (emissive) + _A (opacity in BaseColor alpha), from the channels the texture set has."""
+    return "UE5" + ("_E" if _has_channel(ts, "Emissive") else "") + ("_A" if _has_channel(ts, "Opacity") else "")
+
+
+PRESETS = [_preset(n, "_E" in n, "_A" in n) for n in ("UE5", "UE5_E", "UE5_A", "UE5_E_A")]
 
 
 def export_textures(job=None):
@@ -307,13 +368,12 @@ def export_textures(job=None):
         return
     export_list = []
     for ts in textureset.all_texture_sets():
-        export_list.append({"rootPath": ts.name(),
-                            "exportPreset": "UE5_E" if _has_emissive(ts) else "UE5"})
+        export_list.append({"rootPath": ts.name(), "exportPreset": _preset_name(ts)})
     config = {
         "exportPath": job["export_dir"],
         "exportShaderParams": False,
         "defaultExportPreset": "UE5",
-        "exportPresets": [_preset("UE5", False), _preset("UE5_E", True)],
+        "exportPresets": PRESETS,
         "exportList": export_list,
         "exportParameters": [{"parameters": {"paddingAlgorithm": "infinite"}}],
     }

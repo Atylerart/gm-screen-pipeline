@@ -9,6 +9,7 @@ import bpy
 from .common import (COLL_BLOCKOUT, COLL_HIGH, COLL_LOW, COLL_COLLISION, COLL_REF, VIEW_TRANSFORMS, step_collection_name,
                      log, prefs)
 from .gms_core import model
+from .gms_core.util import image_has_alpha
 
 REF_IMAGE_EXT = model.IMAGE_EXT
 VIEW_TOKEN_RE = re.compile(r"(?:^|[_\-\s.])(front|back|left|right|side|top|bottom)(?=$|[_\-\s.])", re.IGNORECASE)
@@ -353,6 +354,9 @@ def _image(path, colorspace):
     return img
 
 
+OPACITY_CLIP = 0.33       # as Unreal's masked instances (ue_import.MASK_CLIP)
+
+
 def build_ue_material(mat_name, maps, use_ao=False):
     """Principled BSDF wired like UE5: BC sRGB, ORM split (R AO, G rough, B metal), DirectX normal -> OpenGL."""
     mat = ensure_material(mat_name)
@@ -374,6 +378,14 @@ def build_ue_material(mat_name, maps, use_ao=False):
         bc.image = _image(maps["BC"], "sRGB")
         bc.location = (x, 300)
         L.new(bc.outputs["Color"], bsdf.inputs["Base Color"])
+        if image_has_alpha(maps["BC"]):          # opacity in the BaseColor alpha: cut out at Unreal's clip value
+            clip = N.new("ShaderNodeMath")
+            clip.operation = "GREATER_THAN"
+            clip.inputs[1].default_value = OPACITY_CLIP
+            clip.label = f"Opacity clip ({OPACITY_CLIP})"
+            clip.location = (x + 300, 450)
+            L.new(bc.outputs["Alpha"], clip.inputs[0])
+            L.new(clip.outputs["Value"], bsdf.inputs["Alpha"])
 
     if "ORM" in maps:
         orm = N.new("ShaderNodeTexImage")

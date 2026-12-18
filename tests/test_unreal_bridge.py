@@ -410,3 +410,153 @@ def test_redirectors_fixed_without_redirector_class(tmp_path, monkeypatch):
     res = content.fixup_redirectors({"folders": ["/Game/Old"]})
     assert res["fixed"] == 1 and res["left"] == 0 and res["errors"] == []
     assert saved == [user]
+
+
+def test_material_instances_masked_and_hand_set_parent(monkeypatch):
+    """A set whose BaseColor carries opacity gets a Masked, Two Sided instance of the master; a solid set stays
+    opaque; an instance someone re-parented by hand keeps that parent on republish (only its texture parameters are
+    set), and the publish log says so."""
+    ue = mock.MagicMock()
+
+    class Named:
+        def __init__(self, path):
+            self.path = path
+
+        def get_name(self):
+            return self.path.rsplit("/", 1)[-1]
+
+        def get_path_name(self):
+            return self.path + "." + self.get_name()
+
+    class Overrides:
+        def __init__(self):
+            self.props = {}
+
+        def set_editor_property(self, k, v):
+            self.props[k] = v
+
+    class MIC(Named):
+        def __init__(self, path):
+            super().__init__(path)
+            self.props = {"parent": None, "base_property_overrides": Overrides()}
+            self.textures = {}
+
+        def get_editor_property(self, k):
+            return self.props[k]
+
+        def set_editor_property(self, k, v):
+            self.props[k] = v
+
+    master = Named("/Game/TEST/Materials/M_Master_Standard")
+    foliage = Named("/Game/TEST/Materials/M_Master_Foliage")
+    dest = "/Game/TEST/Props/Prop/TestPalm"
+    assets, tags = {}, {}
+    eal, mel = ue.EditorAssetLibrary, ue.MaterialEditingLibrary
+    eal.does_asset_exist.side_effect = lambda p: p in assets
+    eal.load_asset.side_effect = lambda p: assets.get(p)
+    eal.set_metadata_tag.side_effect = lambda a, k, v: tags.setdefault(a.path, {}).__setitem__(k, v)
+    eal.get_metadata_tag.side_effect = lambda a, k: tags.get(a.path, {}).get(k, "")
+
+    def create(name, folder, *_a):
+        assets[f"{folder}/{name}"] = MIC(f"{folder}/{name}")
+        return assets[f"{folder}/{name}"]
+    ue.AssetToolsHelpers.get_asset_tools.return_value.create_asset.side_effect = create
+    mel.set_material_instance_parent.side_effect = lambda mi, p: mi.props.__setitem__("parent", p)
+    mel.set_material_instance_texture_parameter_value.side_effect = lambda mi, n, t: mi.textures.__setitem__(n, t)
+    mel.get_material_instance_texture_parameter_value.side_effect = lambda mi, n: mi.textures.get(n)
+    mel.get_texture_parameter_names.side_effect = lambda m: ["BaseColor", "Normal", "Opacity"]
+    params = '{"master_material": "%s", "masked": ["TestPalm_Leaves"]}' % master.path
+    ns = _import_ns(monkeypatch, ue, params)
+    ns["master_material"] = lambda: master
+    tex = {s: {m: Named(f"{dest}/T_{s}_{m}") for m in ("BC", "N", "ORM")} for s in ("TestPalm_Bark", "TestPalm_Leaves")}
+    ns["material_instances"](dest, tex)
+    bark, leaves = assets[f"{dest}/MI_TestPalm_Bark"], assets[f"{dest}/MI_TestPalm_Leaves"]
+    assert bark.props["parent"] is master and leaves.props["parent"] is master
+    ov = leaves.props["base_property_overrides"].props
+    assert ov["override_blend_mode"] and ov["blend_mode"] == ue.BlendMode.BLEND_MASKED and ov["two_sided"]
+    assert ov["opacity_mask_clip_value"] == 0.33
+    assert bark.props["base_property_overrides"].props == {}                       # solid: untouched
+    assert tags[leaves.path]["gms.masked"] == "1" and tags[bark.path]["gms.masked"] == "0"
+
+    leaves.props["parent"] = foliage                                               # re-parented by hand in Unreal
+    leaves.textures.clear()
+    ns["LOG"].clear()
+    ns["material_instances"](dest, tex)
+    assert leaves.props["parent"] is foliage
+    assert set(leaves.textures) == {"BaseColor", "Normal"}                         # no ORM parameter on that parent
+    assert any("kept your parent M_Master_Foliage" in m and "ORM" in m for m in ns["LOG"]), ns["LOG"]
+    assert bark.props["parent"] is master
+
+
+def test_master_gets_opacity_mask(monkeypatch):
+    """The master wires BaseColor alpha to Opacity Mask; a master without it counts as needing repair."""
+    ue = mock.MagicMock()
+    ns = _import_ns(monkeypatch, ue, '{"master_material": "/Game/TEST/Materials/M_Master_Standard"}')
+    mel = ue.MaterialEditingLibrary
+    ns["_build_master"](mock.MagicMock(), {m: mock.MagicMock() for m in ("BC", "N", "ORM", "E")})
+    assert any(c.args[1:] == ("A", ue.MaterialProperty.MP_OPACITY_MASK)
+               for c in mel.connect_material_property.call_args_list)
+    mel.get_material_default_texture_parameter_value.return_value.get_path_name.return_value = \
+        "/Game/TEST/Materials/Defaults/T_Default_BC.T_Default_BC"
+    mel.get_material_property_input_node.return_value = None
+    assert ns["_master_problems"](mock.MagicMock()) == ["Opacity Mask is not connected to BaseColor alpha"]
+
+
+def test_painter_opacity_bake_and_export(monkeypatch):
+    """Only texture sets Blender marked get the Opacity channel, the Opacity baker and the card ray settings; any set
+    with an Opacity channel exports it in the BaseColor alpha."""
+    for m in ("substance_painter", "substance_painter.event", "substance_painter.project", "substance_painter.ui",
+              "substance_painter.export", "substance_painter.textureset", "substance_painter.resource",
+              "substance_painter.logging", "substance_painter.baking"):
+        monkeypatch.setitem(sys.modules, m, mock.MagicMock())
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "src", "painter_plugin"))
+    monkeypatch.delitem(sys.modules, "pipeline_bridge", raising=False)
+    mod = importlib.import_module("pipeline_bridge")
+    tset, baking = mod.textureset, mod.baking
+
+    class Stack:
+        def __init__(self, chans):
+            self.chans = set(chans)
+
+        def has_channel(self, c):
+            return c in self.chans
+
+        def add_channel(self, c, fmt):
+            self.chans.add(c)
+
+    class TS:
+        def __init__(self, name, chans=()):
+            self.n, self.stack = name, Stack(chans)
+
+        def name(self):
+            return self.n
+
+        def get_stack(self):
+            return self.stack
+
+    bark, leaves = TS("TestPalm_Bark"), TS("TestPalm_Leaves")
+    tset.all_texture_sets.return_value = [bark, leaves]
+    per_set = {}
+
+    def from_name(n):
+        p = mock.MagicMock()
+        p.common.return_value = {"OutputSize": "o", "HipolyMesh": "h", "FilterMethod": mock.MagicMock(),
+                                 "IgnoreBackface": "ib", "MaxFrontal": "mf", "MaxRear": "mr"}
+        per_set[n] = p
+        return p
+    baking.BakingParameters.from_texture_set_name.side_effect = from_name
+    sets = []
+    baking.BakingParameters.set.side_effect = lambda v: sets.append(v)
+    monkeypatch.setattr(mod.os.path, "isfile", lambda p: True)
+    mod._setup_and_bake({"high": "/x/TestPalm_high.fbx", "texture_size": 2048, "bake_opacity": ["TestPalm_Leaves"]},
+                        save_as=None)
+    assert tset.ChannelType.Opacity in leaves.stack.chans and tset.ChannelType.Opacity not in bark.stack.chans
+    per_set["TestPalm_Leaves"].set_baker_enabled.assert_called_once_with(baking.MeshMapUsage.Opacity, True)
+    assert not per_set["TestPalm_Bark"].set_baker_enabled.called
+    assert {"ib": True, "mf": 0.02, "mr": 0.02} in sets
+
+    assert mod._preset_name(leaves) == "UE5_A" and mod._preset_name(bark) == "UE5"
+    bc = {p["name"]: p["maps"][0] for p in mod.PRESETS}
+    assert [c["destChannel"] for c in bc["UE5_A"]["channels"]] == ["R", "G", "B", "A"]
+    assert bc["UE5_A"]["channels"][3]["srcMapName"] == "opacity"
+    assert [c["destChannel"] for c in bc["UE5"]["channels"]] == ["R", "G", "B"]

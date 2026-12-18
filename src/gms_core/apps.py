@@ -396,6 +396,7 @@ def write_painter_job(root, asset_dir, mode, low="", high=""):
                 "texture_size": int(data.get("texture_size", 2048)), "normal_format": "DirectX", "sent": now_iso()})
     job["low"] = low or job.get("low") or os.path.join(model.bake_dir(asset_dir), f"{name}_low.fbx")
     job["high"] = high or job.get("high") or ""
+    job["bake_opacity"] = list(data.get("bake_opacity") or [])     # texture sets that bake Opacity from the High mesh
     write_json(path, job)
     return path
 

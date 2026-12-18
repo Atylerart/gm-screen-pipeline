@@ -9,6 +9,11 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Added
+- **Opacity cards (foliage, fences, hair...)**: Blender's Texturing panel has a per-material tick box, "Painter: bake
+  Opacity map from High mesh". When Painter creates the project, that texture set gets an Opacity channel, the Opacity
+  baker and card ray settings (backfaces ignored, distance 0.02). Any set with an Opacity channel exports it in the
+  BaseColor alpha; Blender's preview and Unreal cut it out (clip 0.33): the master material wires BaseColor alpha to
+  Opacity Mask and those instances turn Masked + Two Sided. Republish keeps a material instance's hand-set parent.
 - **GM's Screen for Claude** (MCP server, `src/gmscreen/mcp/`): Claude Desktop and Claude Code can work in GM's Screen
   projects from any chat: read projects, assets, environments, tasks, notes, activity and Dev Tracker issues; set
   task status, assign, edit fields, add notes; create assets and environments; open tasks in Blender / Painter /

@@ -494,6 +494,8 @@ def on_save_post(*_args):
         if d:
             try:
                 save_slot_map(d, bpy.context.scene)
+                from .painter import COLL_LOW, meshes_in, record_bake_opacity
+                record_bake_opacity(d, meshes_in(tree_collection(bpy.context.scene, COLL_LOW)))
             except Exception as e:  # noqa: BLE001
                 log(f"Could not record the Texturing file's materials: {e}")
 

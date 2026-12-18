@@ -135,6 +135,15 @@ def draw_asset(layout, context, asset_dir, data, task):
         b.label(text="Texturing", icon="MATERIAL")
         b.label(text="The model is linked (read-only): set materials here.", icon="INFO")
         b.operator("gameart.open_in_painter", icon="BRUSH_DATA")
+        from .painter import low_materials
+        mats = low_materials(scene)
+        if mats:
+            col = b.column(align=True)
+            for m in mats:
+                col.label(text=m.name, icon="MATERIAL")
+                row = col.row()
+                row.enabled = m.library is None
+                row.prop(m, "gms_bake_opacity_ui")
         b.operator("gameart.build_material", icon="NODE_MATERIAL")
         b.prop(scene, "gas_live_textures_ui")
         b.prop(scene, "gas_use_ao_ui")

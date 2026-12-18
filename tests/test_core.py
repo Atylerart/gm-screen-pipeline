@@ -515,3 +515,17 @@ def test_start_editor_opens_the_env_level_when_it_exists(proj, monkeypatch):
     assert unreal.editor_ready("/x/TEST/TEST.uproject") is False
     monkeypatch.setattr(unreal, "run_in_editor", lambda *a, **k: (True, ["GMS_READY\n"]))
     assert unreal.editor_ready("/x/TEST/TEST.uproject") is True
+
+
+def test_image_has_alpha(tmp_path):
+    """PNG / TGA headers say whether BaseColor carries opacity (Unreal then makes the instance Masked)."""
+    import struct
+    from gms_core.util import image_has_alpha
+    for kind, want in ((2, False), (6, True), (4, True)):
+        f = tmp_path / f"c{kind}.png"
+        f.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">IIBBBBB", 4, 4, 8, kind, 0, 0, 0))
+        assert image_has_alpha(str(f)) is want
+    t = tmp_path / "a.tga"
+    t.write_bytes(bytes(17) + bytes([8]) + bytes(10))
+    assert image_has_alpha(str(t))
+    assert not image_has_alpha(str(tmp_path / "missing.png"))

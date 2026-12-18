@@ -18,7 +18,8 @@ import tempfile
 import time
 
 from . import model, project, ue_paths
-from .util import IS_MAC, IS_WIN, app_binary, detached_kwargs, no_window_flags, norm, now_iso, process_running, rel
+from .util import (IS_MAC, IS_WIN, app_binary, detached_kwargs, image_has_alpha, no_window_flags, norm, now_iso,
+                   process_running, rel)
 
 RESULT_TAG = "GMS_UE_RESULT "
 
@@ -239,11 +240,13 @@ def import_params(root, asset_dir, mesh="", textures=None, anims=None):
     """What ue_import.py needs to import into an asset's Unreal folder (reimports keep the same paths)."""
     data = model.entity_data(asset_dir)
     ue = data.get("ue") or {}
-    return {"asset": model.entity_name(asset_dir, data), "engine_name": ue_paths.asset_engine_name(data),
+    textures = textures or {}
+    return {"masked": sorted(s for s, maps in textures.items() if maps.get("BC") and image_has_alpha(maps["BC"])),
+            "asset": model.entity_name(asset_dir, data), "engine_name": ue_paths.asset_engine_name(data),
             "mesh_type": data.get("mesh_type", "static"), "dest": ue_paths.asset_ue_dir(root, asset_dir, data),
             "master_material": ue_paths.master_material(root), "asset_tag": rel(asset_dir, root),
             "project": project.name(root), "skeleton": ue.get("skeleton", ""), "anim_dest": ue.get("anim_dir", ""),
-            "anim_names": ue.get("anims", {}), "mesh": mesh or "", "textures": textures or {}, "anims": anims or []}
+            "anim_names": ue.get("anims", {}), "mesh": mesh or "", "textures": textures, "anims": anims or []}
 
 
 def import_asset(root, asset_dir, params, offline=False, log=print):

@@ -196,9 +196,14 @@ def default_textures():
     return out
 
 
+MASK_CLIP = 0.33        # opacity below this is cut away on masked instances
+
+
 def _build_master(mat, defaults):
     """The master's graph: one texture parameter per map (sampler type matching its texture), ORM split, emissive
-    times EmissiveStrength. Any old graph is replaced; instances keep the same parameter names."""
+    times EmissiveStrength, BaseColor alpha on Opacity Mask. The master itself is opaque (the mask is ignored);
+    an instance whose BaseColor carries opacity switches itself to Masked + Two Sided. Any old graph is replaced;
+    instances keep the same parameter names."""
     try:
         mel.delete_all_material_expressions(mat)
     except Exception:  # noqa: BLE001
@@ -213,6 +218,7 @@ def _build_master(mat, defaults):
         nodes[m] = n
         y += 260
     mel.connect_material_property(nodes["BC"], "RGB", unreal.MaterialProperty.MP_BASE_COLOR)
+    mel.connect_material_property(nodes["BC"], "A", unreal.MaterialProperty.MP_OPACITY_MASK)
     mel.connect_material_property(nodes["N"], "RGB", unreal.MaterialProperty.MP_NORMAL)
     mel.connect_material_property(nodes["ORM"], "R", unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
     mel.connect_material_property(nodes["ORM"], "G", unreal.MaterialProperty.MP_ROUGHNESS)
@@ -243,6 +249,11 @@ def _master_problems(mat):
         path = tex.get_path_name()
         if not path.startswith(folder) and not path.startswith("/Engine/"):
             out.append(f"{PARAM[m]} uses {path.split('.')[0]} as its default")
+    try:
+        if mel.get_material_property_input_node(mat, unreal.MaterialProperty.MP_OPACITY_MASK) is None:
+            out.append("Opacity Mask is not connected to BaseColor alpha")
+    except Exception:  # noqa: BLE001  (engine without this call: not checked)
+        pass
     return out
 
 
@@ -376,15 +387,67 @@ def master_material():
     return mat
 
 
+def _own_parent(mi, master):
+    """The parent someone set by hand (anything other than the pipeline master), or None."""
+    try:
+        parent = mi.get_editor_property("parent")
+    except Exception:  # noqa: BLE001
+        return None
+    if parent is None or parent == master:
+        return None
+    try:
+        if parent.get_path_name().split(".")[0] == P["master_material"]:
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    return parent
+
+
+def _texture_params(mat):
+    """Texture parameter names a material has, or None when they can't be read."""
+    try:
+        return {str(n) for n in mel.get_texture_parameter_names(mat)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def set_masked(mi, mi_path, on):
+    """Masked + Two Sided (clip MASK_CLIP) on an instance of the master whose BaseColor carries opacity; turned off
+    again only where the pipeline turned it on."""
+    try:
+        was = eal.get_metadata_tag(eal.load_asset(mi_path) or mi, "gms.masked") == "1"
+    except Exception:  # noqa: BLE001
+        was = False
+    if not on and not was:
+        return
+    ov = mi.get_editor_property("base_property_overrides")
+    ov.set_editor_property("override_blend_mode", on)
+    ov.set_editor_property("blend_mode", unreal.BlendMode.BLEND_MASKED if on else unreal.BlendMode.BLEND_OPAQUE)
+    ov.set_editor_property("override_two_sided", on)
+    ov.set_editor_property("two_sided", on)
+    ov.set_editor_property("override_opacity_mask_clip_value", on)
+    ov.set_editor_property("opacity_mask_clip_value", MASK_CLIP)
+    mi.set_editor_property("base_property_overrides", ov)
+    log(f"{mi_path.rsplit('/', 1)[-1]}: " + ("Masked, Two Sided (opacity from BaseColor alpha)" if on
+                                             else "Opaque again (BaseColor has no alpha now)"))
+
+
 def _check_instance(mi, master, maps, name):
     """The instance has the master as parent and each map on its parameter; fixed where it isn't, reported where
-    that doesn't hold."""
+    that doesn't hold. A parent set by hand is kept: only the texture parameters it has are set."""
+    own = _own_parent(mi, master)
     try:
-        if mi.get_editor_property("parent") != master:
+        if own is None and mi.get_editor_property("parent") != master:
             mel.set_material_instance_parent(mi, master)
             log(f"{name}: parent set to {master.get_name()}")
     except Exception as e:  # noqa: BLE001
         WARN.append(f"{name}: parent not checked ({e})")
+    if own is not None:
+        have = _texture_params(own)
+        skipped = sorted(PARAM[m] for m in maps if have is not None and PARAM[m] not in have)
+        maps = {m: t for m, t in maps.items() if have is None or PARAM[m] in have}
+        log(f"{name}: kept your parent {own.get_name()}"
+            + (f" (it has no {', '.join(skipped)} parameter, so that texture is not set)" if skipped else ""))
     wrong = []
     for m, tex in maps.items():
         try:
@@ -422,13 +485,19 @@ def material_instances(dest, textures):
                                     unreal.MaterialInstanceConstantFactoryNew())
             mel.set_material_instance_parent(mi, master)
             new = True
-        for m, tex in maps.items():
-            mel.set_material_instance_texture_parameter_value(mi, PARAM[m], tex)
-        if new or "E" in maps:
-            mel.set_material_instance_scalar_parameter_value(mi, "EmissiveStrength", 1.0 if "E" in maps else 0.0)
+        own = None if new else _own_parent(mi, master)
+        if own is None:
+            for m, tex in maps.items():
+                mel.set_material_instance_texture_parameter_value(mi, PARAM[m], tex)
+            if new or "E" in maps:
+                mel.set_material_instance_scalar_parameter_value(mi, "EmissiveStrength",
+                                                                 1.0 if "E" in maps else 0.0)
+        masked = set_name in P.get("masked", [])
+        if own is None:
+            set_masked(mi, mi_path, masked)
         _check_instance(mi, master, maps, f"MI_{set_name}")
         eal.save_asset(mi_path)
-        tag(mi_path, {"gms.texture_set": set_name})
+        tag(mi_path, {"gms.texture_set": set_name, "gms.masked": "1" if masked and own is None else "0"})
         out[set_name] = mi
         log(f"Material instance MI_{set_name}")
     return out

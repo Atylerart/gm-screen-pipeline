@@ -120,6 +120,20 @@ def update_json(path, fn, stamp=True):
 # ---------------------------------------------------------------------------
 # Paths
 # ---------------------------------------------------------------------------
+def image_has_alpha(path):
+    """True when a PNG or TGA file stores an alpha channel (read from its header; other formats: False)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(32)
+    except OSError:
+        return False
+    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) > 25:
+        return head[25] in (4, 6)                     # grey+alpha, RGBA
+    if path.lower().endswith(".tga") and len(head) > 17:
+        return (head[17] & 0x0F) > 0                  # alpha bits per pixel
+    return False
+
+
 def rel(path, start):
     """Relative path with forward slashes (as stored in json)."""
     return os.path.relpath(path, start).replace("\\", "/")

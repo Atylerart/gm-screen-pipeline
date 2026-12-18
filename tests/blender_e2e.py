@@ -238,6 +238,60 @@ assert any(n.bl_idname == "ShaderNodeTexImage" and n.image and "T_Crate_BC" in n
            for n in crate_mat.node_tree.nodes), "a leftover set must not replace the asset's own"
 assert tob[0].material_slots[0].material == crate_mat
 
+# 3c. a tree: bark and leaves are separate materials (one texture set each); only the leaves bake Opacity
+def raw_png(path, alpha):
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        c = kind + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
+    px = bytes([90, 120, 60] + ([128] if alpha else []))
+    raw = zlib.compress((b"\0" + px * 4) * 4)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 6 if alpha else 2, 0, 0, 0))
+                + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
+
+
+palm = model.create_asset(root, "TestPalm", "Prop", "STATIC", user="me")
+bpy.ops.wm.read_homefile(use_empty=True)
+jobs.build_asset_scene({"asset_dir": palm, "out_file": model.asset_file(palm), "approx_height": 4.0})
+trunk = add_cube("TestPalm_Trunk_low", common.COLL_LOW)
+frond = add_cube("TestPalm_Frond_low", common.COLL_LOW, size=1.0)
+trunk.data.materials.append(scene.ensure_material("M_TestPalm_Bark"))
+frond.data.materials.append(scene.ensure_material("M_TestPalm_Leaves"))
+bpy.ops.wm.save_mainfile()
+assert bpy.ops.gameart.task_file(task="TEX") == {"FINISHED"}
+common.forget_current()
+from game_art_setup import painter  # noqa: E402
+from game_art_setup.gms_core import apps, unreal  # noqa: E402
+tex_mats = painter.low_materials(bpy.context.scene)
+assert sorted(m.name for m in tex_mats) == ["M_TestPalm_Bark", "M_TestPalm_Leaves"], tex_mats
+assert all(m.library is None for m in tex_mats)                        # this file's own: the box can be ticked
+assert "bake_opacity" not in model.entity_data(palm)
+next(m for m in tex_mats if m.name == "M_TestPalm_Leaves").gms_bake_opacity_ui = True
+bpy.ops.wm.save_mainfile()
+assert model.entity_data(palm)["bake_opacity"] == ["TestPalm_Leaves"], model.entity_data(palm)
+assert model.read_json(apps.write_painter_job(root, palm, "bake"))["bake_opacity"] == ["TestPalm_Leaves"]
+exp = model.tex_export_dir(palm)
+os.makedirs(exp, exist_ok=True)
+for st, alpha in (("TestPalm_Bark", False), ("TestPalm_Leaves", True)):    # Painter: opacity in the BC alpha
+    raw_png(os.path.join(exp, f"T_{st}_BC.png"), alpha)
+    for mp in ("N", "ORM"):
+        raw_png(os.path.join(exp, f"T_{st}_{mp}.png"), False)
+assert sorted(scene.build_materials_for_asset(palm)) == ["M_TestPalm_Bark", "M_TestPalm_Leaves"]
+
+
+def clipped(name):
+    mat = next(m for m in bpy.data.materials if m.name == name and m.library is None)
+    bsdf = next(n for n in mat.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+    return any(lk.from_node.bl_idname == "ShaderNodeMath" for lk in bsdf.inputs["Alpha"].links)
+
+
+assert clipped("M_TestPalm_Leaves") and not clipped("M_TestPalm_Bark")
+ip = unreal.import_params(root, palm, textures=model.texture_sets(palm))
+assert ip["masked"] == ["TestPalm_Leaves"] and sorted(ip["textures"]) == ["TestPalm_Bark", "TestPalm_Leaves"], ip
+
 # 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_
 hero = model.create_asset(root, "Hero", "Character", "SKELETAL", user="me")
 hero_mdl = model.asset_file(hero)

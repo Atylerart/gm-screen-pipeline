@@ -6,7 +6,7 @@ import bpy
 from bpy.props import EnumProperty
 
 from .common import (ADDON_DIR, COLL_HIGH, COLL_LOW, HIGH_SUFFIX, LOW_SUFFIX, VIEW_TRANSFORMS, current_asset,
-                     current_task, log, project_root, redraw, set_task)
+                     current_task, log, project_root, redraw, set_task, update_entity)
 from .gms_core import apps, layout, model
 from .scene import build_materials_for_asset, ensure_material, set_view_transform
 
@@ -126,6 +126,7 @@ def open_in_painter(context, report):
     if high_meshes:
         high_fbx = os.path.join(bake_dir, f"{name}_high.fbx")
         export_bake_fbx(high_meshes, high_fbx, triangulate=False, suffix=HIGH_SUFFIX)
+    record_bake_opacity(asset_dir, low_meshes)
     job = apps.write_painter_job(project_root(), asset_dir, "bake", low_fbx, high_fbx)
     set_task(asset_dir, "TEX", "wip")
     context.scene["gas_live_textures"] = True
@@ -140,6 +141,45 @@ def open_in_painter(context, report):
     msg = f"{name}: low{' and high' if high_fbx else ''} exported, {how}"
     report({"WARNING"} if notes else {"INFO"}, msg + (". " + "; ".join(notes) if notes else ""))
     return True
+
+
+BAKE_OPACITY_LABEL = "Painter: bake Opacity map from High mesh"
+BAKE_OPACITY_TIP = ("When Painter creates this asset's project: add an Opacity channel to this material's texture "
+                    "set, turn on the Opacity baker, and bake it from the High mesh with backfaces ignored and a short "
+                    "ray distance (0.02), so thin cards only pick up their own high pieces. Painter exports the "
+                    "opacity in the BaseColor alpha; Unreal then makes the material Masked and Two Sided. "
+                    "An existing Painter project is not changed")
+
+
+def asset_materials(meshes):
+    """The materials on these meshes, in slot order, each once."""
+    out = []
+    for ob in meshes:
+        for s in ob.material_slots:
+            if s.material is not None and s.material not in out:
+                out.append(s.material)
+    return out
+
+
+def low_materials(scene):
+    """The materials on the Low meshes (one texture set each in Painter)."""
+    from .texturing import tree_collection
+    return asset_materials(meshes_in(tree_collection(scene, COLL_LOW)))
+
+
+def record_bake_opacity(asset_dir, meshes):
+    """asset.json "bake_opacity": the texture sets (materials without M_) ticked for an Opacity bake."""
+    sets = sorted(model.material_base(m.name) for m in asset_materials(meshes) if m.get("gms_bake_opacity"))
+    if sorted(model.entity_data(asset_dir).get("bake_opacity") or []) == sets:
+        return sets
+
+    def fn(d):
+        if sets:
+            d["bake_opacity"] = sets
+        else:
+            d.pop("bake_opacity", None)
+    update_entity(asset_dir, fn)
+    return sets
 
 
 class GAS_OT_open_in_painter(bpy.types.Operator):
@@ -242,6 +282,10 @@ def _live_textures():
 
 
 def register_props():
+    bpy.types.Material.gms_bake_opacity_ui = bpy.props.BoolProperty(
+        name=BAKE_OPACITY_LABEL, description=BAKE_OPACITY_TIP,
+        get=lambda m: bool(m.get("gms_bake_opacity", False)),
+        set=lambda m, v: m.__setitem__("gms_bake_opacity", v))
     bpy.types.Scene.gas_live_textures_ui = bpy.props.BoolProperty(
         name="Live Textures", description="Reload textures in Blender each time Painter exports them",
         get=lambda s: bool(s.get("gas_live_textures", False)),
@@ -266,3 +310,5 @@ def unregister():
     for name in ("gas_live_textures_ui", "gas_use_ao_ui"):
         if hasattr(bpy.types.Scene, name):
             delattr(bpy.types.Scene, name)
+    if hasattr(bpy.types.Material, "gms_bake_opacity_ui"):
+        del bpy.types.Material.gms_bake_opacity_ui
