@@ -9,6 +9,9 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Fixed
+- Open in Painter on an asset with no Painter project but with textures already in its export folder (e.g. baked in
+  Blender) made a new project whose first export wrote over those textures. They are now moved, unchanged, into
+  `Kept_<date_time>/` first, and Painter says where.
 - Task pictures (thumbnails): a file with only the scale reference no longer gets a flat, empty picture (any older
   picture of that task is removed, so the category placeholder shows). Every Publish makes the task's picture again
   (also when Blender runs in the background); empty pictures are never shown and are made again.

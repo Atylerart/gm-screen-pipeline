@@ -560,3 +560,32 @@ def test_painter_opacity_bake_and_export(monkeypatch):
     assert [c["destChannel"] for c in bc["UE5_A"]["channels"]] == ["R", "G", "B", "A"]
     assert bc["UE5_A"]["channels"][3]["srcMapName"] == "opacity"
     assert [c["destChannel"] for c in bc["UE5"]["channels"]] == ["R", "G", "B"]
+
+
+def test_new_painter_project_never_overwrites_textures(monkeypatch, tmp_path):
+    """Open in Painter with no .spp but textures already there (baked some other way): before the new project is
+    made, those textures move unchanged into Kept_<date_time>/, so its first export can't replace them. An existing
+    .spp is only ever opened."""
+    for m in ("substance_painter", "substance_painter.event", "substance_painter.project", "substance_painter.ui",
+              "substance_painter.export", "substance_painter.textureset", "substance_painter.resource",
+              "substance_painter.logging", "substance_painter.baking"):
+        monkeypatch.setitem(sys.modules, m, mock.MagicMock())
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "src", "painter_plugin"))
+    monkeypatch.delitem(sys.modules, "pipeline_bridge", raising=False)
+    mod = importlib.import_module("pipeline_bridge")
+    monkeypatch.setattr(mod, "_message", lambda text: None)
+    tex = tmp_path / ".local" / "Textures"
+    tex.mkdir(parents=True)
+    for m in ("BC", "N", "ORM"):
+        (tex / f"T_Pell_{m}.png").write_bytes(b"baked in blender " + m.encode())
+    job = tmp_path / "painter_job.json"
+    job.write_text(json.dumps({"spp": str(tmp_path / "Pell.spp"), "mode": "bake", "low": str(tmp_path / "Pell_low.fbx"),
+                               "export_dir": str(tex)}))
+    mod.project.is_open.return_value = False
+    assert mod.run_job(str(job)) == "creating"
+    kept = [d for d in tex.iterdir() if d.is_dir() and d.name.startswith("Kept_")]
+    assert len(kept) == 1 and sorted(f.name for f in kept[0].iterdir()) == ["T_Pell_BC.png", "T_Pell_N.png",
+                                                                             "T_Pell_ORM.png"]
+    assert (kept[0] / "T_Pell_BC.png").read_bytes() == b"baked in blender BC"
+    assert not list(tex.glob("T_*"))
+    assert mod.project.create.called

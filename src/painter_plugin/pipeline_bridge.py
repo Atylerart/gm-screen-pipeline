@@ -162,9 +162,38 @@ def run_job(job_path):
         export_path=job["export_dir"],
         import_cameras=False,
     )
+    kept = keep_existing_textures(job["export_dir"])
+    if kept:
+        _message(f"This asset already had textures that no Painter project made ({', '.join(kept['files'][:4])}"
+                 f"{'…' if len(kept['files']) > 4 else ''}).\n\nThey were moved, unchanged, to\n{kept['folder']}\n"
+                 f"so the new Painter project's exports can't replace them.")
     _state["step"] = "created"
     project.create(mesh_file_path=job["low"], settings=settings)
     return "creating"
+
+
+def keep_existing_textures(export_dir):
+    """Before a NEW Painter project exports for the first time: textures already in its export folder (made some
+    other way, e.g. baked in Blender) are moved into <export folder>/Kept_<date_time>/, never written over.
+    Returns {"folder", "files"} or None when there were none."""
+    try:
+        names = sorted(f for f in os.listdir(export_dir)
+                       if f.lower().startswith("t_") and os.path.isfile(os.path.join(export_dir, f)))
+    except OSError:
+        return None
+    if not names:
+        return None
+    folder = os.path.join(export_dir, f"Kept_{datetime.now():%Y%m%d_%H%M%S}")
+    os.makedirs(folder, exist_ok=True)
+    moved = []
+    for f in names:
+        try:
+            os.replace(os.path.join(export_dir, f), os.path.join(folder, f))
+            moved.append(f)
+        except OSError as e:
+            _warn(f"Could not keep {f}: {e}")
+    _info(f"Kept {len(moved)} existing texture(s) in {folder}")
+    return {"folder": folder, "files": moved}
 
 
 def _open_only(spp):
