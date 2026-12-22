@@ -826,10 +826,12 @@ class Toolbox:
                     res = {"ok": False, "message": str(ex)}
                 ok_all = ok_all and bool(res.get("ok"))
                 results.append({"item": key, "task": k, "ok": bool(res.get("ok")), "message": res.get("message"),
-                                "unreal": res.get("unreal", ""), "warnings": res.get("warnings") or [],
+                                "unreal": res.get("unreal", ""), "unreal_ok": res.get("unreal_ok"),
+                                "warnings": res.get("warnings") or [],
                                 "errors": res.get("errors") or []})
+            unreal_failed = sum(1 for r in results if r["ok"] and r["unreal_ok"] is False)
             return {"ok": ok_all, "published": sum(r["ok"] for r in results), "of": len(results),
-                    "results": results}
+                    "unreal_failed": unreal_failed, "results": results}
         title = (f"Publishing {todo[0][1]} {todo[0][4]}" if len(todo) == 1 else f"Publishing {len(todo)} files")
         return self._job(title, work)
 

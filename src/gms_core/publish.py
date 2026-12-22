@@ -504,6 +504,7 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
     if update_ue:
         ue = update_unreal(root, asset_dir, part, log=log)
         result["unreal"] = ue.get("message", "")
+        result["unreal_ok"] = bool(ue.get("ok"))
         result["warnings"] += ue.get("warnings") or []
         if part == "mesh" and library:
             update_library(root, asset_dir, log)
@@ -598,6 +599,7 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
     if update_ue and out["ok"]:      # one import: the mesh with every texture set (import_params "mesh")
         ue = update_unreal(root, entity_dir, "mesh", log=log)
         out["unreal"] = ue.get("message", "")
+        out["unreal_ok"] = bool(ue.get("ok"))
         out["warnings"] = list(out.get("warnings") or []) + (ue.get("warnings") or [])
         if library and "mesh" in parts:
             update_library(root, entity_dir, log)
