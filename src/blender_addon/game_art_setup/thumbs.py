@@ -49,9 +49,9 @@ def _helper(ob):
     return bool(src.get("gas_scale_ref")) or ob.display_type in ("WIRE", "BOUNDS") or src.hide_render
 
 
-def _bounds(view_layer, skip_helpers=True):
-    """(center, radius) of the visible meshes of the scene (scale reference and wireframe guides left out, unless
-    they are all there is), or None."""
+def _bounds(view_layer):
+    """(center, radius) of the visible meshes of the scene, scale reference and wireframe guides left out, or None
+    (a new file with only the scale reference has nothing to picture yet)."""
     lo, hi = Vector((1e18, 1e18, 1e18)), Vector((-1e18, -1e18, -1e18))
     found = False
     dg = view_layer.depsgraph
@@ -67,7 +67,7 @@ def _bounds(view_layer, skip_helpers=True):
                 continue
         except (ReferenceError, TypeError, RuntimeError):
             pass
-        if skip_helpers and (_helper(ob) or (owner is not ob and _helper(owner))):
+        if _helper(ob) or (owner is not ob and _helper(owner)):
             continue
         mw = inst.matrix_world
         for c in ob.bound_box:
@@ -76,7 +76,7 @@ def _bounds(view_layer, skip_helpers=True):
             hi = Vector(map(max, hi, w))
             found = True
     if not found:
-        return _bounds(view_layer, False) if skip_helpers else None
+        return None
     return (lo + hi) / 2, max((hi - lo).length / 2, 0.01)
 
 
@@ -107,8 +107,17 @@ def _png(path, w, h, rgba_rows):
     os.replace(tmp, path)
 
 
+def _drop(path):
+    """Nothing to picture: an older picture of this task (of something no longer there) is removed."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def draw(path, size=SIZE, task=""):
-    """Draw the scene's visible meshes into a png. False when there is no 3D view or nothing to draw."""
+    """Draw the scene's visible meshes into a png. False when there is no 3D view or nothing to draw (then no
+    picture is left for this task)."""
     import gpu
     found = _view3d()
     if not found:
@@ -117,6 +126,7 @@ def draw(path, size=SIZE, task=""):
     scene, view_layer = bpy.context.scene, bpy.context.view_layer
     b = _bounds(view_layer)
     if not b:
+        _drop(path)
         return False
     view, proj = _matrices(*b)
     sh, ov = space.shading, space.overlay
@@ -180,11 +190,12 @@ def unregister():
 def render_open_file(path, size=SIZE, task=""):
     """Picture of the open file, rendered without a window (Workbench, else a small Cycles render): the same
     framing and look as the picture made on save. Changes the open scene: the caller must not save the file.
-    False when there is nothing to draw."""
+    False (and no picture left) when there is nothing to draw: only the scale reference or guides."""
     scene, view_layer = bpy.context.scene, bpy.context.view_layer
     view_layer.update()
     b = _bounds(view_layer)
     if not b:
+        _drop(path)
         return False
     center, radius = b
     for ob in scene.objects:                       # the scale reference and wireframe guides stay out of it

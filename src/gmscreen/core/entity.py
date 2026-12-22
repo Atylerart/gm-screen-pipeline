@@ -6,10 +6,18 @@ from gms_core.util import read_json, rel
 
 from .listing import Listing, file_stamp, list_dir
 
+BLANK_THUMB_BYTES = 2048      # a task picture this small is one flat colour (nothing was in view): not shown
+STALE_THUMB_SECONDS = 120     # a task picture this much older than its .blend was not made at its last save
+
 
 # ---------------------------------------------------------------------------
 # Entity: an asset or an environment
 # ---------------------------------------------------------------------------
+
+def blank_thumb(stamp):
+    """True for a task picture of nothing (one flat colour compresses to a tiny file)."""
+    return bool(stamp) and stamp[1] < BLANK_THUMB_BYTES
+
 class Entity:
     def __init__(self, root, folder, data, kind, mtime=None):
         self.root = root
@@ -178,13 +186,17 @@ class Entity:
         return None
 
     def missing_task_thumb(self):
-        """(task, .blend work file) of the latest task that has a .blend, when that task has no picture yet (it was
-        last saved before Blender made one on every save), else None."""
+        """(task, .blend work file) of the latest task that has a .blend, when that task needs a picture: none yet,
+        a blank one, or one older than the .blend (saved without a window: a background job or publish), else None."""
         thumbs = self._task_thumb_files()
         for k, _t in reversed(self.tasks()):
             f = self.work_file(k)
             if f and f.lower().endswith(".blend"):
-                return None if k in thumbs else (k, f)
+                t = thumbs.get(k)
+                blend = self.file_info(f)
+                if not t or blank_thumb(t[1]) or (blend and blend[0] - t[1][0] > STALE_THUMB_SECONDS):
+                    return k, f
+                return None
         return None
 
     def _task_thumb_files(self):
@@ -223,7 +235,7 @@ class Entity:
         latest = [k for k, _t in reversed(self.tasks())]
         thumbs = self._task_thumb_files()
         for task in latest:
-            if task in thumbs:
+            if task in thumbs and not blank_thumb(thumbs[task][1]):
                 out.append(("image",) + thumbs[task])
                 break
         for task in latest:

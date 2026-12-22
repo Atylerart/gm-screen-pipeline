@@ -9,7 +9,8 @@ from gms_core import model as pc
 from gms_core.util import cache_dir, open_path, read_json, write_json
 from ..core import jobs
 
-THUMBS_TRIED = "task_thumbs_tried.json"     # files a background picture was tried for (per PC): not tried again
+THUMBS_TRIED = "task_thumbs_tried_2.json"   # files a background picture was tried for (per PC): not tried again
+# (_2: pictures made before blank ones were caught are checked once more)
 
 
 class OpenActions:

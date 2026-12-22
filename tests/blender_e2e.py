@@ -256,6 +256,15 @@ def raw_png(path, alpha):
 palm = model.create_asset(root, "TestPalm", "Prop", "STATIC", user="me")
 bpy.ops.wm.read_homefile(use_empty=True)
 jobs.build_asset_scene({"asset_dir": palm, "out_file": model.asset_file(palm), "approx_height": 4.0})
+from game_art_setup import thumbs  # noqa: E402
+pic = model.task_thumb(palm, "MDL")
+os.makedirs(os.path.dirname(pic), exist_ok=True)
+open(pic, "wb").write(b"an old picture")
+assert thumbs.render_open_file(pic, task="MDL") is False and not os.path.exists(pic)   # only the scale reference
+trunk = add_cube("TestPalm_Trunk_low", common.COLL_LOW)
+frond = add_cube("TestPalm_Frond_low", common.COLL_LOW, size=1.0)
+assert thumbs.render_open_file(pic, task="MDL") and os.path.getsize(pic) > 2048, os.path.getsize(pic)
+bpy.ops.wm.open_mainfile(filepath=model.asset_file(palm))        # the render changed the scene: start again
 trunk = add_cube("TestPalm_Trunk_low", common.COLL_LOW)
 frond = add_cube("TestPalm_Frond_low", common.COLL_LOW, size=1.0)
 trunk.data.materials.append(scene.ensure_material("M_TestPalm_Bark"))

@@ -121,8 +121,10 @@ def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
         calls.append(files)
         for _blend, png, _task in files:
             os.makedirs(os.path.dirname(png), exist_ok=True)
-            img = QImage(32, 32, QImage.Format_RGB32)
-            img.fill(QColor("#c0392b"))
+            img = QImage(128, 128, QImage.Format_RGB32)          # a real picture: not one flat colour
+            for y in range(128):
+                for x in range(128):
+                    img.setPixelColor(x, y, QColor((x * 7 + y * 13) % 256, (x * y) % 256, (x ^ y) * 2 % 256))
             img.save(png)
         return {"ok": True, "files": [{"file": f[0], "png": f[1], "made": True} for f in files]}
     monkeypatch.setattr(jobs, "task_thumbs", fake)
@@ -137,6 +139,38 @@ def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
     _app().processEvents()
     assert len(calls) == 1                                       # not asked again
     assert win.project.entity("Props/Prop/Crate").missing_task_thumb() is None
+
+
+def test_blank_or_stale_task_pictures_are_remade(win, proj):
+    """A task picture of nothing (one flat colour, from a file with only the scale reference) is not shown and is
+    made again; so is one older than its .blend (saved by a background job or publish, without a window)."""
+    from PySide6.QtGui import QColor, QImage
+    crate = proj["crate"]
+    blend = model.asset_file(crate)
+    open(blend, "wb").write(b"model file")
+    png = model.task_thumb(crate, "MDL")
+    os.makedirs(os.path.dirname(png), exist_ok=True)
+    img = QImage(256, 256, QImage.Format_RGB32)
+    img.fill(QColor("#202020"))
+    img.save(png)
+    e = win.project.entity("Props/Prop/Crate")
+    e.scanned = False
+    e._thumbs = e._task_thumbs = None
+    assert e.missing_task_thumb() == ("MDL", blend)
+    assert not any(s[1] == png for s in e.thumbnail_sources())
+    big = QImage(256, 256, QImage.Format_RGB32)
+    for y in range(256):
+        for x in range(256):
+            big.setPixelColor(x, y, QColor((x * 7 + y * 13) % 256, (x * y) % 256, (x ^ y) * 2 % 256))
+    big.save(png)
+    now = os.path.getmtime(blend)
+    os.utime(png, (now - 10, now - 10))                    # written just before the .blend at a save: fine
+    e._thumbs = None
+    assert e.missing_task_thumb() is None and any(s[1] == png for s in e.thumbnail_sources())
+    os.utime(png, (now - 3600, now - 3600))                # the .blend was saved an hour later without a window
+    e._thumbs = None
+    assert e.missing_task_thumb() == ("MDL", blend)
+    assert any(s[1] == png for s in e.thumbnail_sources())     # still shown until the new one is made
 
 
 def test_failed_picture_job_is_not_remembered(win, proj, monkeypatch):
