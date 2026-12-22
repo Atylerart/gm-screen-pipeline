@@ -139,31 +139,38 @@ def run_in_editor(code, uproject="", ue_exe=None, wait=3.0, strict=False, unatte
         rx.stop()
 
 
-def _short_path(path):
-    """Windows 8.3 path (no spaces) when the drive has them: -script="..." breaks on some paths otherwise."""
-    if not IS_WIN:
-        return path
+def _script_file(uproject):
+    """Where the command-line editor's script goes: the Unreal project's own Saved/GMScreen folder, named with plain
+    characters, written with forward slashes. Never a Windows short (8.3) path or the user's Temp folder: Unreal's
+    command line can't run a script given as e.g. C:\\Users\\NAME~1\\...\\GMS_UE~1.PY."""
+    folder = os.path.join(os.path.dirname(os.path.abspath(uproject)), "Saved", "GMScreen")
     try:
-        import ctypes
-        buf = ctypes.create_unicode_buffer(1024)
-        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, 1024)
-        return buf.value if 0 < n < 1024 else path
-    except Exception:  # noqa: BLE001
-        return path
+        os.makedirs(folder, exist_ok=True)
+    except OSError:
+        folder = tempfile.gettempdir()
+    return os.path.join(folder, f"gms_script_{os.getpid()}_{int(time.time() * 1000)}.py")
+
+
+def offline_command(exe, uproject, script):
+    """The command line for UnrealEditor-Cmd running one Python script with no window."""
+    args = ["-run=pythonscript", "-unattended", "-nopause", "-nosplash", "-nosound", "-stdout", "-FullStdOutLogOutput"]
+    if IS_WIN:      # the quotes must sit around the value only (-script="...")
+        return " ".join([subprocess.list2cmdline([exe, uproject])] + args
+                        + [f'-script="{script.replace(chr(92), "/")}"'])
+    return [exe, uproject] + args + [f"-script={script}"]
+
+
+LAST_OFFLINE_OUTPUT = []        # the last lines the command-line editor printed (shown when it gave no result)
 
 
 def run_offline(code, uproject, ue_exe=None, log=print, cancelled=lambda: False):
     """Run code with the command-line editor (no window; a minute or more). Returns the result dict or None."""
     ue_exe = ue_exe or project.tool("ue_editor_exe")
-    fd, script = tempfile.mkstemp(prefix="gms_ue_", suffix=".py")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
+    script = _script_file(uproject)
+    with open(script, "w", encoding="utf-8") as f:
         f.write(code)
     exe = editor_cmd_exe(ue_exe)
-    args = ["-run=pythonscript", "-unattended", "-nopause", "-nosplash", "-nosound", "-stdout", "-FullStdOutLogOutput"]
-    if IS_WIN:      # the quotes must sit around the value only (-script="...")
-        cmd = " ".join([subprocess.list2cmdline([exe, uproject])] + args + [f'-script="{_short_path(script)}"'])
-    else:
-        cmd = [exe, uproject] + args + [f"-script={script}"]
+    cmd = offline_command(exe, uproject, script)
     log(f"Running Unreal without a window ({os.path.basename(exe)}); this can take a minute…")
     res, tail = None, []
     try:
@@ -185,9 +192,15 @@ def run_offline(code, uproject, ue_exe=None, log=print, cancelled=lambda: False)
             os.remove(script)
         except OSError:
             pass
+    LAST_OFFLINE_OUTPUT[:] = tail
     if res is None:
         log("Unreal output:\n" + "\n".join(tail))
     return res
+
+
+def _no_result():
+    last = [ln for ln in LAST_OFFLINE_OUTPUT if ln.strip()][-3:]
+    return {"ok": False, "error": "No result from Unreal" + (": " + " | ".join(last) if last else "")}
 
 
 def run(code, uproject, ue_exe=None, log=print, offline=True, wait=2.0):
@@ -204,7 +217,7 @@ def run(code, uproject, ue_exe=None, log=print, offline=True, wait=2.0):
             raise
     if not uproject or not os.path.isfile(uproject):
         return {"ok": False, "error": "The Unreal project (.uproject) is not set (GM's Screen > Settings > Project)."}
-    return run_offline(code, uproject, ue_exe, log) or {"ok": False, "error": "No result from Unreal"}
+    return run_offline(code, uproject, ue_exe, log) or _no_result()
 
 
 def bridge_call(func, params, root="", wait=3.0, log=print, unattended=True):

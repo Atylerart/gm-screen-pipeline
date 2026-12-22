@@ -8,6 +8,10 @@ Versions: [Semantic Versioning](https://semver.org/) (MAJOR.MINOR.PATCH).
 A clean rebuild for game projects only: folder structure, round trip (Blender, Substance 3D Painter, Unreal Engine 5)
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
+### Fixed
+- Publishing with the Unreal editor closed failed with "No result from Unreal": the headless script was passed as
+  a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
+  and when Unreal gives no result the error shows its last output.
 ### Added
 - **Opacity cards (foliage, fences, hair...)**: Blender's Texturing panel has a per-material tick box, "Painter: bake
   Opacity map from High mesh". When Painter creates the project, that texture set gets an Opacity channel, the Opacity

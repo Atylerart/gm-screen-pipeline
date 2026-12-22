@@ -529,3 +529,37 @@ def test_image_has_alpha(tmp_path):
     t.write_bytes(bytes(17) + bytes([8]) + bytes(10))
     assert image_has_alpha(str(t))
     assert not image_has_alpha(str(tmp_path / "missing.png"))
+
+
+def test_offline_unreal_script_path(tmp_path, monkeypatch):
+    """Publishing with Unreal closed: the script sits in the Unreal project's Saved/GMScreen folder and is passed as a
+    plain forward-slash path (never a Windows 8.3 short path from Temp); with no answer the error shows Unreal's
+    last output; the script is removed afterwards."""
+    from gms_core import unreal
+    monkeypatch.setattr(unreal, "IS_WIN", True)
+    cmd = unreal.offline_command(r"C:\UE\UnrealEditor-Cmd.exe", r"D:\Projects\FoolsRoad\FoolsRoad.uproject",
+                                 r"D:\Projects\FoolsRoad\Saved\GMScreen\gms_script_1_2.py")
+    assert cmd.endswith('-script="D:/Projects/FoolsRoad/Saved/GMScreen/gms_script_1_2.py"'), cmd
+    assert "~" not in cmd
+    up = tmp_path / "FoolsRoad" / "FoolsRoad.uproject"
+    up.parent.mkdir()
+    up.write_text("{}")
+    seen = {}
+
+    class Proc:
+        def __init__(self, cmd, **kw):
+            seen["cmd"] = cmd
+            script = cmd.rsplit('-script="', 1)[1].rstrip('"')
+            seen["script"] = script
+            seen["code"] = open(script, encoding="utf-8").read()
+            self.stdout = iter(["LogPython: Error: something broke\n"])
+
+        def wait(self):
+            return 1
+    monkeypatch.setattr(unreal.subprocess, "Popen", Proc)
+    monkeypatch.setattr(unreal, "editor_cmd_exe", lambda exe: "UnrealEditor-Cmd")
+    monkeypatch.setattr(unreal, "run_in_editor", lambda *a, **k: (_ for _ in ()).throw(unreal.NoEditor("closed")))
+    res = unreal.run("print('hi')", str(up), ue_exe="x", log=lambda m: None)
+    assert os.path.dirname(seen["script"]) == str(up.parent / "Saved" / "GMScreen").replace("\\", "/")
+    assert seen["code"] == "print('hi')" and not os.path.exists(seen["script"])
+    assert res == {"ok": False, "error": "No result from Unreal: LogPython: Error: something broke"}, res
