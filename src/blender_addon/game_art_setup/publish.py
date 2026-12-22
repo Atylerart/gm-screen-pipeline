@@ -253,6 +253,8 @@ class GAS_OT_publish(bpy.types.Operator):
         except Exception as e:  # noqa: BLE001
             self.report({"ERROR"}, f"Export failed: {e}")
             return {"CANCELLED"}
+        from .thumbs import publish_picture
+        publish_picture()                    # GM's Screen shows what was just published
         for p in parts:
             _busy.add((asset_dir, p))
         comment, user = self.comment, user_name(root)

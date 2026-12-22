@@ -90,8 +90,12 @@ def build_env_scene(cmd):
 
 
 def publish_export(cmd):
+    """Export for Publish, then the task's picture (rendered last: it changes the scene, and the file isn't saved)."""
     from .publish import export_open_file
-    return export_open_file(cmd["entity_dir"], cmd["part"], cmd["out_dir"])
+    from .thumbs import publish_picture
+    out = export_open_file(cmd["entity_dir"], cmd["part"], cmd["out_dir"])
+    out["picture"] = publish_picture()
+    return out
 
 
 def open_in_painter(cmd):

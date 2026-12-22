@@ -263,13 +263,14 @@ open(pic, "wb").write(b"an old picture")
 assert thumbs.render_open_file(pic, task="MDL") is False and not os.path.exists(pic)   # only the scale reference
 trunk = add_cube("TestPalm_Trunk_low", common.COLL_LOW)
 frond = add_cube("TestPalm_Frond_low", common.COLL_LOW, size=1.0)
-assert thumbs.render_open_file(pic, task="MDL") and os.path.getsize(pic) > 2048, os.path.getsize(pic)
-bpy.ops.wm.open_mainfile(filepath=model.asset_file(palm))        # the render changed the scene: start again
-trunk = add_cube("TestPalm_Trunk_low", common.COLL_LOW)
-frond = add_cube("TestPalm_Frond_low", common.COLL_LOW, size=1.0)
 trunk.data.materials.append(scene.ensure_material("M_TestPalm_Bark"))
 frond.data.materials.append(scene.ensure_material("M_TestPalm_Leaves"))
 bpy.ops.wm.save_mainfile()
+os.remove(pic) if os.path.exists(pic) else None
+pub = jobs.publish_export({"entity_dir": palm, "part": "mesh", "out_dir": os.path.join(work, "palm_export")})
+assert pub["picture"] and os.path.getsize(pic) > 2048, (pub, os.path.exists(pic))   # Publish makes the picture
+bpy.ops.wm.open_mainfile(filepath=model.asset_file(palm))        # the render changed the scene (never saved)
+assert not [o for o in bpy.data.objects if o.name.startswith("__gms_thumb")]
 assert bpy.ops.gameart.task_file(task="TEX") == {"FINISHED"}
 common.forget_current()
 from game_art_setup import painter  # noqa: E402

@@ -174,6 +174,24 @@ def on_save_pre(filepath="", *_args):
         log(f"No thumbnail for GM's Screen: {e}")
 
 
+def publish_picture():
+    """At Publish: the open task file's picture, made again whatever saved the file last. With a window it is drawn
+    from the 3D view; in background Blender (publish run from GM's Screen) it is rendered, which changes the open scene,
+    so this comes last and the file is not saved afterwards. True when a picture was made."""
+    path = bpy.data.filepath
+    ed, tasks = model.file_tasks(path) if path else (None, [])
+    if not ed or not tasks:
+        return False
+    png = model.task_thumb(ed, tasks[0])
+    try:
+        if bpy.app.background:
+            return bool(render_open_file(png, task=tasks[0]))
+        return bool(draw(png, task=tasks[0]))
+    except Exception as e:  # noqa: BLE001  (a picture must never fail a publish)
+        log(f"No thumbnail for GM's Screen: {e}")
+        return False
+
+
 def register():
     if on_save_pre not in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.append(on_save_pre)

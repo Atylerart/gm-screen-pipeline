@@ -141,9 +141,9 @@ def test_older_files_get_task_pictures_once(win, proj, monkeypatch):
     assert win.project.entity("Props/Prop/Crate").missing_task_thumb() is None
 
 
-def test_blank_or_stale_task_pictures_are_remade(win, proj):
+def test_blank_task_pictures_are_remade(win, proj):
     """A task picture of nothing (one flat colour, from a file with only the scale reference) is not shown and is
-    made again; so is one older than its .blend (saved by a background job or publish, without a window)."""
+    made again."""
     from PySide6.QtGui import QColor, QImage
     crate = proj["crate"]
     blend = model.asset_file(crate)
@@ -163,14 +163,8 @@ def test_blank_or_stale_task_pictures_are_remade(win, proj):
         for x in range(256):
             big.setPixelColor(x, y, QColor((x * 7 + y * 13) % 256, (x * y) % 256, (x ^ y) * 2 % 256))
     big.save(png)
-    now = os.path.getmtime(blend)
-    os.utime(png, (now - 10, now - 10))                    # written just before the .blend at a save: fine
     e._thumbs = None
     assert e.missing_task_thumb() is None and any(s[1] == png for s in e.thumbnail_sources())
-    os.utime(png, (now - 3600, now - 3600))                # the .blend was saved an hour later without a window
-    e._thumbs = None
-    assert e.missing_task_thumb() == ("MDL", blend)
-    assert any(s[1] == png for s in e.thumbnail_sources())     # still shown until the new one is made
 
 
 def test_failed_picture_job_is_not_remembered(win, proj, monkeypatch):

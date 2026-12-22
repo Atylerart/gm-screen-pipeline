@@ -10,8 +10,8 @@ and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, 
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Fixed
 - Task pictures (thumbnails): a file with only the scale reference no longer gets a flat, empty picture (any older
-  picture of that task is removed, so the category placeholder shows). A picture older than its .blend (saved by a
-  background job or Publish) or an empty one is made again by the background Blender; empty ones are never shown.
+  picture of that task is removed, so the category placeholder shows). Every Publish makes the task's picture again
+  (also when Blender runs in the background); empty pictures are never shown and are made again.
 - Publishing with the Unreal editor closed failed with "No result from Unreal": the headless script was passed as
   a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
   and when Unreal gives no result the error shows its last output.

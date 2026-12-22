@@ -7,7 +7,6 @@ from gms_core.util import read_json, rel
 from .listing import Listing, file_stamp, list_dir
 
 BLANK_THUMB_BYTES = 2048      # a task picture this small is one flat colour (nothing was in view): not shown
-STALE_THUMB_SECONDS = 120     # a task picture this much older than its .blend was not made at its last save
 
 
 # ---------------------------------------------------------------------------
@@ -186,17 +185,14 @@ class Entity:
         return None
 
     def missing_task_thumb(self):
-        """(task, .blend work file) of the latest task that has a .blend, when that task needs a picture: none yet,
-        a blank one, or one older than the .blend (saved without a window: a background job or publish), else None."""
+        """(task, .blend work file) of the latest task that has a .blend, when that task needs a picture: none yet or
+        a blank one, else None. (Saving in Blender and every Publish make the picture again.)"""
         thumbs = self._task_thumb_files()
         for k, _t in reversed(self.tasks()):
             f = self.work_file(k)
             if f and f.lower().endswith(".blend"):
                 t = thumbs.get(k)
-                blend = self.file_info(f)
-                if not t or blank_thumb(t[1]) or (blend and blend[0] - t[1][0] > STALE_THUMB_SECONDS):
-                    return k, f
-                return None
+                return (k, f) if not t or blank_thumb(t[1]) else None
         return None
 
     def _task_thumb_files(self):
