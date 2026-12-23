@@ -589,3 +589,65 @@ def test_new_painter_project_never_overwrites_textures(monkeypatch, tmp_path):
     assert (kept[0] / "T_Pell_BC.png").read_bytes() == b"baked in blender BC"
     assert not list(tex.glob("T_*"))
     assert mod.project.create.called
+
+
+def test_skeletal_mesh_gets_its_material_instance(monkeypatch):
+    """Unreal hands out copies of a skeletal mesh's material structs: each changed copy must go back into the array
+    before the array is set, or the SK_ mesh stays grey. The log counts only slots that really hold the material."""
+    import copy
+    ue = mock.MagicMock()
+
+    class Mat:
+        def __init__(self, slot, mi=None):
+            self.p = {"material_slot_name": slot, "material_interface": mi}
+
+        def get_editor_property(self, k):
+            return self.p[k]
+
+        def set_editor_property(self, k, v):
+            self.p[k] = v
+
+    class MI:
+        def __init__(self, path):
+            self.path = path
+
+        def get_path_name(self):
+            return self.path
+
+    class Array:                    # like unreal.Array of structs: reading an element gives a copy
+        def __init__(self, items):
+            self.items = [copy.deepcopy(m) for m in items]
+
+        def __len__(self):
+            return len(self.items)
+
+        def __getitem__(self, i):
+            return copy.deepcopy(self.items[i])
+
+        def __setitem__(self, i, v):
+            self.items[i] = copy.deepcopy(v)
+
+        def __iter__(self):
+            return (copy.deepcopy(m) for m in self.items)
+
+    class SkMesh:
+        def __init__(self):
+            self.stored = [Mat("M_Pell")]
+
+        def get_editor_property(self, k):
+            assert k == "materials"
+            return Array(self.stored)
+
+        def set_editor_property(self, k, v):
+            self.stored = [copy.deepcopy(m) for m in (v.items if isinstance(v, Array) else v)]
+    mesh = SkMesh()
+    ue.EditorAssetLibrary.does_asset_exist.return_value = True
+    ue.EditorAssetLibrary.load_asset.return_value = mesh
+    ns = _import_ns(monkeypatch, ue)
+    logged = []
+    ns["log"] = logged.append
+    mi = MI("/Game/Characters/Pell/MI_Pell.MI_Pell")
+    ns["assign_materials"]("/Game/Characters/Pell/SK_Pell", {"Pell": mi}, True, ["Pell"])
+    assert mesh.stored[0].get_editor_property("material_interface").get_path_name() == mi.path
+    assert logged[-1] == "Assigned 1 material slot(s) on SK_Pell" and not ns["WARN"], (logged, ns["WARN"])
+    ue.EditorAssetLibrary.save_asset.assert_called_with("/Game/Characters/Pell/SK_Pell", only_if_is_dirty=False)

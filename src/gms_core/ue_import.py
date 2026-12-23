@@ -503,6 +503,15 @@ def material_instances(dest, textures):
     return out
 
 
+def _same_asset(a, b):
+    if a is None or b is None:
+        return False
+    try:
+        return a.get_path_name() == b.get_path_name()
+    except AttributeError:
+        return a == b
+
+
 def assign_materials(mesh_path, mis, skeletal, sets=()):
     """Material instances onto the mesh's slots by name. A slot no name matches gets the asset's only texture set
     when there is exactly one (e.g. Painter's "DefaultMaterial" painted on a slot named after the asset)."""
@@ -510,26 +519,36 @@ def assign_materials(mesh_path, mis, skeletal, sets=()):
         return
     mesh = eal.load_asset(mesh_path)
     only = mis[sets[0]] if len(sets) == 1 and sets[0] in mis else None
-    hits = 0
 
     def pick(slot):          # slots carry the Blender material's name: M_Crate paints with MI_Crate
         base = slot[2:] if slot.startswith("M_") else slot
         return mis.get(slot) or mis.get(base) or only
+    prop = "materials" if skeletal else "static_materials"
+    want = {}                                           # slot index -> material instance
     if skeletal:
-        mats = mesh.get_editor_property("materials")
-        for sm in mats:
+        # the array holds struct copies: change each one, put it back, then set the whole array again
+        mats = list(mesh.get_editor_property(prop))
+        for i in range(len(mats)):
+            sm = mats[i]
             mi = pick(str(sm.get_editor_property("material_slot_name")))
             if mi is not None:
                 sm.set_editor_property("material_interface", mi)
-                hits += 1
-        mesh.set_editor_property("materials", mats)
+                mats[i] = sm
+                want[i] = mi
+        mesh.set_editor_property(prop, mats)
     else:
-        for i, sm in enumerate(mesh.get_editor_property("static_materials")):
+        for i, sm in enumerate(mesh.get_editor_property(prop)):
             mi = pick(str(sm.get_editor_property("material_slot_name")))
             if mi is not None:
                 mesh.set_material(i, mi)
-                hits += 1
-    eal.save_asset(mesh_path)
+                want[i] = mi
+    eal.save_asset(mesh_path, only_if_is_dirty=False)  # setting the array from Python doesn't mark the mesh dirty
+    now = list(mesh.get_editor_property(prop))          # count only what really holds the material now
+    hits = sum(1 for i, mi in want.items() if i < len(now) and _same_asset(now[i].get_editor_property(
+        "material_interface"), mi))
+    if hits < len(want):
+        WARN.append(f"{mesh_path.rsplit('/', 1)[-1]}: {len(want) - hits} of {len(want)} material slot(s) didn't take "
+             "their material instance")
     log(f"Assigned {hits} material slot(s) on {mesh_path.rsplit('/', 1)[-1]}")
 
 
