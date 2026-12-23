@@ -234,7 +234,32 @@ def _build_master(mat, defaults):
     mel.connect_material_expressions(nodes["E"], "RGB", mult, "A")
     mel.connect_material_expressions(strength, "", mult, "B")
     mel.connect_material_property(mult, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    _set_skeletal_usage(mat)        # characters use the same master
     mel.recompile_material(mat)
+
+
+def _has_skeletal_usage(mat):
+    try:
+        return bool(mel.has_material_usage(mat, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH))
+    except Exception:  # noqa: BLE001
+        return bool(mat.get_editor_property("used_with_skeletal_mesh"))
+
+
+def _set_skeletal_usage(mat):
+    """Used with Skeletal Mesh on the master: without it, its instances on an SK_ mesh render grey in game ("missing
+    usage flag SkeletalMesh"). Returns True when it changed."""
+    if _has_skeletal_usage(mat):
+        return False
+    for call in (lambda: mel.set_base_material_usage(mat, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH, True),
+                 lambda: mel.set_material_usage(mat, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH),
+                 lambda: mat.set_editor_property("used_with_skeletal_mesh", True)):
+        try:
+            call()
+            return True
+        except Exception:  # noqa: BLE001 - the name differs between Unreal versions
+            continue
+    WARN.append(f"{mat.get_name()}: could not tick Used with Skeletal Mesh (tick it in the material's Details)")
+    return False
 
 
 def _master_problems(mat):
@@ -478,6 +503,9 @@ def material_instances(dest, textures):
     master = master_material()
     if master is None:
         return out
+    if str(P.get("mesh_type", "")).upper() == "SKELETAL" and _set_skeletal_usage(master):
+        eal.save_asset(P["master_material"], only_if_is_dirty=False)
+        log(f"{P['master_material'].rsplit('/', 1)[-1]}: ticked Used with Skeletal Mesh")
     for set_name, maps in textures.items():
         mi_path = f"{dest}/MI_{set_name}"
         if eal.does_asset_exist(mi_path):

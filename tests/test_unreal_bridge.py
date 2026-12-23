@@ -665,3 +665,23 @@ def test_rig_and_animation_imports_convert_units(monkeypatch):
     ui = ns["fbx_options"]("static")
     calls = ui.get_editor_property("static_mesh_import_data").set_editor_property.call_args_list
     assert not any(c.args[0] == "convert_scene_unit" for c in calls)
+
+
+def test_skeletal_publish_ticks_used_with_skeletal_mesh(monkeypatch):
+    """Instances on an SK_ mesh render grey unless the master is Used with Skeletal Mesh: a skeletal publish ticks
+    it once and saves the master even though Unreal may not call it changed."""
+    ue = mock.MagicMock()
+    ue.MaterialEditingLibrary.has_material_usage.return_value = False
+    ns = _import_ns(monkeypatch, ue, '{"mesh_type": "skeletal", "master_material": "/Game/Materials/M_Master"}')
+    master = mock.MagicMock()
+    ns["master_material"] = lambda: master
+    ns["material_instances"]("/Game/Characters/Pell", {})               # no textures: nothing at all
+    ue.MaterialEditingLibrary.set_base_material_usage.assert_not_called()
+    ue.EditorAssetLibrary.does_asset_exist.return_value = True
+    ns["_own_parent"] = lambda mi, m: None
+    ns["material_instances"]("/Game/Characters/Pell", {"Pell": {}})
+    ue.MaterialEditingLibrary.set_base_material_usage.assert_called_once_with(
+        master, ue.MaterialUsage.MATUSAGE_SKELETAL_MESH, True)
+    ue.EditorAssetLibrary.save_asset.assert_any_call("/Game/Materials/M_Master", only_if_is_dirty=False)
+    ue.MaterialEditingLibrary.has_material_usage.return_value = True       # already ticked: left alone
+    assert ns["_set_skeletal_usage"](master) is False
