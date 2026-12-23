@@ -11,6 +11,9 @@ Ops:
     open_in_painter    {}                                     the existing .spp, or bake meshes + a new one
     build_library      {root}                                 the project's Blender asset library
     remap_paths        {files, pairs}                         fix paths inside .blend files after folders moved
+    to_skeletal        {root, asset_dir}                      after the asset changed to skeletal: the model file's
+                                                              EXPORT_SK_ collection + SK_ names, the Texturing file
+                                                              relinked (materials kept), library entry renamed
     task_thumbs        {files: [[blend, png, task], ...]}           pictures for task files saved before task pictures
                                                               existed (files opened, never saved)
 Each job prints one line "GMS_RESULT {json}" with at least "ok" (and "error" when it failed).
@@ -207,9 +210,51 @@ def task_thumbs(cmd):
     return {"files": out}
 
 
+def _open(path):
+    if not bpy.data.filepath or os.path.normcase(os.path.normpath(bpy.data.filepath)) != \
+            os.path.normcase(os.path.normpath(path)):
+        bpy.ops.wm.open_mainfile(filepath=path)
+
+
+def to_skeletal(cmd):
+    """The asset's Blender files after asset.json changed to skeletal. The Texturing file's materials are read
+    before the model changes (its link to the old names breaks once the model is saved)."""
+    from .export import apply_export_collection_name, apply_object_names
+    from .library import rename_entry, update_entry
+    from .texturing import model_slot_materials, relink_model
+    root, asset_dir = cmd["root"], cmd["asset_dir"]
+    data = model.entity_data(asset_dir)
+    mdl, tex = model.asset_file(asset_dir), model.tex_file(asset_dir)
+    out = {"files": [], "renamed": []}
+    mats = {}
+    if os.path.isfile(tex):
+        _open(tex)
+        mats = model_slot_materials(asset_dir)
+    if os.path.isfile(mdl):
+        _open(mdl)
+        renamed = apply_export_collection_name(asset_dir, data) + apply_object_names(asset_dir, data)
+        entry = rename_entry(asset_dir, data)
+        renamed += [entry] if entry else []
+        if renamed:
+            bpy.ops.wm.save_mainfile()
+            out["files"].append(mdl)
+            out["renamed"] += [list(r) for r in renamed]
+    if os.path.isfile(tex):
+        _open(tex)
+        changed = relink_model(asset_dir, data, mats, out["renamed"])
+        entry = rename_entry(asset_dir, data)
+        if entry:
+            out["renamed"].append(list(entry))
+        if changed or entry:
+            update_entry(root, asset_dir)
+            bpy.ops.wm.save_mainfile()
+            out["files"].append(tex)
+    return out
+
+
 OPS = {"build_asset_scene": build_asset_scene, "build_env_scene": build_env_scene, "publish_export": publish_export,
        "open_in_painter": open_in_painter, "library_entry": library_entry, "remap_paths": remap_paths,
-       "task_thumbs": task_thumbs}
+       "task_thumbs": task_thumbs, "to_skeletal": to_skeletal}
 
 
 def run_job():

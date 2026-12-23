@@ -19,6 +19,7 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
   and when Unreal gives no result the error shows its last output.
 ### Added
+- Change to Skeletal Mesh (GM's Screen: right-click an asset, or the Modeling task's menu; MCP `change_to_skeletal`): a static mesh asset becomes skeletal so it can be rigged and animated. asset.json gets mesh_type skeletal, SM_<Asset> -> SK_<Asset> and the Rigging and Animation tasks; background Blender renames the model's export collection and meshes (EXPORT_SK_, SK_), links the renamed model into the Texturing file again with its materials kept, and renames the library entry. Unreal is not changed: SM_<Asset> stays, and the Rigging file's publish imports SK_<Asset> next to it. Check structure no longer offers to rename that SM_ mesh. Rigging / Animation on a static asset point to the change.
 - **Opacity cards (foliage, fences, hair...)**: Blender's Texturing panel has a per-material tick box, "Painter: bake
   Opacity map from High mesh". When Painter creates the project, that texture set gets an Opacity channel, the Opacity
   baker and card ray settings (backfaces ignored, distance 0.02). Any set with an Opacity channel exports it in the

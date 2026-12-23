@@ -7,7 +7,7 @@ import bpy
 
 from .common import COLL_HIGH, COLL_LOW, COLL_RIG, HIGH_SUFFIX, LOW_SUFFIX
 from .gms_core import model
-from .scene import find_export_collection
+from .scene import configure_exporter, export_collection_name, find_export_collection
 
 COLLISION_RE = re.compile(r"^U(CX|BX|SP|CP)_(.+?)(_\d+)?$")
 
@@ -70,6 +70,21 @@ def apply_object_names(asset_dir, data):
                 o.name = new
                 taken += 1
     return done
+
+
+def apply_export_collection_name(asset_dir, data):
+    """Model file: the export collection is named for the mesh type (EXPORT_SM_<Asset> / EXPORT_SK_<Asset>, after
+    the asset was changed to skeletal), with the matching exporter. Returns [(old, new)]."""
+    exp = find_export_collection()
+    name = model.entity_name(asset_dir, data)
+    mesh_type = data.get("mesh_type", "static").upper()
+    want = export_collection_name(name, mesh_type)
+    if exp is None or exp.name == want or _local(want) is not None:
+        return []
+    old = exp.name
+    exp.name = want
+    configure_exporter(exp, model.engine_asset_name(name, mesh_type))
+    return [(old, want)]
 
 
 def apply_rig_names(asset_dir, data):

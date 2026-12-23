@@ -157,10 +157,13 @@ def _export_work_file(asset_dir, part, out_dir):
     if part == "mesh" and skeletal and _is_model_file(asset_dir):
         rec = publish.record(asset_dir, "mesh", data)
         objs = low_meshes() or blockout_meshes()
-        if os.path.isfile(model.rig_file(asset_dir)) or (rec and not rec.get("placeholder")):
+        if os.path.isfile(model.rig_file(asset_dir)):
             errors.append(f"{name} has a rig file: the mesh is published from "
                           f"{os.path.basename(model.rig_file(asset_dir))}. Open it, use Update Mesh from Model, and "
                           "publish there.")
+        elif rec and not rec.get("placeholder"):
+            errors.append(f"{name} is a skeletal mesh now: its mesh is published from "
+                          f"{os.path.basename(model.rig_file(asset_dir))}. Start Rigging, then publish there.")
         elif not objs:
             errors.append("Nothing to publish: the Low and Blockout collections have no mesh.")
         else:

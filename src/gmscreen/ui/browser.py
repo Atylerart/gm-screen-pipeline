@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QHBoxLayout, QHe
                                QTableView, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
-from gms_core import publish
+from gms_core import publish, skeletal
 from . import theme
 from .widgets import (ChoiceCombo, FlowLayout, paint_pill, pill_width, status_choices, status_key_button, status_tip,
                       user_choices)
@@ -289,6 +289,7 @@ class Browser(QWidget):
     open_requested = Signal(object)        # double click
     bulk_status = Signal(list, str, str)   # entities, task, status
     delete_requested = Signal(list)        # entities
+    skeletal_requested = Signal(object)    # an asset: Change to Skeletal Mesh
     bulk_assign = Signal(list, str, str)   # entities, task, user
     new_requested = Signal()
     publish_requested = Signal()
@@ -503,6 +504,11 @@ class Browser(QWidget):
                 tm.addAction(name, lambda t=t, u=uid: self.bulk_assign.emit(ents, t, u))
         m.addSeparator()
         m.addAction("Open folder", lambda: self.open_requested.emit(("folder", ents[0])))
+        if self.mode != "env" and len(ents) == 1 and not skeletal.problem(ents[0].dir, ents[0].data):
+            a = m.addAction("Change to Skeletal Mesh…", lambda: self.skeletal_requested.emit(ents[0]))
+            a.setToolTip("Makes this static mesh a skeletal mesh so it can be rigged and animated: adds the Rigging "
+                         "and Animation tasks and renames SM_ to SK_. Its SM_ mesh in Unreal is not changed. You are "
+                         "asked to confirm first.")
         m.addSeparator()
         what = "environment" if self.mode == "env" else "asset"
         d = m.addAction(f"Delete from project… ({len(ents)})" if len(ents) > 1 else f"Delete {what} from project…",

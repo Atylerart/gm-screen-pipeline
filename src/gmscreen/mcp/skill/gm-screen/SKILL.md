@@ -104,6 +104,7 @@ All tools take an optional `project` (folder path or name). Without it, they use
 
 - **Look around:** `list_projects`, `project_summary`, `list_items` (filters: kind, status, task_status, assignee, category, environment, search), `get_item`, `get_notes`, `list_activity`.
 - **Track:** `set_task_status`, `assign_task` (`"me"` is this PC's user), `update_item` (description, tags, priority, milestone), `add_note`.
+- **Static to skeletal:** `change_to_skeletal` makes a static mesh asset skeletal so it can be rigged and animated (SM_ -> SK_, Rigging and Animation tasks added, its Blender files renamed). Unreal's SM_ mesh is left as it is; the Rigging file's publish imports SK_ next to it. Ask first, and have Austin save and close the asset's Blender files.
 - **Create:** `create_asset`, `create_environment`. Both build the first .blend by default.
 - **Work in apps on Austin's PC:**
   - `open_task` opens Blender, Painter, Designer, Unreal or the Ref folder. A missing file is created only with `create_if_missing=true`, so ask first.

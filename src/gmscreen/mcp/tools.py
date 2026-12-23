@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from gms_core import apps, layout, publish, ue_paths, unreal
+from gms_core import apps, layout, publish, skeletal, ue_paths, unreal
 from gms_core import model as pc
 from gms_core import project as gp
 from gms_core.util import open_path
@@ -119,6 +119,14 @@ TOOLS = [
            "tags": {"type": "array", "items": {"type": "string"}, "description": "Replaces the tags."},
            "priority": _s('low, medium, high, urgent, or "" for none.', enum=pc.PRIORITIES + [""]),
            "milestone": _s('Milestone name, or "" for none.')}, ["item"]),
+    _tool("change_to_skeletal", "Change asset to skeletal mesh",
+          "Make a static mesh asset a skeletal mesh so it can be rigged and animated: mesh_type skeletal, Unreal "
+          "name SM_<Asset> -> SK_<Asset>, the Rigging and Animation tasks added, and its Blender files renamed to "
+          "match in a background Blender (the model's EXPORT_SK_ collection and SK_ mesh names; the Texturing file "
+          "keeps its materials). Unreal is not changed: the SM_ mesh stays, so everything that uses it keeps "
+          "working; publishing the Rigging file imports SK_<Asset> next to it as a separate asset. Ask the person "
+          "first, and have them save and close the asset's Blender files.",
+          {"item": ITEM}, ["item"], open_world=True),
     _tool("add_note", "Add note", "Add a note to an item (optionally about one task). Notes are shared with the team.",
           {"item": ITEM, "text": _s("The note."), "task": TASK}, ["item", "text"]),
     _tool("create_asset", "Create asset",
@@ -378,6 +386,10 @@ class Toolbox:
         for k, _ in e.tasks():
             if t.upper() in (k, e.task_code(k)) or t.lower() == e.task_label(k).lower():
                 return k
+        if t.upper() in ("RIG", "ANIM", "RIGGING", "ANIMATION") and e.type == "asset" and \
+                not skeletal.problem(e.dir, e.data):
+            raise ToolError(f"{e.name} is a static mesh, so it has no Rigging or Animation task. Ask the person "
+                            "whether to change it to a skeletal mesh (change_to_skeletal), then open the task.")
         raise ToolError(f"{e.name} has no task {task!r}. Its tasks: "
                         + ", ".join(f"{k} ({e.task_label(k)})" for k, _ in e.tasks()))
 
@@ -594,6 +606,32 @@ class Toolbox:
             raise ToolError("Nothing to change: give description, tags, priority or milestone.")
         e = st.set_fields(e.key, **fields)
         return self._row(st, e) | {"description": e.description, "tags": e.tags}
+
+    def t_change_to_skeletal(self, item, project=""):
+        st = self._store(project)
+        e = self._entity(st, item, "asset")
+        why = skeletal.problem(e.dir, e.data)
+        if why:
+            raise ToolError(why)
+        info = st.change_to_skeletal(e.key)
+        out = {"item": e.key, "engine_name_before": info["engine_before"], "engine_name": info["engine_name"],
+               "tasks_added": info["tasks_added"], "unreal": skeletal.unreal_note(info)}
+        files = skeletal.blender_files(e.dir)
+        if not files:
+            out["blender_files"] = "No Blender files yet."
+        elif not self.settings()["blender_exe"]:
+            out["blender_files"] = ("Not renamed: Blender isn't set up in GM's Screen > Settings > Applications. "
+                                    "Opening and saving the model file, then the Texturing file, renames them.")
+        else:
+            root, edir = st.root, e.dir
+
+            def work(log):
+                res = skeletal.update_blender_files(root, edir, log)
+                if not res.get("ok"):
+                    raise ToolError(res.get("message"))
+                return res
+            out["blender_files"] = self._job(f"Renaming {e.name}'s mesh to {info['engine_name']} in Blender", work)
+        return out
 
     def t_add_note(self, item, text, project="", task=""):
         st = self._store(project)

@@ -138,6 +138,21 @@ def is_library_file(asset_dir, data=None):
     return bool(bpy.data.filepath) and _same(bpy.data.filepath, publish.library_file(asset_dir, data))
 
 
+def rename_entry(asset_dir, data=None):
+    """After the asset changed to skeletal, its entry in the open file takes the new name (SM_<Asset> ->
+    SK_<Asset>), so the library holds one entry. Returns (old, new) or None."""
+    data = data if data is not None else model.entity_data(asset_dir)
+    want = entry_name(asset_dir, data)
+    if _local(want) is not None:
+        return None
+    old = model.engine_asset_name(model.entity_name(asset_dir, data), "STATIC")
+    c = _local(old)
+    if c is None or not c.get(ENTRY_PROP):
+        return None
+    c.name = want
+    return old, want
+
+
 def clear_entries(keep=None):
     """Remove the library mark from entries in the open file (all, or all but keep). Returns how many."""
     n = 0

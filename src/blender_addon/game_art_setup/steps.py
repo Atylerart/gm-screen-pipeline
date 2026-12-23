@@ -71,6 +71,10 @@ class GAS_OT_task_file(bpy.types.Operator):
         elif self.task == "SCULPT":
             _pending.update(what="SCULPT", name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
+        elif self.task in ("RIG", "ANIM") and not model.is_skeletal(model.entity_data(entity_dir)):
+            self.report({"ERROR"}, f"{name} is a static mesh: Rigging and Animation need a skeletal mesh. In GM's "
+                                   "Screen, use Change to Skeletal Mesh on the asset first")
+            return {"CANCELLED"}
         elif self.task == "RIG":
             mdl = model.existing_work_file(entity_dir, "MDL")
             if not mdl:

@@ -334,6 +334,67 @@ def _link_model(asset_dir, data, name):
     return trims
 
 
+def _model_library(asset_dir):
+    """The open Texturing file's link to the asset's model file, or None."""
+    mdl = os.path.normcase(os.path.normpath(model.asset_file(asset_dir)))
+    return next((lib for lib in bpy.data.libraries
+                 if os.path.normcase(os.path.normpath(bpy.path.abspath(lib.filepath))) == mdl), None)
+
+
+def _overrides_of(lib, ids):
+    return [i for i in ids if i.override_library is not None and i.override_library.reference is not None
+            and i.override_library.reference.library == lib]
+
+
+def model_slot_materials(asset_dir):
+    """The open Texturing file's materials on the model's meshes: {mesh name in the model: [(slot link, material
+    name or "")]}."""
+    lib = _model_library(asset_dir)
+    return {} if lib is None else {
+        ob.override_library.reference.name: [(s.link, s.material.name if s.material else "") for s in ob.material_slots]
+        for ob in _overrides_of(lib, bpy.data.objects)}
+
+
+def _swap_prefix(n):
+    for a, b in (("SM_", "SK_"), ("SK_", "SM_"), ("UCX_SM_", "UCX_SK_"), ("UCX_SK_", "UCX_SM_")):
+        if n.startswith(a):
+            return b + n[len(a):]
+    return n
+
+
+def relink_model(asset_dir, data, materials=None, renames=()):
+    """Texturing file: link the model again when its export collection was renamed (the asset changed to skeletal:
+    EXPORT_SM_<Asset> -> EXPORT_SK_<Asset>), keeping this file's materials. materials: model_slot_materials() taken
+    before the model was changed (default: as they are now); renames: [(old mesh name, new)] in the model.
+    Returns True when the model was linked again."""
+    name = model.entity_name(asset_dir, data)
+    want = export_collection_name(name, data.get("mesh_type", "static").upper())
+    lib = _model_library(asset_dir)
+    if lib is None or any(c.library == lib and c.name == want for c in bpy.data.collections):
+        return False
+    with bpy.data.libraries.load(model.asset_file(asset_dir), link=True) as (src, _dst):
+        if want not in src.collections:
+            return False                                # the model hasn't been changed yet
+    mats = model_slot_materials(asset_dir) if materials is None else materials
+    for ob in _overrides_of(lib, bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    for c in _overrides_of(lib, bpy.data.collections):
+        bpy.data.collections.remove(c)
+    bpy.data.libraries.remove(lib)
+    _link_model(asset_dir, data, name)
+    back = {new: old for old, new in renames}
+    for ob in _overrides_of(_model_library(asset_dir), bpy.data.objects):
+        ref = ob.override_library.reference.name
+        saved = mats.get(back.get(ref, ref)) or mats.get(_swap_prefix(ref)) or []
+        for slot, (link, mat_name) in zip(ob.material_slots, saved):
+            mat = next((m for m in bpy.data.materials if m.name == mat_name and m.library is None), None)
+            if link == "OBJECT" and mat is not None:
+                slot.link = "OBJECT"
+                slot.material = mat
+    log(f"{os.path.basename(bpy.data.filepath)}: linked {want} from the model")
+    return True
+
+
 def _preview_plane(name, material):
     """A Material asset (trim sheet): a 2 m preview plane carrying the material <Name>."""
     coll = ensure_collection("Preview")
@@ -462,8 +523,8 @@ def on_save_pre(*_args):
         _model_materials()
         asset_dir, data = current_asset()
         if asset_dir:
-            from .export import apply_object_names
-            for old, new in apply_object_names(asset_dir, data):
+            from .export import apply_export_collection_name, apply_object_names
+            for old, new in apply_export_collection_name(asset_dir, data) + apply_object_names(asset_dir, data):
                 log(f"Renamed {old} -> {new}")
     if task == "RIG":
         asset_dir, data = current_asset()
@@ -653,7 +714,25 @@ def export_maps(scene, out_dir):
 classes = (GAS_OT_uv_checker, GAS_OT_load_trim, GAS_OT_confirm_trims)
 
 
+@bpy.app.handlers.persistent
+def on_load_post(*_args):
+    """A Texturing file whose model was renamed after the asset changed to skeletal (the model saved while the
+    background update couldn't reach this file) links it again, materials kept. Background jobs do it themselves."""
+    if bpy.app.background or not bpy.data.filepath or current_task() != "TEX":
+        return
+    asset_dir = model.find_entity_dir(bpy.data.filepath)
+    data = model.entity_data(asset_dir) if asset_dir else {}
+    if not asset_dir or not model.is_skeletal(data) or not data.get("changed_to_skeletal"):
+        return
+    try:
+        relink_model(asset_dir, data)
+    except Exception as e:  # noqa: BLE001
+        log(f"Could not link the model again: {e}")
+
+
 def register():
+    if on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(on_load_post)
     if on_save_pre not in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.append(on_save_pre)
     if on_save_post not in bpy.app.handlers.save_post:
@@ -661,6 +740,8 @@ def register():
 
 
 def unregister():
+    if on_load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(on_load_post)
     if on_save_pre in bpy.app.handlers.save_pre:
         bpy.app.handlers.save_pre.remove(on_save_pre)
     if on_save_post in bpy.app.handlers.save_post:

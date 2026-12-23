@@ -9,7 +9,7 @@ import os
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from gms_core import publish, ue_paths
+from gms_core import publish, skeletal, ue_paths
 from gms_core import model as pc
 from .. import APP_NAME
 from ..core import jobs
@@ -212,6 +212,54 @@ class Actions(OpenActions, ProjectActions):
             return res
         self.jobs.run(f"Importing into Unreal: {e.name}", work, on_done=lambda _r: self._after_change(e.key),
                       success_text=f"{e.name}: imported into Unreal from its Export folder")
+
+    # ------------------------------------------------------------------ mesh type
+    def change_to_skeletal(self, e):
+        """Change a static mesh asset to skeletal (Rigging and Animation added), after a confirmation that says
+        what changes."""
+        if not self.project:
+            return False
+        e = self._fresh(e)
+        why = skeletal.problem(e.dir, e.data)
+        if why:
+            self.warn(why)
+            return False
+        new = skeletal.skeletal_engine_name(e.data.get("engine_name", ""), e.name)
+        old = e.data.get("engine_name") or pc.engine_asset_name(e.name, "STATIC")
+        files = skeletal.blender_files(e.dir)
+        text = (f"Change {e.name} to a skeletal mesh?\n\n"
+                f"• Its Unreal name becomes {new}, and it gets the Rigging and Animation tasks.\n"
+                + (f"• {', '.join(os.path.basename(f) for f in files)}: the mesh is renamed to {new} (in "
+                   "background Blender; the Texturing file keeps its materials). Save and close these files in "
+                   "Blender first.\n" if files else "")
+                + f"• Unreal is not changed: {old} stays, so everything that uses it keeps working. Publishing the "
+                  f"Rigging file imports {new} next to it as a separate asset.")
+        if QMessageBox.question(self, "Change to Skeletal Mesh", text) != QMessageBox.Yes:
+            return False
+        try:
+            info = self.project.change_to_skeletal(e.key)
+        except (OSError, ValueError) as ex:
+            QMessageBox.warning(self, "Change to Skeletal Mesh", str(ex))
+            return False
+        self._after_change(e.key)
+        note = skeletal.unreal_note(info)
+        if not files:
+            self.notices.show_notice(f"{e.name} is a skeletal mesh now. {note}", "ok")
+            return True
+        if not self.settings["blender_exe"]:
+            self.notices.show_notice(
+                f"{e.name} is a skeletal mesh now. Blender isn't set in Settings, so its files weren't renamed: open "
+                f"{os.path.basename(files[0])} and save it, then open the Texturing file and save it. {note}", "warn")
+            return True
+        root, edir = self.project.root, e.dir
+
+        def work(log, _cancelled):
+            res = skeletal.update_blender_files(root, edir, log)
+            return res if res.get("ok") else {"ok": False, "error": res.get("message")}
+        self.jobs.run(f"Renaming {e.name}'s mesh to {new} in Blender", work,
+                      on_done=lambda _r: self._after_change(e.key),
+                      success_text=f"{e.name} is a skeletal mesh now. {note}")
+        return True
 
     # ------------------------------------------------------------------ create / delete
     def new_asset(self, env=""):

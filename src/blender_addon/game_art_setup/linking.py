@@ -68,9 +68,17 @@ def link_entry(asset_dir):
     raise ValueError(f"{os.path.basename(src)} has no asset library entry: open it and save it once")
 
 
+def _static_entry_name(asset_dir, data):
+    """The entry's name before the asset changed to skeletal (SM_<Asset>), or ""."""
+    if not model.is_skeletal(data) or not model.prefixed(data) or not data.get("changed_to_skeletal"):
+        return ""
+    return model.engine_asset_name(model.entity_name(asset_dir, data), "STATIC")
+
+
 def refresh_entries():
     """Placed assets whose entry is linked from the asset's other work file (the model file, before the textured
-    entry moved to the Texturing file) are switched to the library file's entry. Returns how many."""
+    entry moved to the Texturing file), or under its name before the asset changed to skeletal, are switched to the
+    library file's entry. Returns how many."""
     n = 0
     for c in [c for c in bpy.data.collections if c.library is not None and c.override_library is None]:
         path = _abs(c.library)
@@ -78,10 +86,11 @@ def refresh_entries():
         if tasks not in (["MDL"], ["TEX"]) or model.entity_kind(asset_dir) != "asset":
             continue
         data = model.entity_data(asset_dir)
-        if c.name != model.library_entry_name(asset_dir, data):
+        want = model.library_entry_name(asset_dir, data)
+        if c.name not in (want, _static_entry_name(asset_dir, data)):
             continue
         src = publish.library_file(asset_dir, data)
-        if os.path.normcase(os.path.normpath(src)) == path or not os.path.isfile(src):
+        if (os.path.normcase(os.path.normpath(src)) == path and c.name == want) or not os.path.isfile(src):
             continue
         try:
             new, _p = link_entry(asset_dir)

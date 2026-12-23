@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QHBo
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
-from gms_core import publish, ue_paths
+from gms_core import publish, skeletal, ue_paths
 from gms_core.util import open_path
 from ..core.store import ISSUE_STATUS_LABEL
 from .widgets import ChoiceCombo, FlowLayout, Pill, button, label, status_choices, status_tip, user_choices
@@ -434,6 +434,12 @@ class DetailPanel(QWidget):
             a.setToolTip("Import the files already in the Export folder into Unreal again, without exporting (the "
                          "open editor, else in the background).")
             a.setEnabled(e.publish_status(k) not in ("", "none"))
+        if e.type == "asset" and k == "MDL" and not skeletal.problem(e.dir, e.data):
+            menu.addSeparator()
+            a = menu.addAction("Change to Skeletal Mesh…", lambda: self.actions.change_to_skeletal(self.entity))
+            a.setToolTip("Makes this static mesh a skeletal mesh so it can be rigged and animated: adds the Rigging "
+                         "and Animation tasks and renames SM_ to SK_. Its SM_ mesh in Unreal is not changed. You are "
+                         "asked to confirm first.")
         return menu
 
     @staticmethod

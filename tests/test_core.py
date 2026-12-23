@@ -563,3 +563,16 @@ def test_offline_unreal_script_path(tmp_path, monkeypatch):
     assert os.path.dirname(seen["script"]) == str(up.parent / "Saved" / "GMScreen").replace("\\", "/")
     assert seen["code"] == "print('hi')" and not os.path.exists(seen["script"])
     assert res == {"ok": False, "error": "No result from Unreal: LogPython: Error: something broke"}, res
+
+
+def test_skeletal_names_and_structure():
+    """SM_ -> SK_ names; Check structure never renames a changed asset's static SM_ mesh to its SK_ name."""
+    from gms_core import skeletal, structure
+    assert skeletal.skeletal_engine_name("SM_Pell", "Pell") == "SK_Pell"
+    assert skeletal.skeletal_engine_name("", "Pell") == "SK_Pell"
+    assert skeletal.skeletal_engine_name("Pell_Mesh", "Pell") == "Pell_Mesh"
+    sm = {"cls": "StaticMesh", "name": "SM_Pell", "path": "/Game/Characters/Pell/SM_Pell",
+          "folder": "/Game/Characters/Pell"}
+    assert structure.mesh_rename([sm], "/Game/Characters/Pell", "SK_Pell") == []
+    assert structure.mesh_rename([dict(sm, name="Pell")], "/Game/Characters/Pell", "SM_Pell") == \
+        [["/Game/Characters/Pell/SM_Pell", "/Game/Characters/Pell", "SM_Pell"]]

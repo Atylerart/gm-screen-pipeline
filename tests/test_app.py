@@ -315,3 +315,17 @@ def test_scan_finds_files_in_the_asset_folder(tmp_path):
     assert e.work_file("MDL") == model.asset_file(ad)
     assert e.work_file("ANIM") == model.anim_file(ad)
     assert e.work_file("TEX") == ""
+
+
+def test_change_to_skeletal_from_the_window(win, monkeypatch):
+    """Change to Skeletal Mesh: confirm, then the asset has Rigging and Animation (no Blender files: no job)."""
+    from PySide6.QtWidgets import QMessageBox
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.Yes)
+    crate = win.project.entity("Props/Prop/Crate")
+    assert win.change_to_skeletal(crate)
+    assert "SK_Crate" in asked[0] and "Unreal is not changed" in asked[0]
+    crate = win.project.entity("Props/Prop/Crate")
+    assert crate.mesh_type == "skeletal" and crate.task("RIG") is not None and crate.task("ANIM") is not None
+    assert not win.change_to_skeletal(crate)                      # already skeletal: a notice, nothing asked
+    assert len(asked) == 1

@@ -302,6 +302,29 @@ assert clipped("M_TestPalm_Leaves") and not clipped("M_TestPalm_Bark")
 ip = unreal.import_params(root, palm, textures=model.texture_sets(palm))
 assert ip["masked"] == ["TestPalm_Leaves"] and sorted(ip["textures"]) == ["TestPalm_Bark", "TestPalm_Leaves"], ip
 
+# 3d. the static tree changes to skeletal: asset.json, the model's EXPORT_SK_ collection and SK_ names, the
+# Texturing file links the renamed model again with its materials kept, and the library keeps one entry
+from game_art_setup.gms_core import skeletal  # noqa: E402
+bpy.ops.wm.save_mainfile()
+before = texturing.model_slot_materials(palm)
+assert sorted(before) == ["SM_TestPalm_Frond", "SM_TestPalm_Trunk"], before
+bpy.ops.wm.read_homefile(use_empty=True)
+info = skeletal.change(palm, "me")
+assert (info["engine_before"], info["engine_name"], info["tasks_added"]) == ("SM_TestPalm", "SK_TestPalm",
+                                                                             ["RIG", "ANIM"]), info
+assert model.is_skeletal(model.entity_data(palm)) and skeletal.problem(palm)
+out = jobs.to_skeletal({"root": root, "asset_dir": palm})
+assert sorted(map(os.path.normcase, out["files"])) == sorted(map(os.path.normcase, skeletal.blender_files(palm))), out
+bpy.ops.wm.open_mainfile(filepath=model.asset_file(palm))
+assert "EXPORT_SK_TestPalm" in bpy.data.collections and "EXPORT_SM_TestPalm" not in bpy.data.collections
+assert sorted(o.name for o in bpy.data.collections[common.COLL_LOW].objects) == ["SK_TestPalm_Frond",
+                                                                                  "SK_TestPalm_Trunk"]
+assert bpy.data.collections["SK_TestPalm"].asset_data is not None and "SM_TestPalm" not in bpy.data.collections
+bpy.ops.wm.open_mainfile(filepath=model.tex_file(palm))
+after = texturing.model_slot_materials(palm)
+assert after == {"SK_" + k[3:]: v for k, v in before.items()}, (before, after)
+assert jobs.to_skeletal({"root": root, "asset_dir": palm})["files"] == []          # done: nothing left to change
+
 # 4. character: the model publishes a static SM_ placeholder; the rig lives in its own file and publishes SK_
 hero = model.create_asset(root, "Hero", "Character", "SKELETAL", user="me")
 hero_mdl = model.asset_file(hero)

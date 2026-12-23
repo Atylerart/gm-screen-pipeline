@@ -21,7 +21,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from gms_core import layout, model, project
+from gms_core import layout, model, project, skeletal
 from gms_core.util import now_iso, os_display_name, os_user, rel
 
 from .listing import Listing, list_dir, read_json_entry
@@ -440,6 +440,15 @@ class Store(TrackerMixin):
         model.update_entity(e.dir, fn)
         self.log("edit", key, text=", ".join(fields))
         return self.reload_entity(key)
+
+    def change_to_skeletal(self, key):
+        """asset.json only (skeletal.change); the Blender files follow in a background job. Returns its info."""
+        e = self.entity(key)
+        self._touched()
+        info = skeletal.change(e.dir, self.user_id or os_user())
+        self.log("edit", key, text=f"changed to skeletal mesh ({info['engine_before']} -> {info['engine_name']})")
+        self.reload_entity(key)
+        return info
 
     def _new_entity(self, folder, kind):
         e = Entity(self.root, folder, model.entity_data(folder), kind)

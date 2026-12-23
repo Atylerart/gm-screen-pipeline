@@ -104,6 +104,16 @@ def _skip(path):
     return any(path == s or path.startswith(s + "/") for s in SKIP_UE)
 
 
+def _same_kind(cls, engine_name):
+    """False for a static mesh when the asset's name is SK_ (it was changed to skeletal: its SM_ mesh stays as it
+    is until the SK_ one replaces it by hand), and the other way round."""
+    if engine_name.startswith("SK_"):
+        return cls != "StaticMesh"
+    if engine_name.startswith("SM_"):
+        return cls != "SkeletalMesh"
+    return True
+
+
 def mesh_rename(items, folder, engine_name):
     """[src, folder, new name] for an asset's Unreal items: the one mesh is renamed to the pipeline name
     (SM_<Asset> / SK_<Asset>) so publishes reimport into it; everything else keeps its name."""
@@ -111,7 +121,8 @@ def mesh_rename(items, folder, engine_name):
     out = []
     for it in items:
         name = ""
-        if len(meshes) == 1 and it is meshes[0] and it["name"] != engine_name:
+        if len(meshes) == 1 and it is meshes[0] and it["name"] != engine_name and \
+                _same_kind(it["cls"], engine_name):
             name = engine_name
         if it["folder"] != folder or name:
             out.append([it["path"], folder, name])

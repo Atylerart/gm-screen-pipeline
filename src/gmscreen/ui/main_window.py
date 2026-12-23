@@ -185,6 +185,7 @@ class MainWindow(QMainWindow, Actions):
             b.open_requested.connect(self.open_requested)
             b.bulk_status.connect(self.set_status)
             b.delete_requested.connect(self.delete_entities)
+            b.skeletal_requested.connect(self.change_to_skeletal)
             b.bulk_assign.connect(self.set_assignee)
         self.assets.new_requested.connect(self.new_asset)
         self.assets.publish_requested.connect(self.choose_publish)

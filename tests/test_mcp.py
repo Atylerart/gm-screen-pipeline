@@ -147,7 +147,8 @@ def test_read_tools(box, proj):
 def test_tracking_tools(box, proj):
     r = call(box, "set_task_status", item="Crate", task="Modeling", status="wip")
     assert r == {"item": r["item"], "task": "MDL", "from": "not_started", "to": "wip", "item_status": r["item_status"]}
-    assert "has no task" in call_err(box, "set_task_status", item="Crate", task="RIG", status="wip")
+    assert "change_to_skeletal" in call_err(box, "set_task_status", item="Crate", task="RIG", status="wip")
+    assert "has no task" in call_err(box, "set_task_status", item="Crate", task="BLOCKOUT", status="wip")
     assert call(box, "assign_task", item="Crate", task="MDL", user="me")["assignee"]
     call(box, "add_note", item="Crate", task="MDL", text="Bevel the edges")
     u = call(box, "update_item", item="Crate", priority="high", tags=["hero"], milestone="Alpha")
@@ -340,3 +341,19 @@ def test_vendored_app_has_the_server(tmp_path):
     out = vendor.build_app(str(tmp_path / "app"))
     assert os.path.isfile(os.path.join(out, "gmscreen", "mcp", "server.py"))
     assert os.path.isfile(os.path.join(out, "gmscreen", "mcp", "skill", "gm-screen", "SKILL.md"))
+
+
+def test_change_to_skeletal(box, proj):
+    """A static asset becomes skeletal (Rigging and Animation added); Unreal's SM_ is left alone."""
+    from gms_core import model
+    assert "change_to_skeletal" in call_err(box, "open_task", item="Crate", task="RIG")
+    open(model.asset_file(proj["crate"]), "wb").close()        # a model file (no Blender here: not renamed)
+    r = call(box, "change_to_skeletal", item="Crate")
+    assert (r["engine_name_before"], r["engine_name"], r["tasks_added"]) == ("SM_Crate", "SK_Crate", ["RIG", "ANIM"])
+    assert "SM_Crate stays" in r["unreal"] and "Not renamed" in r["blender_files"], r
+    data = model.entity_data(proj["crate"])
+    assert data["mesh_type"] == "skeletal" and data["engine_name"] == "SK_Crate" and \
+        data["changed_to_skeletal"]["static_engine_name"] == "SM_Crate"
+    assert {"RIG", "ANIM"} <= set(call(box, "get_item", item="Crate")["task_statuses"])
+    assert "already a skeletal mesh" in call_err(box, "change_to_skeletal", item="Crate")
+    assert any("skeletal" in a.get("text", "") for a in call(box, "list_activity", item="Crate")["activity"])
