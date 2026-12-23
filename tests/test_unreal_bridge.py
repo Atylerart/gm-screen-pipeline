@@ -651,3 +651,17 @@ def test_skeletal_mesh_gets_its_material_instance(monkeypatch):
     assert mesh.stored[0].get_editor_property("material_interface").get_path_name() == mi.path
     assert logged[-1] == "Assigned 1 material slot(s) on SK_Pell" and not ns["WARN"], (logged, ns["WARN"])
     ue.EditorAssetLibrary.save_asset.assert_called_with("/Game/Characters/Pell/SK_Pell", only_if_is_dirty=False)
+
+
+def test_rig_and_animation_imports_convert_units(monkeypatch):
+    """Rigs are exported in metres ("FBX All"): skeletal meshes and their animations are converted to centimetres
+    on import (else SK_ is 100x too small); static meshes (already centimetres) are not."""
+    ue = mock.MagicMock()
+    ue.FbxImportUI.side_effect = lambda: mock.MagicMock()
+    ns = _import_ns(monkeypatch, ue)
+    for kind, prop in (("skeletal", "skeletal_mesh_import_data"), ("animation", "anim_sequence_import_data")):
+        ui = ns["fbx_options"](kind, skeleton=object())
+        ui.get_editor_property(prop).set_editor_property.assert_any_call("convert_scene_unit", True)
+    ui = ns["fbx_options"]("static")
+    calls = ui.get_editor_property("static_mesh_import_data").set_editor_property.call_args_list
+    assert not any(c.args[0] == "convert_scene_unit" for c in calls)

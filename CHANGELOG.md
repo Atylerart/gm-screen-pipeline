@@ -9,6 +9,7 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Fixed
+- Rigged meshes and their animations arrived in Unreal 100x too small: the skeletal and animation imports now convert the rig's metres to centimetres (convert_scene_unit). Static meshes are unchanged.
 - Skeletal publish left SK_ meshes grey in Unreal: each material slot is now written back into the mesh's slot array before it is set, the mesh is saved even though Unreal doesn't mark it changed (only_if_is_dirty=False), and the log counts only slots that really hold their material instance (a warning in the publish result otherwise).
 - Open in Painter on an asset with no Painter project but with textures already in its export folder (e.g. baked in
   Blender) made a new project whose first export wrote over those textures. They are now moved, unchanged, into

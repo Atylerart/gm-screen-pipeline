@@ -103,12 +103,16 @@ def fbx_options(kind, skeleton=None, collision=False):
             ui.set_editor_property("skeleton", skeleton)
         d = ui.get_editor_property("skeletal_mesh_import_data")
         d.set_editor_property("import_morph_targets", True)
+        # rigs are exported "FBX All" (metres in the file's unit scale): Unreal must convert them to centimetres, or
+        # SK_ arrives 100x too small. Animations get the same conversion so they match the mesh.
+        d.set_editor_property("convert_scene_unit", True)
     else:  # animation
         ui.set_editor_property("import_mesh", False)
         ui.set_editor_property("import_as_skeletal", True)
         ui.set_editor_property("import_animations", True)
         ui.set_editor_property("mesh_type_to_import", unreal.FBXImportType.FBXIT_ANIMATION)
         ui.set_editor_property("skeleton", skeleton)
+        ui.get_editor_property("anim_sequence_import_data").set_editor_property("convert_scene_unit", True)
     return ui
 
 
