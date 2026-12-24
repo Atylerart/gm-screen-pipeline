@@ -206,6 +206,9 @@ def task_state(asset_dir, task, data=None):
     Texturing file, and turns orange again only when the model file itself changes). "" for tasks with nothing to
     publish."""
     data = data if data is not None else model.entity_data(asset_dir)
+    if task == "CONCEPT":
+        from . import concept
+        return concept.state(asset_dir, data)
     part = part_of(task)
     if not part or model.entity_kind(asset_dir) != "asset":
         return ""
@@ -581,9 +584,14 @@ def update_library(root, asset_dir, log=print, skip=()):
 
 
 def publish_task(root, entity_dir, task, comment="", user="", exporter=None, update_ue=True, log=print,
-                 library=True):
+                 library=True, files=None):
     """Publish the parts a task makes (Modeling / Rigging: mesh, Texturing: mesh with its materials + textures,
-    Painting: textures, Animation: anims). Several parts: one result (ok when all were published)."""
+    Painting: textures, Animation: anims). Several parts: one result (ok when all were published). Concept (assets
+    and environments): the flattened images of its paintings into Ref/ (files: which paintings; None: every one
+    saved after its last publish), nothing to Unreal."""
+    if task == "CONCEPT":
+        from . import concept
+        return concept.publish(root, entity_dir, files, comment, user, log)
     parts = parts_of_task(entity_dir, task) if model.entity_kind(entity_dir) == "asset" else []
     if not parts:
         label = model.TASK_LABELS.get(task, task)

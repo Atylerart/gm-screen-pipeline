@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from gms_core import apps, layout, publish, skeletal, ue_paths, unreal
+from gms_core import apps, concept, layout, publish, skeletal, ue_paths, unreal
 from gms_core import model as pc
 from gms_core import project as gp
 from gms_core.util import open_path
@@ -29,7 +29,7 @@ STATUS_IDS = pc.STATUS_IDS
 ISSUE_STATUS_IDS = [s[0] for s in ISSUE_STATUSES]
 ISSUE_TYPE_IDS = [s[0] for s in ISSUE_TYPES]
 ISSUE_PRIORITY_IDS = [s[0] for s in ISSUE_PRIORITIES]
-ALL_TASKS = pc.ASSET_TASKS + pc.ENV_TASK_IDS
+ALL_TASKS = pc.TASK_ORDER
 
 
 class ToolError(Exception):
@@ -55,7 +55,7 @@ def skill_text(path=SKILL_FILE):
 INSTRUCTIONS = skill_text() or f"""GM's Screen is a game-art pipeline and tracker (Unreal Engine 5, Blender, Substance 3D Painter).
 Every tool takes an optional "project" (folder path or name); without it, the project last opened in GM's Screen is
 used. Items are assets and environments, named by name or key. Asset tasks: {", ".join(pc.ASSET_TASKS)}.
-Environment tasks: {", ".join(pc.ENV_TASK_IDS)}. Task statuses: {", ".join(STATUS_IDS)}."""
+Environment tasks: {", ".join(pc.ENV_ALL_TASKS)}. Task statuses: {", ".join(STATUS_IDS)}."""
 
 
 # ---------------------------------------------------------------------------
@@ -155,12 +155,17 @@ TOOLS = [
     _tool("open_task", "Open task",
           "Open a task in its app on this PC, like double-clicking it in GM's Screen: the Blender file "
           "(Modeling, Rigging, Animation, Texturing, environment steps), Painter or Designer (Texturing with app), "
-          "Unreal (Implementation, or an environment step's sublevel with app=unreal), or the Ref folder (Concept). "
+          "Unreal (Implementation, or an environment step's sublevel with app=unreal), or Concept: a painting "
+          "(.psd) in Photoshop or Moko, the <Name>_Concept.blend in Blender, or the Ref folder (app=folder); "
+          "without app, Concept opens in the user's own choice (Settings > Applications > Concept opens in). "
           "A task without a file yet is created only with create_if_missing=true. A Not Started / Ready task "
           "becomes In Progress when that GM's Screen setting is on.",
           {"item": ITEM, "task": TASK,
-           "app": _s("painter or designer for Texturing; unreal for an environment step's level. Optional.",
-                     enum=["blender", "painter", "designer", "unreal"]),
+           "app": _s("painter or designer for Texturing; unreal for an environment step's level; photoshop, moko, "
+                     "blender or folder for Concept. Optional.",
+                     enum=["blender", "painter", "designer", "unreal", "photoshop", "moko", "folder"]),
+           "painting": _s("Concept in Photoshop / Moko: the painting's file name (get_item lists them), or new for a "
+                          "blank one. Needed when the item has several paintings."),
            "create_if_missing": {"type": "boolean",
                                  "description": "Create the task's file when it doesn't exist yet (default false)."},
            "blender": _s("When Blender is already open: running (open it there; Blender asks to save its current "
@@ -171,11 +176,16 @@ TOOLS = [
           read_only=True),
     _tool("publish", "Publish",
           "Publish asset tasks: check and export each saved work file into the asset's Export folder, then import "
-          "it into Unreal. Several run one after the other. Give items, or item + task for one.",
+          "it into Unreal. Concept (assets and environments) instead writes its paintings' flattened images into "
+          "the Ref folder (nothing goes to Unreal). Several run one after the other. Give items, or item + task "
+          "for one.",
           {"items": {"type": "array", "description": "Tasks to publish.",
                      "items": {"type": "object", "properties": {"item": ITEM, "task": TASK},
                                "required": ["item", "task"]}},
            "item": ITEM, "task": TASK,
+           "paintings": {"type": "array", "items": {"type": "string"},
+                         "description": "Concept only: file names of the paintings to publish (default: every one "
+                                        "saved after its last publish or never published)."},
            "comment": _s("What changed (shown in Activity). Optional.")}, open_world=True),
     _tool("push_to_unreal", "Push to Unreal",
           "Import a task's last publish (the files already in the asset's Export folder) into Unreal again, "
@@ -533,8 +543,14 @@ class Toolbox:
                     row["work_file_to_create"] = pc.work_file(e.dir, k)
             if e.type == "asset" and publish.part_of(k):
                 row["publish"] = e.publish_status(k) or "none"
-            if e.type == "environment":
+            if e.type == "environment" and k in pc.ENV_TASK_IDS:
                 row["unreal_sublevel"] = ue_paths.env_sublevel(st.root, e.dir, k)
+            if k == "CONCEPT":
+                row["paintings"] = [{"file": os.path.basename(p), "publish": concept.painting_state(e.dir, p, e.data)}
+                                    for p in concept.paintings(e.dir)]
+                row["publish"] = e.publish_status(k) or "none"
+                row["blender_file"] = e.work_file(k) or ""
+                row["opens_in"] = apps.concept_app(self.settings().data)
             tasks.append(row)
         if e.type == "asset" and "TEX" in dict(e.tasks()):
             tasks[[r["task"] for r in tasks].index("TEX")]["painter_project"] = pc.painter_project(e.dir)
@@ -678,12 +694,17 @@ class Toolbox:
         return out
 
     # --- opening
-    def t_open_task(self, item, task, project="", app="", create_if_missing=False, blender="running"):
+    def t_open_task(self, item, task, project="", app="", create_if_missing=False, blender="running", painting=""):
         st = self._store(project)
         e = self._entity(st, item)
         k = self._task(e, task)
         kind = e.task_app(k)
-        if app == "unreal" and e.type == "environment":
+        if k == "CONCEPT":
+            app = app or apps.concept_app(self.settings().data)
+            if app in apps.PAINT_APPS:
+                return self._open_painting(st, e, app, painting, create_if_missing)
+            kind = "files" if app == "folder" else "blender"
+        if app == "unreal" and e.type == "environment" and k in pc.ENV_TASK_IDS:
             return self._open_level(st, e, k, False)
         if k == "TEX" and app in ("painter", "designer"):
             return self._open_tex(st, e, app, create_if_missing)
@@ -740,6 +761,33 @@ class Toolbox:
                               choose=choose)
         self._started(st, e, k, out)
         return {"creating": out, "how": how}
+
+    def _open_painting(self, st, e, app, painting, create_if_missing):
+        label = apps.app_label(app)
+        self._need_app(apps.PAINT_APPS[app]["setting"], label)
+        have = concept.paintings(e.dir)
+        if painting and painting.lower() != "new":
+            hit = [p for p in have if os.path.basename(p).lower() == painting.lower()
+                   or concept.painting_label(e.dir, p).lower() == painting.lower()]
+            if not hit:
+                raise ToolError(f"{e.name} has no painting {painting!r}. Its paintings: "
+                                + (", ".join(os.path.basename(p) for p in have) or "none") + ".")
+            path = hit[0]
+        elif not painting and len(have) == 1:
+            path = have[0]
+        elif not painting and have:
+            raise ToolError(f"{e.name} has {len(have)} paintings: " + ", ".join(os.path.basename(p) for p in have)
+                            + ". Give painting (a file name, or new for a blank one).")
+        else:
+            path = concept.next_painting(e.dir)
+            if not create_if_missing and painting.lower() != "new":
+                raise ToolError(f"{e.name} has no concept painting yet. Call open_task again with "
+                                f"create_if_missing=true to make a blank {os.path.basename(path)} and open it in "
+                                f"{label}.")
+            concept.write_blank_psd(path)
+        how = apps.open_painting(app, path)
+        self._started(st, e, "CONCEPT", path)
+        return {"opened": path, "how": how}
 
     def _open_tex(self, st, e, app, create_if_missing):
         if app == "designer":
@@ -820,14 +868,15 @@ class Toolbox:
     def t_list_unpublished(self, project=""):
         st = self._store(project)
         out = []
-        for e in sorted(st.assets.values(), key=lambda a: a.name.lower()):
+        items = list(st.assets.values()) + list(st.envs.values())
+        for e in sorted(items, key=lambda a: a.name.lower()):
             for k, _t in e.tasks():
                 if e.publish_status(k) == "changed":
                     out.append({"item": e.key, "name": e.name, "task": k, "label": e.task_label(k),
                                 "work_file": e.work_file(k) or ""})
         return {"project": st.name, "count": len(out), "tasks": out}
 
-    def t_publish(self, project="", items=None, item="", task="", comment=""):
+    def t_publish(self, project="", items=None, item="", task="", comment="", paintings=None):
         st = self._store(project)
         want = list(items or [])
         if item or task:
@@ -837,8 +886,24 @@ class Toolbox:
         todo, problems = [], []
         for w in want:
             try:
-                e = self._entity(st, w.get("item", ""), "asset")
+                e = self._entity(st, w.get("item", ""))
                 k = self._task(e, w.get("task", ""))
+                if k == "CONCEPT":
+                    have = concept.paintings(e.dir)
+                    if not have:
+                        raise ToolError(f"{e.name} has no concept paintings to publish.")
+                    if paintings:
+                        names = {os.path.basename(p).lower(): p for p in have}
+                        missing = [n for n in paintings if n.lower() not in names]
+                        if missing:
+                            raise ToolError(f"{e.name} has no painting " + ", ".join(missing) + ".")
+                        files = [names[n.lower()] for n in paintings]
+                    else:
+                        files = None
+                    todo.append((e.key, e.name, e.dir, k, e.task_label(k), files))
+                    continue
+                if e.type != "asset":
+                    raise ToolError(f"{e.name} is an environment: its steps are synced as levels, not published.")
                 if not publish.part_of(k):
                     raise ToolError(f"{e.name} {e.task_label(k)} has nothing to publish (it is done in Unreal or "
                                     "synced as a level).")
@@ -847,7 +912,7 @@ class Toolbox:
                     self._need_app("blender_exe", "Blender")
                     if not e.work_file(k):
                         raise ToolError(f"{e.name} {e.task_label(k)} has no work file to publish yet.")
-                todo.append((e.key, e.name, e.dir, k, e.task_label(k)))
+                todo.append((e.key, e.name, e.dir, k, e.task_label(k), None))
             except ToolError as ex:
                 problems.append(str(ex))
         if problems:
@@ -856,10 +921,10 @@ class Toolbox:
 
         def work(log):
             results, ok_all = [], True
-            for i, (key, name, edir, k, label) in enumerate(todo, 1):
+            for i, (key, name, edir, k, label, files) in enumerate(todo, 1):
                 log(f"--- {i}/{len(todo)}: {name} {label}")
                 try:
-                    res = publish.publish_task(root, edir, k, comment=note, user=user, log=log)
+                    res = publish.publish_task(root, edir, k, comment=note, user=user, log=log, files=files)
                 except Exception as ex:  # noqa: BLE001  (one failure must not stop the others)
                     res = {"ok": False, "message": str(ex)}
                 ok_all = ok_all and bool(res.get("ok"))

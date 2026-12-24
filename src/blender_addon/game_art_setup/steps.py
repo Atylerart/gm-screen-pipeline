@@ -57,7 +57,10 @@ class GAS_OT_task_file(bpy.types.Operator):
             bpy.ops.wm.open_mainfile(filepath=target)
             return {"FINISHED"}
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        if model.entity_kind(entity_dir) == "environment":
+        if self.task == "CONCEPT":
+            _pending.update(what="CONCEPT", name=name, entity_dir=entity_dir, target=target)
+            bpy.ops.wm.read_homefile()
+        elif model.entity_kind(entity_dir) == "environment":
             _pending.update(what="ENV", task=self.task, name=name, entity_dir=entity_dir, target=target)
             bpy.ops.wm.read_homefile()
         elif self.task == "TEX":
@@ -105,8 +108,8 @@ def on_load_post(*_args):
     if not job:
         return
     try:
-        {"ANIM": _finish_anim, "ENV": _finish_env, "RIG": _finish_rig, "SCULPT": _finish_sculpt,
-         "TEX": _finish_tex}[job["what"]](job)
+        {"ANIM": _finish_anim, "CONCEPT": _finish_concept, "ENV": _finish_env, "RIG": _finish_rig,
+         "SCULPT": _finish_sculpt, "TEX": _finish_tex}[job["what"]](job)
     except Exception as e:  # noqa: BLE001  (the file is open either way)
         log(f"Setting up the new file failed: {e}")
     forget_current()
@@ -134,6 +137,19 @@ def _finish_sculpt(job):
     ensure_collection("Sculpt")
     bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
     set_task(job["entity_dir"], "SCULPT", "wip", job["target"])
+
+
+def _finish_concept(job):
+    """<Name>_Concept.blend: a 3D base to paint concept art over. Metric units, the Ref collection (not rendered),
+    an empty Concept collection to block shapes in, saved. Never published."""
+    clear_startup_objects(bpy.context.scene)
+    scene = bpy.context.scene
+    set_units(scene)
+    set_view_transform(scene)
+    ensure_collection(COLL_REF).hide_render = True
+    ensure_collection("Concept")
+    bpy.ops.wm.save_as_mainfile(filepath=job["target"], check_existing=False)
+    set_task(job["entity_dir"], "CONCEPT", "wip", job["target"])
 
 
 def link_step_guides(env_dir, task):

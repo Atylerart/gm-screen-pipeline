@@ -8,7 +8,7 @@ asset.json (one per asset folder):
      "exports": {...}, "publish": {PART: {...}} (gms_core.publish), "ue": {"skeleton", "anim_dir", "anims"}}
 environment.json:
     {"schema": 1, "type": "environment", "name", "description", "created", "created_by", "updated",
-     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}}
+     "tasks": {CONCEPT, BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}}
 Work files, no version numbers (version control keeps the history):
     <Asset>.blend                       Modeling and Rigging (Blockout / High / Low / Collision collections)
     <Asset>.spp                         Texturing
@@ -30,7 +30,8 @@ THUMBNAIL_FILE = "thumbnail.png"
 # Tasks
 # ---------------------------------------------------------------------------
 # Asset tasks in pipeline order (the asset type decides which it has, see CATEGORIES):
-#   CONCEPT    reference and concept images in Ref/ (no work file)
+#   CONCEPT    reference and concept images in Ref/; optionally <Name>_Concept.blend, a 3D base to paint over
+#              (assets and environments; never published)
 #   SCULPT     <Asset>_Sculpt.blend (characters and hero assets)
 #   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
 #   TEX        <Asset>_Tex.blend (Blender): links the model read-only and applies its materials (trim sheets,
@@ -52,6 +53,8 @@ ENV_TASKS = [
 ]
 ENV_TASK_IDS = [t[0] for t in ENV_TASKS]
 ENV_STEP = {t[0]: t[3] for t in ENV_TASKS}
+# Everything an environment tracks: Concept (images in Ref/, no Blender file or sublevel) before its Blender steps.
+ENV_ALL_TASKS = ["CONCEPT"] + ENV_TASK_IDS
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
 TASK_LABELS = {"CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing",
                "RIG": "Rigging", "ANIM": "Animation", "IMPLEMENT": "Implementation"}
@@ -222,6 +225,8 @@ def env_task(task_id):
     for t in ENV_TASKS:
         if t[0] == task_id:
             return t
+    if task_id == "CONCEPT":
+        return ("CONCEPT", TASK_LABELS["CONCEPT"], TASK_CODES["CONCEPT"], "")
     return (task_id, task_id.title(), task_id[:3], "blender")
 
 
@@ -312,6 +317,8 @@ def file_tasks(path):
         return "", []
     kind = entity_kind(ed)
     p = os.path.normcase(os.path.normpath(path))
+    if p == os.path.normcase(concept_file(ed)):
+        return ed, ["CONCEPT"]
     if kind == "environment":
         return ed, [t for t in ENV_TASK_IDS if p == os.path.normcase(env_file(ed, t))]
     if p == os.path.normcase(asset_file(ed)):
@@ -461,13 +468,31 @@ def sculpt_file(asset_dir, name=None):
     return os.path.join(asset_dir, layout.for_path(asset_dir).sculpt_file(name) + ".blend")
 
 
+def concept_file(entity_dir, name=None):
+    """<Name>_Concept.blend: an asset's or environment's Concept file, a 3D base to paint concept art over (the
+    finished images go in Ref/). Optional, and never published."""
+    name = name or entity_name(entity_dir)
+    return os.path.join(entity_dir, layout.for_path(entity_dir).concept_file(name) + ".blend")
+
+
+def blender_file(entity_dir, task):
+    """The .blend a task opens in Blender (Concept: its optional Concept file), or ""."""
+    if task == "CONCEPT":
+        return concept_file(entity_dir)
+    f = work_file(entity_dir, task)
+    return f if f.endswith(".blend") else ""
+
+
 def painter_project(asset_dir, name=None):
     name = name or entity_name(asset_dir)
     return os.path.join(asset_dir, layout.for_path(asset_dir).painter_file(name) + ".spp")
 
 
 def work_file(entity_dir, task):
-    """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks."""
+    """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks. Concept: its optional
+    <Name>_Concept.blend (the paintings are concept.paintings)."""
+    if task == "CONCEPT":
+        return concept_file(entity_dir)
     if entity_kind(entity_dir) == "environment":
         return env_file(entity_dir, task) if task in ENV_TASK_IDS else ""
     if task == "TEX":
@@ -559,7 +584,7 @@ def new_env_json(name, user=None, description="", assignee=""):
     return {
         "schema": SCHEMA_VERSION, "type": "environment", "name": name, "description": description,
         "created": t, "created_by": user or os_user(), "updated": t, "naming": NAMING,
-        "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_TASK_IDS},
+        "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_ALL_TASKS},
     }
 
 

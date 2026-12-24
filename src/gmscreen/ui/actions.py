@@ -9,7 +9,7 @@ import os
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from gms_core import publish, skeletal, ue_paths
+from gms_core import concept, publish, skeletal, ue_paths
 from gms_core import model as pc
 from .. import APP_NAME
 from ..core import jobs
@@ -19,7 +19,8 @@ from .open_actions import OpenActions
 from .project_actions import ProjectActions
 
 APP_NAMES = {"blender_exe": "Blender", "painter_exe": "Substance 3D Painter",
-             "designer_exe": "Substance 3D Designer", "ue_editor_exe": "Unreal Editor"}
+             "designer_exe": "Substance 3D Designer", "ue_editor_exe": "Unreal Editor", "photoshop_exe": "Photoshop",
+             "moko_exe": "Moko"}
 
 
 class Actions(OpenActions, ProjectActions, DriveActions):
@@ -110,7 +111,11 @@ class Actions(OpenActions, ProjectActions, DriveActions):
 
     # ------------------------------------------------------------------ publish
     def publish_task(self, e, task):
-        """Publish button: check and export into the asset's Export folder, then import into Unreal."""
+        """Publish button: check and export into the asset's Export folder, then import into Unreal. Concept: the
+        chosen paintings' flattened images into the Ref folder."""
+        if task == "CONCEPT":
+            self.publish_concept(e)
+            return
         painter_only = task == "TEX" and not e.work_file("TEX")     # no Texturing file yet: Painter's exports
         if not painter_only and not self.need_app("blender_exe"):
             return
@@ -148,6 +153,28 @@ class Actions(OpenActions, ProjectActions, DriveActions):
                     key=f"pub:{e.key}:{task}")
         self.jobs.run(f"Publishing {e.name} {e.task_label(task)}", work, on_done=done, quiet=True)
 
+    def publish_concept(self, e):
+        from .publish_dialog import ConceptPublishDialog
+        if not concept.paintings(e.dir):
+            self.warn(f"{e.name} has no concept paintings yet. Open the Concept task to make one.")
+            return
+        dlg = ConceptPublishDialog(e, self)
+        if not dlg.exec():
+            return
+        files, comment = dlg.chosen(), dlg.comment()
+        root, user = self.project.root, self.project.user_name(self.project.user_id)
+
+        def work(log, _cancelled):
+            return publish.publish_task(root, e.dir, "CONCEPT", comment=comment, user=user, log=log, files=files)
+
+        def done(res):
+            self._after_change(e.key)
+            if not isinstance(res, dict):
+                return
+            self.notices.show_notice(f"{e.name} Concept: {res.get('message')}.", "ok" if res.get("ok") else "error",
+                                     key=f"pub:{e.key}:CONCEPT")
+        self.jobs.run(f"Publishing {e.name} Concept", work, on_done=done, quiet=True)
+
     def choose_publish(self):
         """Choose files to publish: a list of every task with saved, unpublished changes to tick, or Publish all."""
         if not self.project:
@@ -163,7 +190,7 @@ class Actions(OpenActions, ProjectActions, DriveActions):
     def publish_many(self, items, comment=""):
         """Publish [(entity, task)] one after the other in one background job (exports and Unreal imports don't
         run side by side), then one notice with what worked and what didn't."""
-        need_blender = [(e, k) for e, k in items if not (k == "TEX" and not e.work_file("TEX"))]
+        need_blender = [(e, k) for e, k in items if not (k == "TEX" and not e.work_file("TEX")) and k != "CONCEPT"]
         if need_blender and not self.need_app("blender_exe"):
             return
         root, user = self.project.root, self.project.user_name(self.project.user_id)

@@ -44,7 +44,8 @@ def test_new_project_folders(proj):
     assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor_Blockout.blend")
     assert model.work_file(proj["harbor"], "LAYOUT") == os.path.join(proj["harbor"], "Harbor_Layout.blend")
     assert model.file_tasks(model.env_file(proj["harbor"], "DRESSING"))[1] == ["DRESSING"]   # one file per step
-    assert model.work_file(proj["crate"], "CONCEPT") == "" and model.work_file(proj["crate"], "IMPLEMENT") == ""
+    assert model.work_file(proj["crate"], "CONCEPT") == model.concept_file(proj["crate"]) and \
+        model.work_file(proj["crate"], "IMPLEMENT") == ""
     assert model.task_of_path(model.asset_file(proj["crate"])) == (proj["crate"], "MDL")
     assert model.task_of_path(os.path.join(proj["crate"], "Export", "SM_Crate.fbx")) == (proj["crate"], "")
     assert sorted(model.iter_assets(root)) == sorted([proj["crate"], proj["lamp"]])
@@ -576,3 +577,82 @@ def test_skeletal_names_and_structure():
     assert structure.mesh_rename([sm], "/Game/Characters/Pell", "SK_Pell") == []
     assert structure.mesh_rename([dict(sm, name="Pell")], "/Game/Characters/Pell", "SM_Pell") == \
         [["/Game/Characters/Pell/SM_Pell", "/Game/Characters/Pell", "SM_Pell"]]
+
+
+def test_environment_concept_task(proj):
+    """Environments have Concept (Ref/, no Blender file or sublevel); one made before that shows it, and a status
+    set on it is saved, without changing the environment's own status until then."""
+    from gms_core import model
+    from gmscreen.core.store import Store
+    env = proj["harbor"]
+    assert list(model.entity_data(env)["tasks"]) == ["CONCEPT", "BLOCKOUT", "LAYOUT", "DRESSING", "LIGHTING", "POLISH"]
+    assert model.work_file(env, "CONCEPT").endswith("Harbor_Concept.blend") and "CONCEPT" not in model.steps(env)
+
+    def old(d):
+        d["tasks"].pop("CONCEPT")
+        for t in d["tasks"].values():
+            t["status"] = "approved"
+    model.update_entity(env, old)
+    st = Store(proj["root"], "me")
+    st.scan()
+    e = st.envs["Environments/Harbor"]
+    assert [k for k, _ in e.tasks()][0] == "CONCEPT" and e.status() == "approved"
+    assert e.task_label("CONCEPT") == "Concept" and e.task_code("CONCEPT") == "CPT" and e.task_app("CONCEPT") == "files"
+    e = st.set_task_status(e.key, "CONCEPT", "wip")
+    assert model.entity_data(env)["tasks"]["CONCEPT"]["status"] == "wip" and e.status() == "wip"
+
+
+def test_concept_paintings_publish_into_ref(proj):
+    """A Concept task holds several paintings; Publish writes each chosen one's flattened image into Ref/ and the
+    task's dot follows them (none -> current -> changed)."""
+    import struct
+    import zlib
+    from gms_core import concept, model, publish
+    env = proj["harbor"]
+    assert concept.paintings(env) == [] and publish.task_state(env, "CONCEPT") == ""
+    first = concept.write_blank_psd(concept.next_painting(env), size=(64, 32))
+    second = concept.write_blank_psd(concept.next_painting(env), size=(16, 16))
+    assert [os.path.basename(p) for p in concept.paintings(env)] == ["Harbor_Concept.psd", "Harbor_Concept_02.psd"]
+    with pytest.raises(FileExistsError):
+        concept.write_blank_psd(first)
+    assert publish.task_state(env, "CONCEPT") == "none" and concept.to_publish(env) == [first, second]
+    r = publish.publish_task(proj["root"], env, "CONCEPT", user="me", files=[first])
+    png = concept.image_path(env, first)
+    assert r["ok"] and r["files"] == ["Harbor_Concept.png"] and os.path.isfile(png), r
+    with open(png, "rb") as f:
+        data = f.read()
+    w, h = struct.unpack(">II", data[16:24])
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    assert (w, h) == (64, 32) and set(zlib.decompress(idat)[1:64 * 3 + 1]) == {255}
+    assert concept.painting_state(env, first) == "current" and concept.painting_state(env, second) == "none"
+    assert publish.task_state(env, "CONCEPT") == "current"
+    os.remove(first)
+    concept.write_blank_psd(first, size=(32, 32))                   # saved again after its publish
+    assert publish.task_state(env, "CONCEPT") == "changed"
+    r = publish.publish_task(proj["root"], env, "CONCEPT")          # no files: every changed / unpublished one
+    assert r["ok"] and sorted(r["files"]) == ["Harbor_Concept.png", "Harbor_Concept_02.png"]
+    assert publish.task_state(env, "CONCEPT") == "current"
+    assert not publish.publish_task(proj["root"], env, "CONCEPT")["ok"]       # nothing changed
+    assert set(model.entity_data(env)["concept_publish"]) == {"Harbor_Concept.psd", "Harbor_Concept_02.psd"}
+
+
+def test_concept_painting_without_flattened_image(tmp_path):
+    """A .psd saved without its flattened image (Photoshop's Maximize Compatibility off) is refused with how to fix
+    it; 16-bit and grey paintings are read."""
+    import struct
+    from gms_core import concept
+    p = str(tmp_path / "x.psd")
+    concept.write_blank_psd(p, size=(8, 4))
+    data = bytearray(open(p, "rb").read())
+    res = b"8BIM" + struct.pack(">HBxI", 0x0421, 0, 5) + b"\0\0\0\1\0" + b"\0"      # has real merged data: 0
+    data[30:34] = struct.pack(">I", len(res))
+    data[34:34] = res
+    open(p, "wb").write(bytes(data))
+    with pytest.raises(concept.PaintingError, match="Maximize PSD"):
+        concept.read_composite(p)
+    grey16 = str(tmp_path / "g.psd")
+    with open(grey16, "wb") as f:
+        f.write(b"8BPS" + struct.pack(">H6xHIIHH", 1, 1, 2, 3, 16, 1) + struct.pack(">III", 0, 0, 0)
+                + struct.pack(">H", 0) + bytes([0x80, 0, 0x40, 0, 0xFF, 0xFF] * 2))
+    w, h, ch, rows = concept.read_composite(grey16)
+    assert (w, h, ch) == (3, 2, 3) and rows[0] == bytes([0x80] * 3 + [0x40] * 3 + [0xFF] * 3)
