@@ -211,6 +211,7 @@ See the table in section 2.
 | `core/settings.py` | This computer's `settings.json`; saving merges only changed keys (keeps the plugins' keys) |
 | `core/integrations.py` | Install / update / remove the add-on, Painter plugin and Unreal bridge (also the installer's CLI) |
 | `core/jobs.py` | Background Blender work: first asset / environment file, path remap after a layout change |
+| `core/drive.py` | Google Drive copy: the signed-in accounts, the path in Drive, what is copied and when |
 | `core/setupcheck.py` | The setup check rows (your name, app paths, integrations, Unreal project) |
 | `core/blendthumb.py` | Thumbnails read from `.blend` files without Blender |
 | `mcp/server.py` | GM's Screen for Claude: the MCP protocol over stdin / stdout (`gm_screen.py --mcp`, no Qt) |
@@ -220,6 +221,7 @@ See the table in section 2.
 | `ui/actions.py` | Tracker changes, Publish, create, delete (the window inherits it and the two below) |
 | `ui/open_actions.py` | Opening a task in its app, Previous / Next step, first Blender files, levels and sublevels |
 | `ui/project_actions.py` | Setup check, settings, folder layout changes, set up from a folder, Convert |
+| `ui/drive_actions.py` | File > Link to Google Drive: pick the account, first copy, updates after changes |
 | `ui/adopt.py` | The Convert and Check structure windows |
 | `ui/browser.py` | Assets / Environments grid and table, filters, bulk status / assign / delete |
 | `ui/detail.py` | The right-hand panel: task rows (status, assignee, Open, Publish, status dot), notes, info, activity |
