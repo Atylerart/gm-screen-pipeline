@@ -150,6 +150,14 @@ assert [s.material.name for s in low.material_slots] == ["M_Crate", "M_Wood"]
 assert texturing.trim_dir_of(low.material_slots[1].material) == wood
 bpy.ops.wm.save_mainfile()
 
+assert bpy.ops.gameart.task_file(task="CONCEPT") == {"FINISHED"}                   # new Crate_Concept.blend
+assert os.path.normcase(bpy.data.filepath) == os.path.normcase(model.concept_file(ad)), bpy.data.filepath
+assert "Concept" in bpy.data.collections and common.COLL_REF in bpy.data.collections
+assert model.entity_data(ad)["tasks"]["CONCEPT"]["status"] == "wip"
+assert model.file_tasks(bpy.data.filepath) == (ad, ["CONCEPT"])
+bpy.ops.wm.open_mainfile(filepath=model.asset_file(ad))
+common.forget_current()
+
 assert bpy.ops.gameart.task_file(task="TEX") == {"FINISHED"}                       # new Crate_Tex.blend
 assert os.path.normcase(bpy.data.filepath) == os.path.normcase(model.tex_file(ad)), bpy.data.filepath
 common.forget_current()

@@ -58,6 +58,19 @@ def plan(root, old, new):
             moves.append({"src": os.path.join(parent, a), "dst": os.path.join(parent, b), "why": why})
 
     ents = _entities(root, old)
+    for kind, d, name in ents:          # Concept (assets and environments): the .blend and every painting
+        a = old.get("concept_file", "{asset}_Concept").format(asset=name)
+        b = new.get("concept_file", "{asset}_Concept").format(asset=name)
+        if a == b:
+            continue
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            names = []
+        for n in names:
+            stem, ext = os.path.splitext(n)
+            if stem.lower().startswith(a.lower()) and ext.lower() in (".blend", ".psd", ".psb"):
+                rename(d, n, b + stem[len(a):] + ext, "concept file name")
     for kind, d, name in ents:
         if kind != "asset":
             continue

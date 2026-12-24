@@ -401,6 +401,42 @@ def write_painter_job(root, asset_dir, mode, low="", high=""):
     return path
 
 
+# ---------------------------------------------------------------------------
+# Painting apps (Concept). To add one: an entry here, its path setting in GM's Screen's settings.py (DEFAULTS +
+# a detect_ function) and a row in Settings > Applications.
+# ---------------------------------------------------------------------------
+PAINT_APPS = {"photoshop": {"label": "Photoshop", "setting": "photoshop_exe"},
+              "moko": {"label": "Moko", "setting": "moko_exe"}}
+CONCEPT_APPS = list(PAINT_APPS) + ["blender"]          # the choices for "Concept opens in"
+
+
+def concept_app(settings):
+    """The app Concept opens in for this user: their choice (painting_app), else the first painting app whose path
+    is set, else Blender."""
+    choice = (settings or {}).get("painting_app") or ""
+    if choice in CONCEPT_APPS:
+        return choice
+    return next((k for k, a in PAINT_APPS.items() if (settings or {}).get(a["setting"])), "blender")
+
+
+def app_label(app):
+    return PAINT_APPS[app]["label"] if app in PAINT_APPS else {"blender": "Blender"}.get(app, app)
+
+
+def open_painting(app, path):
+    """Open a painting in Photoshop / Moko (the path from GM's Screen > Settings > Applications)."""
+    a = PAINT_APPS[app]
+    exe = project.tool(a["setting"])
+    if not exe or not os.path.exists(exe):
+        raise RuntimeError(f"{a['label']} not found. Set its path in GM's Screen > Settings > Applications.")
+    if IS_MAC and exe.rstrip("/").lower().endswith(".app"):
+        cmd = ["open", "-a", exe, path]          # an app bundle takes the file through Launch Services
+    else:
+        cmd = [exe, path]
+    subprocess.Popen(cmd, **detached_kwargs())
+    return f"opening in {a['label']}"
+
+
 def designer_open(path):
     exe = app_binary(project.tool("designer_exe"))
     if not exe or not os.path.isfile(exe):

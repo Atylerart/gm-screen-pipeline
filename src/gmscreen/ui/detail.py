@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QHBo
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
-from gms_core import publish, skeletal, ue_paths
+from gms_core import apps, concept, publish, skeletal, ue_paths
 from gms_core.util import open_path
 from ..core.store import ISSUE_STATUS_LABEL
 from .widgets import ChoiceCombo, FlowLayout, Pill, button, label, status_choices, status_tip, user_choices
@@ -318,6 +318,11 @@ class DetailPanel(QWidget):
         if in_ue:
             target = ue_paths.ue_dir_for(self.project.root, e.dir)
             short = "in Unreal: " + target
+        elif k == "CONCEPT":
+            target = pc.ref_dir(e.dir)
+            n = len(concept.paintings(e.dir))
+            short = f"{n} painting{'s' if n != 1 else ''}" + (
+                "  ·  " + os.path.basename(pc.concept_file(e.dir)) if e.work_file(k) else "")
         elif app == "files":
             target = pc.ref_dir(e.dir)
             short = os.path.basename(target) + " folder"
@@ -343,6 +348,14 @@ class DetailPanel(QWidget):
         open_btn.setToolTip({"unreal": "Show the asset's folder in Unreal (starts Unreal if it is closed).",
                              "files": "Open the Ref folder (concept art and reference images)."}.get(
             app, "Open the work file in its app (it is made first if there is none yet)."))
+        if k == "CONCEPT":
+            mine = apps.concept_app(self.actions.settings.data)
+            open_btn.setText(f"Open in {apps.app_label(mine)}")
+            open_btn.setToolTip(
+                f"Open your concept art in {apps.app_label(mine)} (your choice in Settings > Applications > Concept "
+                "opens in). " + ("Opens <Name>_Concept.blend, a 3D base to paint over (made first if missing)."
+                                 if mine == "blender" else "Several paintings: you pick one. None yet: a blank "
+                                 "painting is made first.") + " More has the other apps.")
         open_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k))
         ctl = QHBoxLayout()
         ctl.setSpacing(6)
@@ -358,11 +371,13 @@ class DetailPanel(QWidget):
                               "current one (new actors go into it).")
             ue_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k, "unreal"))
             btns.addWidget(ue_btn)
-        publishes = e.type == "asset" and k in pc.UE_TASKS
+        publishes = (e.type == "asset" and k in pc.UE_TASKS) or k == "CONCEPT"
         if publishes:
             pub = QPushButton("Publish")
             pub.setToolTip(publish_tip(k, e.type))
             pub.setEnabled(bool(target) or k == "TEX")
+            if k == "CONCEPT":
+                pub.setEnabled(bool(concept.paintings(e.dir)))
             pub.clicked.connect(lambda _=False, k=k: self.actions.publish_task(self.entity, k))
             btns.addWidget(pub)
         more = QPushButton("More")
@@ -382,9 +397,11 @@ class DetailPanel(QWidget):
             stt = e.publish_status(k)
             pl = label(publish_line(stt), wrap=True)
             pl.setStyleSheet("font-size:9pt;")
-            pl.setToolTip(f"<b>{publish.STATE_LABEL.get(stt, stt)}</b><br>{e.publish_tip(k)}<br><br>"
+            pl.setToolTip(f"<b>{publish.STATE_LABEL.get(stt, stt)}</b><br>{e.publish_tip(k)}<br><br>" + (
+                          "Publish writes the chosen paintings' flattened images into the Ref folder (nothing goes to "
+                          "Unreal).<br>" if k == "CONCEPT" else
                           "Publish exports this task's work into the asset's Export folder and imports it into your "
-                          "Unreal. Check the Export folder in to share it.<br>" + "<br>".join(
+                          "Unreal. Check the Export folder in to share it.<br>") + "<br>".join(
                               f"<span style='color:{publish.STATE_COLOR[x]}'>●</span> {publish.STATE_LABEL[x]}"
                               for x in publish.STATES))
             bl.addWidget(pl)
@@ -405,7 +422,7 @@ class DetailPanel(QWidget):
             menu.addAction("Show in Unreal", lambda: self.actions.open_task(self.entity, k))
             menu.addAction("Copy Unreal folder path", lambda: QGuiApplication.clipboard().setText(target))
             return menu
-        if e.type == "environment":
+        if e.type == "environment" and k in pc.ENV_TASK_IDS:
             sub = ue_paths.env_sublevel(self.project.root, e.dir, k)
             menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
             a = menu.addAction("Open in Unreal (this step's sublevel)",
@@ -413,6 +430,24 @@ class DetailPanel(QWidget):
             a.setToolTip("Opens the environment's level with every step; this step's sublevel is the current one.")
             menu.addAction("Use an existing level…", lambda: self.actions.choose_env_level(self.entity))
             menu.addAction("Copy sublevel path", lambda: QGuiApplication.clipboard().setText(sub))
+            menu.addAction("Open folder", lambda: self._open_dir(self.entity.dir))
+            return menu
+        if k == "CONCEPT":
+            mine = apps.concept_app(self.actions.settings.data)
+            for a in apps.CONCEPT_APPS:
+                act = menu.addAction(f"Open in {apps.app_label(a)}" + ("  (your default)" if a == mine else ""),
+                                     lambda a=a: self.actions.open_task(self.entity, k, a))
+                act.setToolTip("Opens <Name>_Concept.blend, a 3D base to paint over (made first if missing)."
+                               if a == "blender" else f"Opens a painting in {apps.app_label(a)} (you pick one when "
+                               "there are several; a blank one is made when there are none).")
+            menu.addSeparator()
+            for a in apps.PAINT_APPS:
+                act = menu.addAction(f"New painting in {apps.app_label(a)}",
+                                     lambda a=a: self.actions.open_painting(self.entity, a, new=True))
+                act.setToolTip(f"Make a blank painting ({os.path.basename(concept.next_painting(e.dir))}) and open "
+                               f"it in {apps.app_label(a)}.")
+            menu.addSeparator()
+            menu.addAction("Open Ref folder", lambda: self._open_dir(target))
             menu.addAction("Open folder", lambda: self._open_dir(self.entity.dir))
             return menu
         if e.task_app(k) == "files":
@@ -505,6 +540,9 @@ class DetailPanel(QWidget):
 
 
 def publish_tip(task, kind):
+    if task == "CONCEPT":
+        return ("Publish concept paintings: pick which, and each one's flattened image is written into the Ref folder "
+                "as <painting name>.png. Nothing goes to Unreal.")
     what = {"MDL": "the mesh (the Low collection, or the Blockout as a placeholder while Low is empty)",
             "RIG": "the skeletal mesh", "ANIM": "the animations",
             "TEX": "the mesh with the Texturing file's materials and every texture they use (before the "

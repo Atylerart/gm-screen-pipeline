@@ -163,7 +163,7 @@ class NewEnvDialog(QDialog):
         d = pc.env_dir_for(self.project.root, n or "<Name>")
         if not err and os.path.exists(d):
             err = "Environment already exists"
-        tasks = ", ".join(t[1] for t in pc.ENV_TASKS)
+        tasks = ", ".join(pc.env_task(t)[1] for t in pc.ENV_ALL_TASKS)
         lay = layout.load(self.project.root)
         lines = [f"<b>Will create:</b> {d}",
                  f"Folders: {lay.ref}, {lay.export} (the environment's own assets go in its folder too)",
@@ -171,7 +171,7 @@ class NewEnvDialog(QDialog):
         if self.build.isChecked():
             blk = os.path.relpath(pc.env_file(d, "BLOCKOUT", n or "<Name>"), d).replace(os.sep, "/")
             lines.append(f"Blender (background): {blk}, the Blockout step's file")
-        lines.append("Every step has its own Blender file and its own Unreal sublevel, synced both ways; the "
+        lines.append("Every step after Concept has its own Blender file and its own Unreal sublevel, synced both ways; the "
                      "environment's main level in Unreal holds every step's sublevel.")
         if err:
             lines.insert(0, f"<span style='color:#ef4444'><b>{err}</b></span>")

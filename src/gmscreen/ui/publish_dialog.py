@@ -6,14 +6,17 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout)
 
-from gms_core import publish
+from gms_core import concept, publish
+from gms_core.util import rel
 from .widgets import label
 
 
 def changed_tasks(project):
-    """[(entity, task)] of every asset task with saved, unpublished changes, by asset name then task order."""
+    """[(entity, task)] of every task with saved, unpublished changes (asset tasks, and environments' Concept), by
+    name then task order."""
     out = []
-    for e in sorted(project.assets.values(), key=lambda a: a.name.lower()):
+    items = list(project.assets.values()) + list(getattr(project, "envs", {}).values())
+    for e in sorted(items, key=lambda a: a.name.lower()):
         for k, _t in e.tasks():
             if e.publish_status(k) == "changed":
                 out.append((e, k))
@@ -44,8 +47,12 @@ class PublishChoiceDialog(QDialog):
         self.tree.setToolTip("Tick the files to publish. Hover a row to see what its publish sends.")
         for e, k in self.items:
             src = e.work_file(k)
-            it = QTreeWidgetItem(["", e.name, e.task_label(k),
-                                  os.path.basename(src) if src else "your exported textures",
+            if k == "CONCEPT":
+                n = len(concept.to_publish(e.dir, e.data))
+                what = f"{n} painting{'s' if n != 1 else ''} into the Ref folder"
+            else:
+                what = os.path.basename(src) if src else "your exported textures"
+            it = QTreeWidgetItem(["", e.name, e.task_label(k), what,
                                   _last_published(e, k)])
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
             it.setCheckState(0, Qt.Unchecked)
@@ -98,8 +105,73 @@ class PublishChoiceDialog(QDialog):
 
 
 def _last_published(e, task):
+    if task == "CONCEPT":
+        rec = max(concept.records(e.dir, e.data).values(), key=lambda r: r.get("time", ""), default=None)
+        return _when(rec)
     recs = [publish.record(e.dir, p, e.data) for p in publish.parts_of_task(e.dir, task, e.data)]
     rec = max((r for r in recs if r), key=lambda r: r.get("time", ""), default=None)
+    return _when(rec)
+
+
+def _when(rec):
     if not rec:
         return "never"
     return rec.get("time", "")[:16].replace("T", " ") + (f" by {rec['user']}" if rec.get("user") else "")
+
+
+class ConceptPublishDialog(QDialog):
+    """Publish on a Concept task: every painting with a tick box (the ones saved after their last publish, or never
+    published, ticked). OK writes the ticked paintings' flattened images into the Ref folder."""
+
+    def __init__(self, e, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Publish {e.name} Concept")
+        self.resize(680, 380)
+        self.paintings = concept.paintings(e.dir)
+        recs = concept.records(e.dir, e.data)
+        lay = QVBoxLayout(self)
+        lay.addWidget(label(
+            "Tick the paintings to publish. Each one's flattened image is written into the Ref folder as "
+            "<painting name>.png (replacing the one from its last publish). Nothing goes to Unreal. Save in your "
+            "painting app first: unsaved changes are not included.", "Muted", wrap=True))
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Publish", "Painting", "State", "Last published"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setAlternatingRowColors(True)
+        for p in self.paintings:
+            st = concept.painting_state(e.dir, p, e.data)
+            it = QTreeWidgetItem(["", os.path.basename(p), publish.STATE_LABEL.get(st, st),
+                                  _when(recs.get(rel(p, e.dir)))])
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(0, Qt.Checked if st != "current" else Qt.Unchecked)
+            it.setToolTip(1, f"Writes {os.path.relpath(concept.image_path(e.dir, p), e.dir)}")
+            self.tree.addTopLevelItem(it)
+        for c in range(1, 4):
+            self.tree.resizeColumnToContents(c)
+        self.tree.setColumnWidth(0, 70)
+        self.tree.itemChanged.connect(self._update)
+        lay.addWidget(self.tree, 1)
+        self.note = QLineEdit(placeholderText="What changed? (optional, shown in Activity)")
+        lay.addWidget(self.note)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.ok = bb.button(QDialogButtonBox.Ok)
+        self.ok.setObjectName("Primary")
+        self.ok.setToolTip("Write the ticked paintings' flattened images into the Ref folder.")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self._update()
+
+    def _rows(self):
+        return [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+
+    def _update(self, *_):
+        n = sum(1 for it in self._rows() if it.checkState(0) == Qt.Checked)
+        self.ok.setEnabled(n > 0)
+        self.ok.setText(f"Publish ({n})" if n else "Publish")
+
+    def chosen(self):
+        return [p for p, it in zip(self.paintings, self._rows()) if it.checkState(0) == Qt.Checked]
+
+    def comment(self):
+        return self.note.text().strip()

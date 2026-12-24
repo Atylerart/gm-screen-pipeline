@@ -2,9 +2,9 @@
 first Blender files, and an environment's level with its step sublevels in Unreal. Mixed into the main window."""
 import os
 
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from gms_core import apps, ue_paths, unreal
+from gms_core import apps, concept, ue_paths, unreal
 from gms_core import model as pc
 from gms_core.util import cache_dir, open_path, read_json, write_json
 from ..core import jobs
@@ -65,9 +65,17 @@ class OpenActions:
 
     def open_task(self, e, task, app=None):
         """Open a task in its app: a Blender file (made first, after asking, when missing), Painter / Designer,
-        Unreal (Implementation; an environment step's sublevel with app="unreal"), or the Ref folder (Concept)."""
+        Unreal (Implementation; an environment step's sublevel with app="unreal"), or Concept: a painting in
+        Photoshop / Moko, the <Name>_Concept.blend in Blender, or the Ref folder (app="folder"); app None opens it
+        in the user's own Concept app (Settings > Applications > Concept opens in)."""
         kind = e.task_app(task)
-        if app == "unreal" and e.type == "environment":
+        if task == "CONCEPT":
+            app = app or apps.concept_app(self.settings.data)
+            if app in apps.PAINT_APPS:
+                self.open_painting(e, app)
+                return
+            kind = "files" if app == "folder" else "blender"
+        if app == "unreal" and e.type == "environment" and task in pc.ENV_TASK_IDS:
             self.open_env_level(e, task)
             return
         if task == "TEX" and app in ("painter", "designer"):
@@ -89,6 +97,10 @@ class OpenActions:
         if not self.need_app("blender_exe"):
             return
         out = pc.work_file(e.dir, task)
+        if task == "CONCEPT":
+            ask = (f"Create {os.path.basename(out)} and open it in Blender?\n\nIt is a 3D base to paint your concept "
+                   "art over (with your reference images). It is never published; your finished images go in the "
+                   "Ref folder.")
         if task == "MDL":
             if QMessageBox.question(self, "No Blender file yet",
                                     f"Create {os.path.basename(out)} (Blockout, High, Low and Collision collections, "
@@ -97,7 +109,9 @@ class OpenActions:
                 self.build_scene(e)
             return
         src = ""
-        if task == "RIG":
+        if task == "CONCEPT":
+            pass
+        elif task == "RIG":
             src = e.work_file("MDL")
             if not src:
                 self.warn(f"{e.name} has no Blender file yet. Create {os.path.basename(pc.asset_file(e.dir))} first: "
@@ -144,6 +158,47 @@ class OpenActions:
         self.statusBar().showMessage(f"{os.path.basename(out)}: " + (
             "being made in your running Blender" if how == "sent to Blender" else self._blender_how(how)), 8000)
         self._started(e, task, out)
+
+    def open_painting(self, e, app, painting=None, new=False):
+        """Concept: open a painting (.psd beside the item's Blender files) in Photoshop / Moko. Several paintings:
+        asks which (or a new one). None yet, or new=True: a blank one is made first (asked when not new=True)."""
+        label = apps.app_label(app)
+        if not self.need_app(apps.PAINT_APPS[app]["setting"]):
+            return
+        have = concept.paintings(e.dir)
+        if painting is None and not new:
+            if len(have) == 1:
+                painting = have[0]
+            elif have:
+                names = [os.path.basename(p) for p in have] + ["New painting"]
+                pick, ok = QInputDialog.getItem(self, f"Open {e.name} Concept in {label}",
+                                                "Which painting? (New painting makes a blank one.)", names, 0, False)
+                if not ok:
+                    return
+                painting = have[names.index(pick)] if pick in names[:-1] else None
+                new = painting is None
+        if painting is None:
+            painting = concept.next_painting(e.dir)
+            w, h = concept.NEW_SIZE
+            if not new and QMessageBox.question(
+                    self, "No concept painting yet",
+                    f"Create {os.path.basename(painting)} (blank, white, {w} x {h}) beside {e.name}'s Blender files "
+                    f"and open it in {label}?\n\nPublish on the Concept task writes its flattened image into the Ref "
+                    "folder.") != QMessageBox.Yes:
+                return
+            try:
+                concept.write_blank_psd(painting)
+            except OSError as ex:
+                self.warn(f"Could not create {os.path.basename(painting)}: {ex}")
+                return
+        try:
+            apps.open_painting(app, painting)
+        except (OSError, RuntimeError) as ex:
+            self.warn(f"Could not open {os.path.basename(painting)} in {label}: {ex}")
+            return
+        self.statusBar().showMessage(f"{os.path.basename(painting)}: opening in {label}", 8000)
+        self._started(e, "CONCEPT", painting)
+        self._after_change(e.key)
 
     def open_step(self, e, task, direction):
         """Previous / Next step: the task before or after this one (omitted tasks skipped), opened in its app."""

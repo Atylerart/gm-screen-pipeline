@@ -1,7 +1,7 @@
 """One asset or environment in memory (its asset.json / environment.json, task files and publish state)."""
 import os
 
-from gms_core import layout, model, publish
+from gms_core import concept, layout, model, publish
 from gms_core.util import read_json, rel
 
 from .listing import Listing, file_stamp, list_dir
@@ -93,7 +93,9 @@ class Entity:
         """Ordered [(task_id, dict)]: the pipeline's tasks only (a task the pipeline no longer has, such as the
         old Painting task in an asset.json made before it was removed, is not shown)."""
         t = self.data.get("tasks", {})
-        known = model.ENV_TASK_IDS if self.type == "environment" else model.ASSET_TASKS
+        known = model.ENV_ALL_TASKS if self.type == "environment" else model.ASSET_TASKS
+        if self.type == "environment" and "CONCEPT" not in t:      # made before environments had Concept
+            t = dict(t, CONCEPT=model.new_task_entry())
         order = [k for k in known if k in t]
         return [(k, t[k]) for k in order]
 
@@ -101,7 +103,8 @@ class Entity:
         return dict(self.tasks()).get(task_id)
 
     def status(self):
-        return model.rollup_status([t.get("status", "not_started") for _, t in self.tasks()])
+        return model.rollup_status([t.get("status", "not_started") for k, t in self.tasks()
+                                    if k in self.data.get("tasks", {})])
 
     def assignees(self):
         return sorted({t.get("assignee") for _, t in self.tasks() if t.get("assignee")})
@@ -129,13 +132,21 @@ class Entity:
     def publish_status(self, task_id=""):
         """none | placeholder | current | changed for a task's part (task_id) or the whole asset ("" for
         environments and Unreal tasks). Read on the scan thread (it may hash the source file)."""
-        if self.type != "asset":
+        if self.type != "asset" and task_id != "CONCEPT":
             return ""
         if self._pub is None:
             self._read_publish()
         return self._pub.get(task_id or "", "")
 
     def publish_tip(self, task_id):
+        if task_id == "CONCEPT":
+            st = self.publish_status("CONCEPT")
+            n = len(concept.paintings(self.dir))
+            return {"changed": "A painting was saved after its last publish. Publish writes its flattened image "
+                               "into the Ref folder.",
+                    "none": f"{n} painting{'s' if n != 1 else ''}, none published yet. Publish writes the flattened "
+                            "images into the Ref folder.",
+                    "current": "Every painting's flattened image in the Ref folder is up to date."}.get(st, "")
         if self.type != "asset" or not publish.part_of(task_id):
             return ""
         return publish.task_tip(self.dir, task_id, self.data, state=self.publish_status(task_id))
@@ -149,6 +160,8 @@ class Entity:
                 if st:
                     pub[t] = st
             pub[""] = publish.combine(list(pub.values()))
+        elif any(t == "CONCEPT" for t, _ in self.tasks()):
+            pub["CONCEPT"] = publish.task_state(self.dir, "CONCEPT", self.data)
         self._pub = pub
 
     # --- files

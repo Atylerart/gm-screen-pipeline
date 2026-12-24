@@ -14,6 +14,9 @@ DEFAULTS = {
     "painter_exe": "",
     "designer_exe": "",
     "ue_editor_exe": "",
+    "photoshop_exe": "",
+    "moko_exe": "",
+    "painting_app": "",           # Concept paintings open in: photoshop | moko | blender ("": the first one set up)
     "auto_wip_on_open": True,     # opening a Not Started / Ready task sets it to In Progress
     "integrations_offered": "",   # macOS / Linux: version whose first start offered the add-on install
     "projects": {},          # root -> {"user_id": ..., "uproject": ...}
@@ -74,6 +77,26 @@ def detect_designer():
     return ""
 
 
+def detect_photoshop():
+    if IS_WIN:
+        return _latest([os.path.join(program_files(), "Adobe", "Adobe Photoshop*", "Photoshop.exe")])
+    if IS_MAC:
+        return _latest(["/Applications/Adobe Photoshop*/Adobe Photoshop*.app"])
+    return ""
+
+
+def detect_moko():
+    """Moko (Cubebrush). Its install folder isn't documented: the usual places are tried; else set it in Settings."""
+    if IS_WIN:
+        local = os.environ.get("LOCALAPPDATA", "")
+        return _latest([os.path.join(program_files(), "Moko", "Moko.exe"),
+                        os.path.join(program_files(), "Cubebrush", "Moko", "Moko.exe")]
+                       + ([os.path.join(local, "Programs", "Moko", "Moko.exe")] if local else []))
+    if IS_MAC:
+        return _latest(["/Applications/Moko.app", os.path.expanduser("~/Applications/Moko.app")])
+    return ""
+
+
 def detect_ue():
     if IS_WIN:
         return _latest([r"C:\Program Files\Epic Games\UE_5.*\Engine\Binaries\Win64\UnrealEditor.exe"])
@@ -93,7 +116,8 @@ class Settings:
         self.data.update(read_json(self.path, {}) or {})
         self._changed = set()
         for key, fn in (("blender_exe", detect_blender), ("painter_exe", detect_painter),
-                        ("designer_exe", detect_designer), ("ue_editor_exe", detect_ue)):
+                        ("designer_exe", detect_designer), ("ue_editor_exe", detect_ue),
+                        ("photoshop_exe", detect_photoshop), ("moko_exe", detect_moko)):
             if not self.data.get(key):
                 self.data[key] = fn()
 
