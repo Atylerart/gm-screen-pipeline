@@ -362,14 +362,42 @@ def painter_remote(script, timeout=2.0):
         return r.read().decode("utf-8", "replace")
 
 
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
 def launch_painter(job_path=""):
+    """Start Painter on its own: detached, and on Windows outside any job object of the program starting it (a
+    program that closes its job takes every process in it along). Without permission to leave the job, it starts
+    inside it."""
     exe = app_binary(project.tool("painter_exe") or PAINTER_EXE_DEFAULT)
     if not os.path.isfile(exe):
         raise RuntimeError(f"Painter not found: {exe}. Set it in GM's Screen > Settings > Applications.")
     env = dict(os.environ)
+    env.pop(BLENDER_JOB_ENV, None)
     if job_path:
         env[PAINTER_JOB_ENV] = job_path
-    subprocess.Popen([exe, "--enable-remote-scripting", "--disable-version-checking"], env=env, **detached_kwargs())
+    args = [exe, "--enable-remote-scripting", "--disable-version-checking"]
+    kw = detached_kwargs()
+    if IS_WIN:
+        try:
+            subprocess.Popen(args, env=env, **dict(kw, creationflags=kw["creationflags"] | CREATE_BREAKAWAY_FROM_JOB))
+            return
+        except OSError:          # the job doesn't allow breaking away
+            pass
+    subprocess.Popen(args, env=env, **kw)
+
+
+def prepare_painter(root, asset_dir, blend_file, log=None, cancelled=None):
+    """An asset without a Painter project: background Blender exports Low / High and writes the Painter job, then
+    Painter is started (or handed the job) from this process, which outlives that Blender. Returns the job's result
+    dict ({"ok": False, "error"} on failure)."""
+    res, tail = run_blender_job({"op": "open_in_painter", "root": root, "asset_dir": asset_dir, "launch": False},
+                                blend_file, log=log, cancelled=cancelled)
+    if not res or not res.get("ok"):
+        return {"ok": False, "error": (res or {}).get("error") or "\n".join(tail[-5:]) or "no answer"}
+    how = painter_run_job(model.painter_job_path(asset_dir))
+    res["message"] = "; ".join(m for m in (res.get("message", ""), how) if m)
+    return res
 
 
 def painter_run_job(job_path):

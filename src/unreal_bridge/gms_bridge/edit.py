@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import threading
 
 import unreal
 
@@ -11,7 +12,7 @@ from .gms_core import ue_level
 from . import content
 from .gms_core.util import os_user
 from .common import (LOG, _run, _send, actor_mesh, adopt_payload, ask, asset_class, asset_dir_for, current_level, eal,
-                     export_asset, is_blueprint_actor, message, notify, pkg, project_root, selected_actors,
+                     export_asset, is_blueprint_actor, log, message, notify, pkg, project_root, selected_actors,
                      selected_assets, staging_dir, tag_of)
 
 def edit_in_blender(mode="mesh"):
@@ -192,7 +193,13 @@ def edit_in_substance():
         if not mdl:
             message(f"{data.get('name')} has no Blender file to bake from.")
             return
-        return _run(lambda: apps.launch_blender({"op": "open_in_painter"}, mdl, background=True) and "Blender is exporting for Painter")
+
+        def work():       # in a thread: Unreal stays usable; Painter starts from Unreal, not the quitting Blender
+            res = apps.prepare_painter(root, asset_dir, mdl)
+            log(f"Painter: {res.get('message') or res.get('error')}")
+        threading.Thread(target=work, daemon=True).start()
+        notify(f"{data.get('name')}: Blender is exporting for Painter (in the background)")
+        return
     if mesh is None:
         message(f"{obj.get_name()} is not used by any mesh, so there is nothing to texture.")
         return

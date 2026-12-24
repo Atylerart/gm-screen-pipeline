@@ -815,10 +815,7 @@ class Toolbox:
         root, edir = st.root, e.dir
 
         def work(log):
-            res, tail = apps.run_blender_job({"op": "open_in_painter", "root": root, "asset_dir": edir}, mdl, log=log)
-            if not res or not res.get("ok"):
-                return {"ok": False, "error": (res or {}).get("error") or "\n".join(tail[-5:]) or "no answer"}
-            return res
+            return apps.prepare_painter(root, edir, mdl, log=log)
         res = self._job(f"Preparing {e.name} for Painter (export + bake)", work)
         self._started(st, e, "TEX", spp)
         return res

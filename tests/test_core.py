@@ -656,3 +656,38 @@ def test_concept_painting_without_flattened_image(tmp_path):
                 + struct.pack(">H", 0) + bytes([0x80, 0, 0x40, 0, 0xFF, 0xFF] * 2))
     w, h, ch, rows = concept.read_composite(grey16)
     assert (w, h, ch) == (3, 2, 3) and rows[0] == bytes([0x80] * 3 + [0x40] * 3 + [0xFF] * 3)
+
+
+def test_painter_starts_from_the_caller_not_background_blender(proj, monkeypatch):
+    """A new Painter project: background Blender only exports and writes the job (launch False); Painter is then
+    started from the calling process, detached and (Windows) outside the caller's job object, without Blender's
+    job variable."""
+    from gms_core import apps, model
+    calls, started = [], []
+    monkeypatch.setattr(apps, "run_blender_job", lambda cmd, blend, **k: calls.append(cmd) or
+                        ({"ok": True, "message": "low exported, Painter job written"}, []))
+    monkeypatch.setattr(apps, "painter_run_job", lambda job: started.append(job) or "starting Painter")
+    res = apps.prepare_painter(proj["root"], proj["crate"], "Crate.blend")
+    assert calls[0]["launch"] is False and calls[0]["op"] == "open_in_painter"
+    assert started == [model.painter_job_path(proj["crate"])] and res["ok"] and "starting Painter" in res["message"]
+    monkeypatch.setattr(apps, "run_blender_job", lambda cmd, blend, **k: (None, ["Traceback", "boom"]))
+    started.clear()
+    assert apps.prepare_painter(proj["root"], proj["crate"], "Crate.blend") == {"ok": False, "error": "Traceback\nboom"}
+    assert not started                                            # nothing to open when the export failed
+
+    exe = os.path.join(proj["root"], "Painter.exe")
+    open(exe, "w").close()
+    monkeypatch.setattr(apps.project, "tool", lambda key: exe)
+    monkeypatch.setenv(apps.BLENDER_JOB_ENV, "blender_job.json")
+    popen = []
+
+    def fake_popen(args, env=None, **kw):
+        popen.append(kw.get("creationflags", 0))
+        if len(popen) == 1 and kw.get("creationflags", 0) & apps.CREATE_BREAKAWAY_FROM_JOB:
+            raise PermissionError("access denied")               # a job that forbids breaking away
+        assert env[apps.PAINTER_JOB_ENV] == "job.json" and apps.BLENDER_JOB_ENV not in env
+    monkeypatch.setattr(apps.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    monkeypatch.setattr(apps, "detached_kwargs", lambda: {"creationflags": 0x8 | 0x200, "close_fds": True})
+    apps.launch_painter("job.json")
+    assert popen == [0x8 | 0x200 | apps.CREATE_BREAKAWAY_FROM_JOB, 0x8 | 0x200]

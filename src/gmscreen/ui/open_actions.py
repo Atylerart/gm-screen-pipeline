@@ -276,11 +276,7 @@ class OpenActions:
         root = self.project.root
 
         def work(log, cancelled):
-            res, tail = apps.run_blender_job({"op": "open_in_painter", "root": root, "asset_dir": e.dir}, mdl,
-                                             log=log, cancelled=cancelled)
-            if not res or not res.get("ok"):
-                return {"ok": False, "error": (res or {}).get("error") or "\n".join(tail[-5:]) or "no answer"}
-            return res
+            return apps.prepare_painter(root, e.dir, mdl, log=log, cancelled=cancelled)
 
         def done(res):
             if isinstance(res, dict) and res.get("ok"):
