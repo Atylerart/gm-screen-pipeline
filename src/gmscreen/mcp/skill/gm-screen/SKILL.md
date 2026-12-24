@@ -53,7 +53,7 @@ Asset tasks, in order (the category decides which an asset has):
 
 | Task | Name | Where the work happens |
 |---|---|---|
-| CONCEPT | Concept | the Ref folder; layered art is `<A>_Concept.procreate` beside the .blend |
+| CONCEPT | Concept | paintings (`<Name>_Concept.psd`, `_02`, …) in Photoshop or Moko, or `<Name>_Concept.blend` in Blender |
 | SCULPT | Sculpting | `<A>_Sculpt.blend` (characters and hero assets) |
 | MDL | Modeling | `<A>.blend`, with Blockout / High / Low / Collision collections; model only |
 | TEX | Texturing | `<A>_Tex.blend` links the model read-only and holds the materials; Painter is opened from it |
@@ -61,7 +61,7 @@ Asset tasks, in order (the category decides which an asset has):
 | ANIM | Animation | `Animations/<A>_Anim.blend`, links the rig |
 | IMPLEMENT | Implementation | in Unreal |
 
-Environment tasks: CONCEPT (the Ref folder; no Blender file or sublevel), then BLOCKOUT, LAYOUT, DRESSING (Set Dressing), LIGHTING, POLISH.
+Environment tasks: CONCEPT (paintings or a Concept .blend, like assets; no sublevel), then BLOCKOUT, LAYOUT, DRESSING (Set Dressing), LIGHTING, POLISH.
 - Each step after Concept has its own `<Env>_<Step>.blend` and a matching Unreal sublevel.
 - Each Blender file and its sublevel sync both ways (Sync Level).
 - Earlier steps show read-only in later step files as `GUIDE_<Step>`.
@@ -116,3 +116,8 @@ All tools take an optional `project` (folder path or name). Without it, they use
 Every change appears in Activity under Austin's user. Nothing can be deleted through the tools. If the tools are missing:
 - in Claude Desktop or Claude Code on Austin's PC, run GM's Screen > Settings > Integrations > Connect to Claude, then restart Claude Desktop;
 - in claude.ai on the web or phone, the local server can't be reached.
+
+## Concept
+- A Concept task (assets and environments) holds any number of layered paintings beside the item's Blender files: `<Name>_Concept.psd`, `<Name>_Concept_02.psd`, … Photoshop and Moko both open them.
+- `open_task` with task CONCEPT opens a painting in the user's own Concept app (their GM's Screen setting), or the app given: `photoshop`, `moko`, `blender` (`<Name>_Concept.blend`, a 3D base to paint over, never published) or `folder` (the Ref folder). With several paintings give `painting`; `painting: new` makes a blank one.
+- `publish` with task CONCEPT writes each painting's flattened image into the Ref folder as `<painting name>.png`; nothing goes to Unreal. `paintings` picks which (default: every one saved after its last publish).

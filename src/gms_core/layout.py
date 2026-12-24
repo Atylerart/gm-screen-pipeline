@@ -53,8 +53,8 @@ ROLES = [
     ("env_file",      "{env}_{step}",   "Environment step file ({env}, {step}: Blockout, Layout, Dressing, Lighting, "
                                         "Polish; .blend is added)", "file"),
     ("painter_file",  "{asset}",        "Painter project name ({asset}; .spp is added)", "file"),
-    ("concept_file",  "{asset}_Concept", "Layered concept art of an asset or environment ({asset}; .procreate or .psd "
-                                        "is added)", "file"),
+    ("concept_file",  "{asset}_Concept", "Concept file of an asset or environment, a 3D base to paint over ({asset}; "
+                                        ".blend is added)", "file"),
     ("ue_cache", ".pipeline/ue_cache", "Unreal meshes exported for level sync (generated)", "path"),
 ]
 DEFAULTS = {r[0]: r[1] for r in ROLES}

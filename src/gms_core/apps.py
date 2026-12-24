@@ -362,14 +362,42 @@ def painter_remote(script, timeout=2.0):
         return r.read().decode("utf-8", "replace")
 
 
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
 def launch_painter(job_path=""):
+    """Start Painter on its own: detached, and on Windows outside any job object of the program starting it (a
+    program that closes its job takes every process in it along). Without permission to leave the job, it starts
+    inside it."""
     exe = app_binary(project.tool("painter_exe") or PAINTER_EXE_DEFAULT)
     if not os.path.isfile(exe):
         raise RuntimeError(f"Painter not found: {exe}. Set it in GM's Screen > Settings > Applications.")
     env = dict(os.environ)
+    env.pop(BLENDER_JOB_ENV, None)
     if job_path:
         env[PAINTER_JOB_ENV] = job_path
-    subprocess.Popen([exe, "--enable-remote-scripting", "--disable-version-checking"], env=env, **detached_kwargs())
+    args = [exe, "--enable-remote-scripting", "--disable-version-checking"]
+    kw = detached_kwargs()
+    if IS_WIN:
+        try:
+            subprocess.Popen(args, env=env, **dict(kw, creationflags=kw["creationflags"] | CREATE_BREAKAWAY_FROM_JOB))
+            return
+        except OSError:          # the job doesn't allow breaking away
+            pass
+    subprocess.Popen(args, env=env, **kw)
+
+
+def prepare_painter(root, asset_dir, blend_file, log=None, cancelled=None):
+    """An asset without a Painter project: background Blender exports Low / High and writes the Painter job, then
+    Painter is started (or handed the job) from this process, which outlives that Blender. Returns the job's result
+    dict ({"ok": False, "error"} on failure)."""
+    res, tail = run_blender_job({"op": "open_in_painter", "root": root, "asset_dir": asset_dir, "launch": False},
+                                blend_file, log=log, cancelled=cancelled)
+    if not res or not res.get("ok"):
+        return {"ok": False, "error": (res or {}).get("error") or "\n".join(tail[-5:]) or "no answer"}
+    how = painter_run_job(model.painter_job_path(asset_dir))
+    res["message"] = "; ".join(m for m in (res.get("message", ""), how) if m)
+    return res
 
 
 def painter_run_job(job_path):
@@ -399,6 +427,42 @@ def write_painter_job(root, asset_dir, mode, low="", high=""):
     job["bake_opacity"] = list(data.get("bake_opacity") or [])     # texture sets that bake Opacity from the High mesh
     write_json(path, job)
     return path
+
+
+# ---------------------------------------------------------------------------
+# Painting apps (Concept). To add one: an entry here, its path setting in GM's Screen's settings.py (DEFAULTS +
+# a detect_ function) and a row in Settings > Applications.
+# ---------------------------------------------------------------------------
+PAINT_APPS = {"photoshop": {"label": "Photoshop", "setting": "photoshop_exe"},
+              "moko": {"label": "Moko", "setting": "moko_exe"}}
+CONCEPT_APPS = list(PAINT_APPS) + ["blender"]          # the choices for "Concept opens in"
+
+
+def concept_app(settings):
+    """The app Concept opens in for this user: their choice (painting_app), else the first painting app whose path
+    is set, else Blender."""
+    choice = (settings or {}).get("painting_app") or ""
+    if choice in CONCEPT_APPS:
+        return choice
+    return next((k for k, a in PAINT_APPS.items() if (settings or {}).get(a["setting"])), "blender")
+
+
+def app_label(app):
+    return PAINT_APPS[app]["label"] if app in PAINT_APPS else {"blender": "Blender"}.get(app, app)
+
+
+def open_painting(app, path):
+    """Open a painting in Photoshop / Moko (the path from GM's Screen > Settings > Applications)."""
+    a = PAINT_APPS[app]
+    exe = project.tool(a["setting"])
+    if not exe or not os.path.exists(exe):
+        raise RuntimeError(f"{a['label']} not found. Set its path in GM's Screen > Settings > Applications.")
+    if IS_MAC and exe.rstrip("/").lower().endswith(".app"):
+        cmd = ["open", "-a", exe, path]          # an app bundle takes the file through Launch Services
+    else:
+        cmd = [exe, path]
+    subprocess.Popen(cmd, **detached_kwargs())
+    return f"opening in {a['label']}"
 
 
 def designer_open(path):

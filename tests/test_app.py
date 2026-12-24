@@ -78,12 +78,13 @@ def test_window_pages_and_task_panel(win, proj, tmp_path):
     texts = [b.text() for b in panel.tasks_w.findChildren(type(panel.b_folder))]
     crate = win.project.entity("Props/Prop/Crate")
     assert [k for k, _ in crate.tasks()] == ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
-    assert texts.count("Publish") == 2 and texts.count("Open") == 5        # 4 tasks + the current step
+    assert texts.count("Publish") == 3 and texts.count("Open") == 4        # 3 tasks + the current step
+    assert "Open in Blender" in texts       # Concept: no painting app set up on this PC, so its own Blender file
     assert "Modeling ▶" in texts and "◀ Previous step" in texts           # Concept is the current step
     win.goto_entity("Environments/Harbor")
     _app().processEvents()
     texts = [b.text() for b in win.env_detail.tasks_w.findChildren(type(panel.b_folder))]
-    assert texts.count("Publish") == 0                                  # environments sync their level instead
+    assert texts.count("Publish") == 1          # Concept only: environment steps sync their level instead
     for key in ("dashboard", "dev", "activity"):
         assert win.goto_page(key)
         _app().processEvents()
@@ -106,6 +107,34 @@ def test_publish_button_runs_publish(win, proj, monkeypatch):
     assert publish.record(crate, "textures")["comment"] == "first textures"
     assert os.path.isfile(os.path.join(crate, "Export", "T_Crate_BC.png"))
     wait(_app(), lambda: win.project.entity("Props/Prop/Crate").publish_status("TEX") == "current")
+
+
+def test_concept_opens_in_photoshop_and_publishes_into_ref(win, proj, monkeypatch, tmp_path):
+    """Concept's Open makes a blank painting (after asking) and opens it in the user's painting app; Publish writes
+    the ticked paintings' flattened images into Ref/."""
+    from PySide6.QtWidgets import QDialog, QMessageBox
+    from gms_core import apps, concept
+    from gmscreen.ui import publish_dialog
+    ps = tmp_path / "Photoshop.exe"
+    ps.write_text("")
+    win.settings.data["photoshop_exe"] = str(ps)
+    monkeypatch.setattr(apps.project, "tool", lambda key: str(ps) if key == "photoshop_exe" else "")
+    opened = []
+    monkeypatch.setattr(apps.subprocess, "Popen", lambda cmd, **k: opened.append(cmd))
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    env = proj["harbor"]
+    e = win.project.entity("Environments/Harbor")
+    win.open_task(e, "CONCEPT")                          # Photoshop is the only painting app set up: the default
+    first = os.path.join(env, "Harbor_Concept.psd")
+    assert opened == [[str(ps), first]] and os.path.isfile(first)
+    win.open_painting(e, "photoshop", new=True)
+    assert opened[-1] == [str(ps), os.path.join(env, "Harbor_Concept_02.psd")]
+    monkeypatch.setattr(publish_dialog.ConceptPublishDialog, "exec", lambda self: QDialog.Accepted)
+    win.publish_task(win.project.entity("Environments/Harbor"), "CONCEPT")
+    wait(_app(), lambda: os.path.isfile(os.path.join(env, "Ref", "Harbor_Concept_02.png")) and not win.jobs.running())
+    assert os.path.isfile(os.path.join(env, "Ref", "Harbor_Concept.png"))
+    wait(_app(), lambda: win.project.entity("Environments/Harbor").publish_status("CONCEPT") == "current")
+    assert concept.state(env) == "current"
 
 
 def test_older_files_get_task_pictures_once(win, proj, monkeypatch):

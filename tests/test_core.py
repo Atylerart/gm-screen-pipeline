@@ -44,7 +44,8 @@ def test_new_project_folders(proj):
     assert model.env_file(proj["harbor"]) == os.path.join(proj["harbor"], "Harbor_Blockout.blend")
     assert model.work_file(proj["harbor"], "LAYOUT") == os.path.join(proj["harbor"], "Harbor_Layout.blend")
     assert model.file_tasks(model.env_file(proj["harbor"], "DRESSING"))[1] == ["DRESSING"]   # one file per step
-    assert model.work_file(proj["crate"], "CONCEPT") == "" and model.work_file(proj["crate"], "IMPLEMENT") == ""
+    assert model.work_file(proj["crate"], "CONCEPT") == model.concept_file(proj["crate"]) and \
+        model.work_file(proj["crate"], "IMPLEMENT") == ""
     assert model.task_of_path(model.asset_file(proj["crate"])) == (proj["crate"], "MDL")
     assert model.task_of_path(os.path.join(proj["crate"], "Export", "SM_Crate.fbx")) == (proj["crate"], "")
     assert sorted(model.iter_assets(root)) == sorted([proj["crate"], proj["lamp"]])
@@ -581,12 +582,11 @@ def test_skeletal_names_and_structure():
 def test_environment_concept_task(proj):
     """Environments have Concept (Ref/, no Blender file or sublevel); one made before that shows it, and a status
     set on it is saved, without changing the environment's own status until then."""
-    import os
-    from gms_core import layout, model, relayout
+    from gms_core import model
     from gmscreen.core.store import Store
     env = proj["harbor"]
     assert list(model.entity_data(env)["tasks"]) == ["CONCEPT", "BLOCKOUT", "LAYOUT", "DRESSING", "LIGHTING", "POLISH"]
-    assert model.work_file(env, "CONCEPT") == "" and "CONCEPT" not in model.steps(env)
+    assert model.work_file(env, "CONCEPT").endswith("Harbor_Concept.blend") and "CONCEPT" not in model.steps(env)
 
     def old(d):
         d["tasks"].pop("CONCEPT")
@@ -601,9 +601,137 @@ def test_environment_concept_task(proj):
     e = st.set_task_status(e.key, "CONCEPT", "wip")
     assert model.entity_data(env)["tasks"]["CONCEPT"]["status"] == "wip" and e.status() == "wip"
 
-    art = model.concept_file(proj["crate"], "procreate")         # the layered art follows a layout change
-    assert os.path.basename(art) == "Crate_Concept.procreate"
-    open(art, "wb").close()
-    old_names = layout.read_names(proj["root"])
-    moves = relayout.plan(proj["root"], old_names, dict(old_names, concept_file="{asset}_Art"))
-    assert any(os.path.basename(m["dst"]) == "Crate_Art.procreate" for m in moves)
+
+def test_concept_paintings_publish_into_ref(proj):
+    """A Concept task holds several paintings; Publish writes each chosen one's flattened image into Ref/ and the
+    task's dot follows them (none -> current -> changed)."""
+    import struct
+    import zlib
+    from gms_core import concept, model, publish
+    env = proj["harbor"]
+    assert concept.paintings(env) == [] and publish.task_state(env, "CONCEPT") == ""
+    first = concept.write_blank_psd(concept.next_painting(env), size=(64, 32))
+    second = concept.write_blank_psd(concept.next_painting(env), size=(16, 16))
+    assert [os.path.basename(p) for p in concept.paintings(env)] == ["Harbor_Concept.psd", "Harbor_Concept_02.psd"]
+    with pytest.raises(FileExistsError):
+        concept.write_blank_psd(first)
+    assert publish.task_state(env, "CONCEPT") == "none" and concept.to_publish(env) == [first, second]
+    r = publish.publish_task(proj["root"], env, "CONCEPT", user="me", files=[first])
+    png = concept.image_path(env, first)
+    assert r["ok"] and r["files"] == ["Harbor_Concept.png"] and os.path.isfile(png), r
+    with open(png, "rb") as f:
+        data = f.read()
+    w, h = struct.unpack(">II", data[16:24])
+    idat = data[data.index(b"IDAT") + 4:data.index(b"IEND") - 8]
+    assert (w, h) == (64, 32) and set(zlib.decompress(idat)[1:64 * 3 + 1]) == {255}
+    assert concept.painting_state(env, first) == "current" and concept.painting_state(env, second) == "none"
+    assert publish.task_state(env, "CONCEPT") == "current"
+    os.remove(first)
+    concept.write_blank_psd(first, size=(32, 32))                   # saved again after its publish
+    assert publish.task_state(env, "CONCEPT") == "changed"
+    r = publish.publish_task(proj["root"], env, "CONCEPT")          # no files: every changed / unpublished one
+    assert r["ok"] and sorted(r["files"]) == ["Harbor_Concept.png", "Harbor_Concept_02.png"]
+    assert publish.task_state(env, "CONCEPT") == "current"
+    assert not publish.publish_task(proj["root"], env, "CONCEPT")["ok"]       # nothing changed
+    assert set(model.entity_data(env)["concept_publish"]) == {"Harbor_Concept.psd", "Harbor_Concept_02.psd"}
+
+
+def test_concept_painting_without_flattened_image(tmp_path):
+    """A .psd saved without its flattened image (Photoshop's Maximize Compatibility off) is refused with how to fix
+    it; 16-bit and grey paintings are read."""
+    import struct
+    from gms_core import concept
+    p = str(tmp_path / "x.psd")
+    concept.write_blank_psd(p, size=(8, 4))
+    data = bytearray(open(p, "rb").read())
+    res = b"8BIM" + struct.pack(">HBxI", 0x0421, 0, 5) + b"\0\0\0\1\0" + b"\0"      # has real merged data: 0
+    data[30:34] = struct.pack(">I", len(res))
+    data[34:34] = res
+    open(p, "wb").write(bytes(data))
+    with pytest.raises(concept.PaintingError, match="Maximize PSD"):
+        concept.read_composite(p)
+    grey16 = str(tmp_path / "g.psd")
+    with open(grey16, "wb") as f:
+        f.write(b"8BPS" + struct.pack(">H6xHIIHH", 1, 1, 2, 3, 16, 1) + struct.pack(">III", 0, 0, 0)
+                + struct.pack(">H", 0) + bytes([0x80, 0, 0x40, 0, 0xFF, 0xFF] * 2))
+    w, h, ch, rows = concept.read_composite(grey16)
+    assert (w, h, ch) == (3, 2, 3) and rows[0] == bytes([0x80] * 3 + [0x40] * 3 + [0xFF] * 3)
+
+
+def test_painter_starts_from_the_caller_not_background_blender(proj, monkeypatch):
+    """A new Painter project: background Blender only exports and writes the job (launch False); Painter is then
+    started from the calling process, detached and (Windows) outside the caller's job object, without Blender's
+    job variable."""
+    from gms_core import apps, model
+    calls, started = [], []
+    monkeypatch.setattr(apps, "run_blender_job", lambda cmd, blend, **k: calls.append(cmd) or
+                        ({"ok": True, "message": "low exported, Painter job written"}, []))
+    monkeypatch.setattr(apps, "painter_run_job", lambda job: started.append(job) or "starting Painter")
+    res = apps.prepare_painter(proj["root"], proj["crate"], "Crate.blend")
+    assert calls[0]["launch"] is False and calls[0]["op"] == "open_in_painter"
+    assert started == [model.painter_job_path(proj["crate"])] and res["ok"] and "starting Painter" in res["message"]
+    monkeypatch.setattr(apps, "run_blender_job", lambda cmd, blend, **k: (None, ["Traceback", "boom"]))
+    started.clear()
+    assert apps.prepare_painter(proj["root"], proj["crate"], "Crate.blend") == {"ok": False, "error": "Traceback\nboom"}
+    assert not started                                            # nothing to open when the export failed
+
+    exe = os.path.join(proj["root"], "Painter.exe")
+    open(exe, "w").close()
+    monkeypatch.setattr(apps.project, "tool", lambda key: exe)
+    monkeypatch.setenv(apps.BLENDER_JOB_ENV, "blender_job.json")
+    popen = []
+
+    def fake_popen(args, env=None, **kw):
+        popen.append(kw.get("creationflags", 0))
+        if len(popen) == 1 and kw.get("creationflags", 0) & apps.CREATE_BREAKAWAY_FROM_JOB:
+            raise PermissionError("access denied")               # a job that forbids breaking away
+        assert env[apps.PAINTER_JOB_ENV] == "job.json" and apps.BLENDER_JOB_ENV not in env
+    monkeypatch.setattr(apps.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(apps, "IS_WIN", True)
+    monkeypatch.setattr(apps, "detached_kwargs", lambda: {"creationflags": 0x8 | 0x200, "close_fds": True})
+    apps.launch_painter("job.json")
+    assert popen == [0x8 | 0x200 | apps.CREATE_BREAKAWAY_FROM_JOB, 0x8 | 0x200]
+
+
+def test_settings_dialog_edits_are_saved(tmp_path):
+    """App paths changed in Settings (edited in s.data) are written even when settings.json already has them, and a
+    plugin's change to another key made meanwhile is kept."""
+    from gms_core.util import read_json, write_json
+    from gmscreen.core.settings import Settings
+    path = str(tmp_path / "settings.json")
+    write_json(path, {"moko_exe": "/wrong/Moko.app", "blender_exe": "/b", "painting_app": "photoshop"})
+    s = Settings(path)
+    s.data["moko_exe"] = "/Applications/Moko.app"
+    s.data["painting_app"] = "moko"
+    d = read_json(path)
+    d["gas_last_root"] = "/proj"                                 # the Blender add-on writes meanwhile
+    write_json(path, d)
+    s.save()
+    d = read_json(path)
+    assert d["moko_exe"] == "/Applications/Moko.app" and d["painting_app"] == "moko" and d["blender_exe"] == "/b"
+    assert d["gas_last_root"] == "/proj"
+    assert Settings(path)["moko_exe"] == "/Applications/Moko.app"
+    s.save()                                                      # nothing changed: the file keeps others' edits
+    d["blender_exe"] = "/other"
+    write_json(path, d)
+    s.save()
+    assert read_json(path)["blender_exe"] == "/other"
+
+
+def test_settings_find_an_app_that_moved(tmp_path, monkeypatch):
+    """A saved app path that no longer exists (Moko reinstalled for all users) is replaced by where the app is now,
+    and saved for the plugins; a path that exists is never replaced."""
+    from gms_core.util import read_json, write_json
+    from gmscreen.core import settings as S
+    now = tmp_path / "Program Files" / "Moko" / "Moko.exe"
+    now.parent.mkdir(parents=True)
+    now.write_text("")
+    monkeypatch.setattr(S, "detect_moko", lambda: str(now))
+    path = str(tmp_path / "settings.json")
+    mine = tmp_path / "Photoshop.exe"
+    mine.write_text("")
+    write_json(path, {"moko_exe": str(tmp_path / "Local" / "Programs" / "Moko" / "Moko.exe"), "photoshop_exe": str(mine)})
+    monkeypatch.setattr(S, "detect_photoshop", lambda: "/somewhere/else/Photoshop.exe")
+    s = S.Settings(path)
+    assert s["moko_exe"] == str(now) and read_json(path)["moko_exe"] == str(now)
+    assert s["photoshop_exe"] == str(mine)

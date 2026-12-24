@@ -30,7 +30,8 @@ THUMBNAIL_FILE = "thumbnail.png"
 # Tasks
 # ---------------------------------------------------------------------------
 # Asset tasks in pipeline order (the asset type decides which it has, see CATEGORIES):
-#   CONCEPT    reference and concept images in Ref/; the layered art, when there is any, is <Asset>_Concept.procreate
+#   CONCEPT    reference and concept images in Ref/; optionally <Name>_Concept.blend, a 3D base to paint over
+#              (assets and environments; never published)
 #   SCULPT     <Asset>_Sculpt.blend (characters and hero assets)
 #   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
 #   TEX        <Asset>_Tex.blend (Blender): links the model read-only and applies its materials (trim sheets,
@@ -316,6 +317,8 @@ def file_tasks(path):
         return "", []
     kind = entity_kind(ed)
     p = os.path.normcase(os.path.normpath(path))
+    if p == os.path.normcase(concept_file(ed)):
+        return ed, ["CONCEPT"]
     if kind == "environment":
         return ed, [t for t in ENV_TASK_IDS if p == os.path.normcase(env_file(ed, t))]
     if p == os.path.normcase(asset_file(ed)):
@@ -465,11 +468,19 @@ def sculpt_file(asset_dir, name=None):
     return os.path.join(asset_dir, layout.for_path(asset_dir).sculpt_file(name) + ".blend")
 
 
-def concept_file(entity_dir, ext, name=None):
-    """<Name>_Concept.<ext>: the layered concept art (.procreate, .psd) of an asset or environment. The finished
-    images go in Ref/. Made by GM's Screen on iPad."""
+def concept_file(entity_dir, name=None):
+    """<Name>_Concept.blend: an asset's or environment's Concept file, a 3D base to paint concept art over (the
+    finished images go in Ref/). Optional, and never published."""
     name = name or entity_name(entity_dir)
-    return os.path.join(entity_dir, layout.for_path(entity_dir).concept_file(name) + "." + ext.lstrip("."))
+    return os.path.join(entity_dir, layout.for_path(entity_dir).concept_file(name) + ".blend")
+
+
+def blender_file(entity_dir, task):
+    """The .blend a task opens in Blender (Concept: its optional Concept file), or ""."""
+    if task == "CONCEPT":
+        return concept_file(entity_dir)
+    f = work_file(entity_dir, task)
+    return f if f.endswith(".blend") else ""
 
 
 def painter_project(asset_dir, name=None):
@@ -478,7 +489,10 @@ def painter_project(asset_dir, name=None):
 
 
 def work_file(entity_dir, task):
-    """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks."""
+    """Work file of any Blender / Painter task (it may not exist yet); "" for Unreal tasks. Concept: its optional
+    <Name>_Concept.blend (the paintings are concept.paintings)."""
+    if task == "CONCEPT":
+        return concept_file(entity_dir)
     if entity_kind(entity_dir) == "environment":
         return env_file(entity_dir, task) if task in ENV_TASK_IDS else ""
     if task == "TEX":

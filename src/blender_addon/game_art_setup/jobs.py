@@ -104,7 +104,7 @@ def publish_export(cmd):
 def open_in_painter(cmd):
     from .painter import open_in_painter as run
     msgs = []
-    if not run(bpy.context, lambda kind, text: msgs.append(text)):
+    if not run(bpy.context, lambda kind, text: msgs.append(text), launch=cmd.get("launch", True)):
         raise RuntimeError("; ".join(msgs) or "Could not open Painter")
     return {"message": "; ".join(msgs)}
 

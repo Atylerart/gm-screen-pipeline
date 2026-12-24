@@ -357,3 +357,32 @@ def test_change_to_skeletal(box, proj):
     assert {"RIG", "ANIM"} <= set(call(box, "get_item", item="Crate")["task_statuses"])
     assert "already a skeletal mesh" in call_err(box, "change_to_skeletal", item="Crate")
     assert any("skeletal" in a.get("text", "") for a in call(box, "list_activity", item="Crate")["activity"])
+
+
+def test_concept_paintings_open_and_publish(box, proj, monkeypatch):
+    """Concept opens a painting in Photoshop (blank one made only when asked), several need a name, and publish
+    writes the flattened images into Ref/."""
+    from gms_core import apps, concept
+    from gms_core.util import read_json, write_json
+    opened = []
+    monkeypatch.setattr(apps, "open_painting", lambda app, path: opened.append((app, path)) or f"opening in {app}")
+    assert "Photoshop" in call_err(box, "open_task", item="Crate", task="CONCEPT", app="photoshop")   # no path set
+    ps = os.path.join(os.path.dirname(os.environ["GMS_SETTINGS"]), "Photoshop.exe")
+    open(ps, "w").close()
+    s = read_json(os.environ["GMS_SETTINGS"])
+    s["photoshop_exe"] = ps
+    write_json(os.environ["GMS_SETTINGS"], s)
+    assert "create_if_missing=true" in call_err(box, "open_task", item="Crate", task="CONCEPT")
+    r = call(box, "open_task", item="Crate", task="CONCEPT", create_if_missing=True)     # default: Photoshop
+    assert opened[-1] == ("photoshop", r["opened"]) and r["opened"].endswith("Crate_Concept.psd")
+    call(box, "open_task", item="Crate", task="CONCEPT", app="photoshop", painting="new")
+    assert "2 paintings" in call_err(box, "open_task", item="Crate", task="CONCEPT")
+    r = call(box, "open_task", item="Crate", task="CONCEPT", painting="Crate_Concept_02.psd")
+    assert r["opened"].endswith("Crate_Concept_02.psd")
+    row = next(t for t in call(box, "get_item", item="Crate")["tasks"] if t["task"] == "CONCEPT")
+    assert [p["file"] for p in row["paintings"]] == ["Crate_Concept.psd", "Crate_Concept_02.psd"] and \
+        row["opens_in"] == "photoshop"
+    r = call(box, "publish", item="Crate", task="CONCEPT", paintings=["Crate_Concept_02.psd"])
+    assert r["result"]["published"] == 1, r
+    assert os.path.isfile(concept.image_path(proj["crate"], os.path.join(proj["crate"], "Crate_Concept_02.psd")))
+    assert concept.painting_state(proj["crate"], os.path.join(proj["crate"], "Crate_Concept.psd")) == "none"

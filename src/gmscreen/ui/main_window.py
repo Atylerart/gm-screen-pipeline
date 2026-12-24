@@ -248,6 +248,8 @@ class MainWindow(QMainWindow, Actions):
         fm.addAction("Open Project…", self.open_project_dialog, QKeySequence.Open)
         self.recent_menu = fm.addMenu("Recent Projects")
         fm.addSeparator()
+        fm.addAction("Link to Google Drive…", self.link_drive)
+        fm.addSeparator()
         fm.addAction("Settings…", self.open_settings, QKeySequence("Ctrl+,"))
         fm.addSeparator()
         fm.addAction("Quit", self.close, QKeySequence.Quit)
@@ -290,6 +292,8 @@ class MainWindow(QMainWindow, Actions):
         menu_tips = {
             "New Project…": "Make a new project in a folder you pick.",
             "Open Project…": "Open a folder that is a GM's Screen project (has a .gmscreen folder).",
+            "Link to Google Drive…": "Keep a copy of this project's folders, tracker data, task pictures and "
+                                     "references in your Google Drive.",
             "Settings…": "Applications, integrations, project settings, folder layout and users.",
             "Quit": "Close GM's Screen.",
             "New Asset…": "Create a new asset: makes its folders and first work file.",
@@ -577,12 +581,14 @@ class MainWindow(QMainWindow, Actions):
         if project.loaded and snap.gen == project._gen and snap.fingerprint == project.fingerprint:
             project.sig = snap.sig            # nothing changed: keep what the views show
             self.queue_task_thumbs()
+            self.update_drive()               # the views don't show every file it copies
             return
         if not project.apply_snapshot(snap):
             self.scanner.scan(project)        # written to while it was read: read again
             return
         self._apply_ui()
         self.queue_task_thumbs()
+        self.update_drive()
 
     def _scan_failed(self, project, message):
         print(f"[{time.strftime('%H:%M:%S')}] project read failed: {message}", flush=True)

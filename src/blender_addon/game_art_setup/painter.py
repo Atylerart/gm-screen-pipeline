@@ -74,10 +74,11 @@ def export_bake_fbx(objs, path, triangulate, suffix=""):
             idb.name = old
 
 
-def open_in_painter(context, report):
+def open_in_painter(context, report, launch=True):
     """Open the asset's Painter project as it is. Only when it has none yet: export Low / High for baking and let
     Painter make, bake and save <Asset>.spp. An existing project is never remade, reloaded or baked over. True on
-    success."""
+    success. launch=False (background Blender): write the Painter job only; the caller starts Painter with it
+    (apps.prepare_painter), so Painter isn't a child of a Blender that is about to quit."""
     asset_dir, data = current_asset()
     if not asset_dir:
         report({"ERROR"}, "Open an asset file first")
@@ -91,7 +92,7 @@ def open_in_painter(context, report):
         context.scene["gas_live_textures"] = True
         try:
             note = install_plugin()
-            how = apps.painter_run_job(job)
+            how = apps.painter_run_job(job) if launch else "Painter job written"
         except (OSError, RuntimeError) as e:
             report({"ERROR"}, str(e))
             return False
@@ -134,7 +135,7 @@ def open_in_painter(context, report):
         note = install_plugin()
         if note:
             notes.append(note)
-        how = apps.painter_run_job(job)
+        how = apps.painter_run_job(job) if launch else "Painter job written"
     except (OSError, RuntimeError) as e:
         report({"ERROR"}, str(e))
         return False

@@ -2,10 +2,11 @@ import os
 import sys
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
+from gms_core import apps as gapps
 from gms_core import project as gproject
 from gms_core import ue_paths
 from ..core import integrations
@@ -50,6 +51,8 @@ class SettingsDialog(QDialog):
         self.painter = PathEdit(settings["painter_exe"], "Substance 3D Painter executable")
         self.designer = PathEdit(settings["designer_exe"], "Substance 3D Designer executable")
         self.ue = PathEdit(settings["ue_editor_exe"], "UnrealEditor executable")
+        self.photoshop = PathEdit(settings["photoshop_exe"], "Photoshop executable")
+        self.moko = PathEdit(settings["moko_exe"], "Moko executable")
         for text, w, tip in (
                 ("Blender 5.3", self.blender, "blender.exe (Windows) or Blender.app (Mac). Used to open .blend work "
                                               "files and for background jobs (new files, publishing)."),
@@ -57,9 +60,20 @@ class SettingsDialog(QDialog):
                 ("Designer", self.designer, "Substance 3D Designer (optional). Opens .sbs graphs of Material "
                                             "assets."),
                 ("Unreal Editor", self.ue, "UnrealEditor.exe (UE5). Opens environment levels and updates Unreal "
-                                           "from publishes (in the background when Unreal is closed).")):
+                                           "from publishes (in the background when Unreal is closed)."),
+                ("Photoshop", self.photoshop, "Photoshop.exe (Windows) or Adobe Photoshop.app (Mac). Opens Concept "
+                                              "paintings (.psd)."),
+                ("Moko", self.moko, "Moko.exe (Windows) or Moko.app (Mac). Opens Concept paintings (.psd).")):
             w.edit.setToolTip(tip)
             f.addRow(text, w)
+        self.concept_app = QComboBox()
+        for k in gapps.CONCEPT_APPS:
+            self.concept_app.addItem(gapps.app_label(k), k)
+        self.concept_app.setCurrentIndex(gapps.CONCEPT_APPS.index(gapps.concept_app(settings.data)))
+        self.concept_app.setToolTip("Where the Concept task's Open button opens your concept art: a .psd painting in "
+                                    "Photoshop or Moko, or the <Name>_Concept.blend 3D base in Blender. The other "
+                                    "apps stay in the task's Open in menu. This is your own setting, on this PC.")
+        f.addRow("Concept opens in", self.concept_app)
         self.auto_wip = QCheckBox("Set a task to In Progress when I open it (if Not Started or Ready)")
         self.auto_wip.setChecked(bool(settings["auto_wip_on_open"]))
         f.addRow("", self.auto_wip)
@@ -168,7 +182,8 @@ class SettingsDialog(QDialog):
     def focus_field(self, key):
         """Show the tab holding a setting and put the cursor in it (from "Set it in Settings" buttons)."""
         fields = {"blender_exe": (0, "blender"), "painter_exe": (0, "painter"), "designer_exe": (0, "designer"),
-                  "ue_editor_exe": (0, "ue"), "uproject": ("Project", "uproject"),
+                  "ue_editor_exe": (0, "ue"), "photoshop_exe": (0, "photoshop"), "moko_exe": (0, "moko"),
+                  "uproject": ("Project", "uproject"),
                   "layout": ("Folder Layout", None)}
         tab, attr = fields.get(key, (None, None))
         if tab is None:
@@ -300,6 +315,9 @@ class SettingsDialog(QDialog):
         s.data["painter_exe"] = self.painter.text()
         s.data["designer_exe"] = self.designer.text()
         s.data["ue_editor_exe"] = self.ue.text()
+        s.data["photoshop_exe"] = self.photoshop.text()
+        s.data["moko_exe"] = self.moko.text()
+        s.data["painting_app"] = self.concept_app.currentData()
         s.data["auto_wip_on_open"] = self.auto_wip.isChecked()
         if self.project:
             s.project(self.project.root)["uproject"] = self.uproject.text()
