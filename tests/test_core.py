@@ -716,3 +716,22 @@ def test_settings_dialog_edits_are_saved(tmp_path):
     write_json(path, d)
     s.save()
     assert read_json(path)["blender_exe"] == "/other"
+
+
+def test_settings_find_an_app_that_moved(tmp_path, monkeypatch):
+    """A saved app path that no longer exists (Moko reinstalled for all users) is replaced by where the app is now,
+    and saved for the plugins; a path that exists is never replaced."""
+    from gms_core.util import read_json, write_json
+    from gmscreen.core import settings as S
+    now = tmp_path / "Program Files" / "Moko" / "Moko.exe"
+    now.parent.mkdir(parents=True)
+    now.write_text("")
+    monkeypatch.setattr(S, "detect_moko", lambda: str(now))
+    path = str(tmp_path / "settings.json")
+    mine = tmp_path / "Photoshop.exe"
+    mine.write_text("")
+    write_json(path, {"moko_exe": str(tmp_path / "Local" / "Programs" / "Moko" / "Moko.exe"), "photoshop_exe": str(mine)})
+    monkeypatch.setattr(S, "detect_photoshop", lambda: "/somewhere/else/Photoshop.exe")
+    s = S.Settings(path)
+    assert s["moko_exe"] == str(now) and read_json(path)["moko_exe"] == str(now)
+    assert s["photoshop_exe"] == str(mine)

@@ -87,15 +87,17 @@ def detect_photoshop():
 
 
 def detect_moko():
-    """Moko (Cubebrush). Its install folder isn't documented: the usual places are tried; else set it in Settings."""
+    """Moko (Cubebrush): the installer's all-users folder (Program Files\\Moko\\Moko.exe) first, then a just-for-me
+    install (%LOCALAPPDATA%\\Programs\\Moko); the first one that exists."""
     if IS_WIN:
         local = os.environ.get("LOCALAPPDATA", "")
-        return _latest([os.path.join(program_files(), "Moko", "Moko.exe"),
-                        os.path.join(program_files(), "Cubebrush", "Moko", "Moko.exe")]
-                       + ([os.path.join(local, "Programs", "Moko", "Moko.exe")] if local else []))
-    if IS_MAC:
-        return _latest(["/Applications/Moko.app", os.path.expanduser("~/Applications/Moko.app")])
-    return ""
+        places = [os.path.join(program_files(), "Moko", "Moko.exe")]
+        places += [os.path.join(local, "Programs", "Moko", "Moko.exe")] if local else []
+    elif IS_MAC:
+        places = ["/Applications/Moko.app", os.path.expanduser("~/Applications/Moko.app")]
+    else:
+        places = []
+    return next((p for p in places if os.path.exists(p)), "")
 
 
 def detect_ue():
@@ -117,12 +119,21 @@ class Settings:
         self.data = dict(DEFAULTS)
         self.data.update(read_json(self.path, {}) or {})
         self._changed = set()
+        moved = set()
         for key, fn in (("blender_exe", detect_blender), ("painter_exe", detect_painter),
                         ("designer_exe", detect_designer), ("ue_editor_exe", detect_ue),
                         ("photoshop_exe", detect_photoshop), ("moko_exe", detect_moko)):
             if not self.data.get(key):
                 self.data[key] = fn()
+            elif not os.path.exists(self.data[key]):    # moved or uninstalled since: use where it is now, if found
+                found = fn()
+                if found:
+                    self.data[key] = found
+                    moved.add(key)
         self._base = copy.deepcopy(self.data)
+        if moved:            # saved at once: the plugins read the paths from the file
+            self._changed |= moved
+            self.save()
 
     def __getitem__(self, k):
         return self.data.get(k, DEFAULTS.get(k))
