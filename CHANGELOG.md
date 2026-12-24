@@ -22,6 +22,11 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
   and when Unreal gives no result the error shows its last output.
 ### Added
+- **Link to Google Drive** (File menu): keeps a copy of the project in a Google account, through Google Drive for
+  desktop (Google's app does the sign-in; with several accounts you pick one). Drive gets the same path as the PC
+  without the drive letter: `D:\Projects\Elixir` -> `My Drive/Projects/Elixir`. Every folder is made (except `.local`,
+  `.git` and what Unreal regenerates), with the tracker data, task pictures and Ref files in them. It follows changes
+  while GM's Screen is open, never deletes anything, and leaves files that are newer in Drive alone.
 - Concept task for environments (before Blockout), like assets have.
 - Concept paintings: a Concept task (assets and environments) holds any number of layered `.psd` paintings beside the item's Blender files (`<Name>_Concept.psd`, `<Name>_Concept_02.psd`, ...). Open opens one in the user's own "Concept opens in" app (Settings > Applications: Photoshop, Moko or Blender; Photoshop and Moko paths there too); with several you pick one, with none a blank white 3840 x 2160 painting is made after asking. The task's More menu has Open in Photoshop / Moko / Blender, New painting in Photoshop / Moko and Open Ref folder. Publish on Concept asks which paintings and writes each one's flattened image into the Ref folder as `<painting name>.png` (nothing goes to Unreal); the task's dot turns orange when a painting is saved after its publish, and Choose files to publish lists it. MCP: `open_task` (app photoshop / moko / blender / folder, painting), `publish` (paintings), `get_item` lists the paintings.
 - Concept in Blender: `<Name>_Concept.blend`, a 3D base to paint over (Ref and Concept collections), made on first open and never published.

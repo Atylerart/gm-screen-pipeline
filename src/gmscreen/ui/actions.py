@@ -1,6 +1,6 @@
 """Everything the pages ask the main window to do. This module: the tracker, publish, create and delete;
 open_actions.py: opening tasks and levels, Previous / Next step; project_actions.py: setup check, settings, folder
-layout, adopting an existing project.
+layout, adopting an existing project; drive_actions.py: the Google Drive link.
 
 MainWindow inherits Actions; the panels call these methods on the window (detail.DetailPanel(actions=window)).
 Slow work runs in self.jobs (notices.JobTray): fn(log, cancelled) on a worker thread, on_done on the UI thread.
@@ -14,6 +14,7 @@ from gms_core import model as pc
 from .. import APP_NAME
 from ..core import jobs
 from .dialogs import NewAssetDialog, NewEnvDialog
+from .drive_actions import DriveActions
 from .open_actions import OpenActions
 from .project_actions import ProjectActions
 
@@ -22,7 +23,7 @@ APP_NAMES = {"blender_exe": "Blender", "painter_exe": "Substance 3D Painter",
              "moko_exe": "Moko"}
 
 
-class Actions(OpenActions, ProjectActions):
+class Actions(OpenActions, ProjectActions, DriveActions):
     # ------------------------------------------------------------------ helpers
     def need_app(self, key):
         """True if the application path is set; else a notice with a button to the right Settings field."""
