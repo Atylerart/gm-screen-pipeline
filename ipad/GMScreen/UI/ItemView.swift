@@ -99,17 +99,37 @@ struct ItemView: View {
     }
 
     private func painting(_ p: Painting) -> some View {
-        HStack(spacing: 14) {
-            Thumbnail(url: p.url, side: 84)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(p.name).font(.headline)
-                HStack(spacing: 5) {
-                    Circle().fill(p.state.color).frame(width: 9, height: 9)
-                    Text(p.state.label)
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                Thumbnail(url: p.url, side: 84)
+                paintingName(p).fixedSize()
+                Spacer()
+                paintingButtons(p)
             }
-            Spacer()
+            HStack(spacing: 14) {
+                Thumbnail(url: p.url, side: 84)
+                VStack(alignment: .leading, spacing: 8) {
+                    paintingName(p)
+                    paintingButtons(p)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private func paintingName(_ p: Painting) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(p.name).font(.headline)
+            HStack(spacing: 5) {
+                Circle().fill(p.state.color).frame(width: 9, height: 9)
+                Text(p.state.label)
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    private func paintingButtons(_ p: Painting) -> some View {
+        HStack(spacing: 10) {
             Menu {
                 ForEach(PaintingApp.allCases) { app in Button("Open in \(app.label)") { open(p.url, in: app) } }
             } label: {
@@ -119,6 +139,7 @@ struct ItemView: View {
             Button("Publish") { Task { await session.publish([p], of: item) } }
                 .buttonStyle(.bordered).disabled(p.state == .current)
         }
+        .fixedSize()
     }
 
     private func create(in app: PaintingApp) {

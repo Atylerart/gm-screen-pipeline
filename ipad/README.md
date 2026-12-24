@@ -12,7 +12,7 @@ separate app: nothing in `src/` depends on it.
 - Images shared to the app go in `Ref/`.
 
 ## Install (Xcode on a Mac, free Apple ID)
-1. Install Xcode from the Mac App Store. It must be new enough for the iPad's iPadOS version.
+1. Install Xcode 27 or later from the Mac App Store (iPadOS 27 needs it). It needs macOS 26.6 or later.
 2. Download this repository (Code > Download ZIP) and open `ipad/GMScreen.xcodeproj`.
 3. Xcode > Settings > Accounts: add your Apple ID.
 4. Pick the GMScreen project, then the GMScreen target > Signing & Capabilities > Team: your name (Personal Team).

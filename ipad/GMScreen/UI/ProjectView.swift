@@ -163,6 +163,15 @@ private struct IncomingView: View {
 
     private var item: Item? { session.items.first { $0.key == key } }
 
+    /// The item they were added from, else the one with a painting of that name, else the last one worked on.
+    private var startingKey: String {
+        if let from = model.incomingItem { return from }
+        let owners = session.items.filter { item in
+            model.incoming.contains { Project.isPainting($0) && Project.original(of: $0, in: item) != nil }
+        }
+        return (owners.first { $0.key == session.lastItem?.key } ?? owners.first ?? session.lastItem)?.key ?? ""
+    }
+
     private func destination(_ file: URL, _ item: Item) -> Project.Destination {
         guard Project.isPainting(file) else { return .reference }
         if let c = choices[file] { return c }
@@ -214,7 +223,7 @@ private struct IncomingView: View {
             }
         }
         .interactiveDismissDisabled()
-        .onAppear { key = model.incomingItem ?? session.lastItem?.key ?? "" }
+        .onAppear { key = startingKey }
         .onChange(of: key) { choices = [:] }
     }
 }

@@ -25,6 +25,9 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
   and when Unreal gives no result the error shows its last output.
 ### Added
+- **GM's Screen for iPad** (`ipad/`, a separate app): the same project folders, tasks and statuses, for concept art in
+  Procreate and Photoshop, with Publish to Ref. Projects are opened from the iPad or iCloud Drive; installed from
+  Xcode (see `ipad/README.md`). No Google Drive yet.
 - **Link to Google Drive** (File menu): keeps a copy of the project in a Google account, through Google Drive for
   desktop (Google's app does the sign-in; with several accounts you pick one). Drive gets the same path as the PC
   without the drive letter: `D:\Projects\Elixir` -> `My Drive/Projects/Elixir`. Every folder is made (except `.local`,
