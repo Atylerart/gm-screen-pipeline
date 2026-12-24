@@ -10,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "src"))
-from gms_core import concept, layout, model, project                        # noqa: E402
+from gms_core import concept, layout, model, project, util                        # noqa: E402
 from gmscreen.core import store as store_mod, tracker              # noqa: E402
 
 TIME = "2026-12-24T13:20:25-05:00"
@@ -40,7 +40,7 @@ def make(out):
         json.dump(tables, f, ensure_ascii=False)
 
     concept.write_blank_psd(os.path.join(out, "blank.psd"))
-    for mod in (model, project, store_mod, tracker):
+    for mod in (model, project, util, store_mod, tracker):
         mod.now_iso = lambda: TIME
     root = os.path.join(out, "python", "Golden Test")
     project.create(root, "Golden Test")
