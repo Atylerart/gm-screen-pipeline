@@ -8,7 +8,7 @@ asset.json (one per asset folder):
      "exports": {...}, "publish": {PART: {...}} (gms_core.publish), "ue": {"skeleton", "anim_dir", "anims"}}
 environment.json:
     {"schema": 1, "type": "environment", "name", "description", "created", "created_by", "updated",
-     "tasks": {BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}}
+     "tasks": {CONCEPT, BLOCKOUT, LAYOUT, DRESSING, LIGHTING, POLISH}}
 Work files, no version numbers (version control keeps the history):
     <Asset>.blend                       Modeling and Rigging (Blockout / High / Low / Collision collections)
     <Asset>.spp                         Texturing
@@ -30,7 +30,7 @@ THUMBNAIL_FILE = "thumbnail.png"
 # Tasks
 # ---------------------------------------------------------------------------
 # Asset tasks in pipeline order (the asset type decides which it has, see CATEGORIES):
-#   CONCEPT    reference and concept images in Ref/ (no work file)
+#   CONCEPT    reference and concept images in Ref/; the layered art, when there is any, is <Asset>_Concept.procreate
 #   SCULPT     <Asset>_Sculpt.blend (characters and hero assets)
 #   MDL        <Asset>.blend: Blockout, High, Low, Collision (model only)
 #   TEX        <Asset>_Tex.blend (Blender): links the model read-only and applies its materials (trim sheets,
@@ -52,6 +52,8 @@ ENV_TASKS = [
 ]
 ENV_TASK_IDS = [t[0] for t in ENV_TASKS]
 ENV_STEP = {t[0]: t[3] for t in ENV_TASKS}
+# Everything an environment tracks: Concept (images in Ref/, no Blender file or sublevel) before its Blender steps.
+ENV_ALL_TASKS = ["CONCEPT"] + ENV_TASK_IDS
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
 TASK_LABELS = {"CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing",
                "RIG": "Rigging", "ANIM": "Animation", "IMPLEMENT": "Implementation"}
@@ -222,6 +224,8 @@ def env_task(task_id):
     for t in ENV_TASKS:
         if t[0] == task_id:
             return t
+    if task_id == "CONCEPT":
+        return ("CONCEPT", TASK_LABELS["CONCEPT"], TASK_CODES["CONCEPT"], "")
     return (task_id, task_id.title(), task_id[:3], "blender")
 
 
@@ -461,6 +465,13 @@ def sculpt_file(asset_dir, name=None):
     return os.path.join(asset_dir, layout.for_path(asset_dir).sculpt_file(name) + ".blend")
 
 
+def concept_file(entity_dir, ext, name=None):
+    """<Name>_Concept.<ext>: the layered concept art (.procreate, .psd) of an asset or environment. The finished
+    images go in Ref/. Made by GM's Screen on iPad."""
+    name = name or entity_name(entity_dir)
+    return os.path.join(entity_dir, layout.for_path(entity_dir).concept_file(name) + "." + ext.lstrip("."))
+
+
 def painter_project(asset_dir, name=None):
     name = name or entity_name(asset_dir)
     return os.path.join(asset_dir, layout.for_path(asset_dir).painter_file(name) + ".spp")
@@ -559,7 +570,7 @@ def new_env_json(name, user=None, description="", assignee=""):
     return {
         "schema": SCHEMA_VERSION, "type": "environment", "name": name, "description": description,
         "created": t, "created_by": user or os_user(), "updated": t, "naming": NAMING,
-        "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_TASK_IDS},
+        "tasks": {k: new_task_entry(assignee=assignee) for k in ENV_ALL_TASKS},
     }
 
 

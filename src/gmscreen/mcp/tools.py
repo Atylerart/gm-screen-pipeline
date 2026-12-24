@@ -29,7 +29,7 @@ STATUS_IDS = pc.STATUS_IDS
 ISSUE_STATUS_IDS = [s[0] for s in ISSUE_STATUSES]
 ISSUE_TYPE_IDS = [s[0] for s in ISSUE_TYPES]
 ISSUE_PRIORITY_IDS = [s[0] for s in ISSUE_PRIORITIES]
-ALL_TASKS = pc.ASSET_TASKS + pc.ENV_TASK_IDS
+ALL_TASKS = pc.TASK_ORDER
 
 
 class ToolError(Exception):
@@ -55,7 +55,7 @@ def skill_text(path=SKILL_FILE):
 INSTRUCTIONS = skill_text() or f"""GM's Screen is a game-art pipeline and tracker (Unreal Engine 5, Blender, Substance 3D Painter).
 Every tool takes an optional "project" (folder path or name); without it, the project last opened in GM's Screen is
 used. Items are assets and environments, named by name or key. Asset tasks: {", ".join(pc.ASSET_TASKS)}.
-Environment tasks: {", ".join(pc.ENV_TASK_IDS)}. Task statuses: {", ".join(STATUS_IDS)}."""
+Environment tasks: {", ".join(pc.ENV_ALL_TASKS)}. Task statuses: {", ".join(STATUS_IDS)}."""
 
 
 # ---------------------------------------------------------------------------
@@ -533,7 +533,7 @@ class Toolbox:
                     row["work_file_to_create"] = pc.work_file(e.dir, k)
             if e.type == "asset" and publish.part_of(k):
                 row["publish"] = e.publish_status(k) or "none"
-            if e.type == "environment":
+            if e.type == "environment" and k in pc.ENV_TASK_IDS:
                 row["unreal_sublevel"] = ue_paths.env_sublevel(st.root, e.dir, k)
             tasks.append(row)
         if e.type == "asset" and "TEX" in dict(e.tasks()):
@@ -683,7 +683,7 @@ class Toolbox:
         e = self._entity(st, item)
         k = self._task(e, task)
         kind = e.task_app(k)
-        if app == "unreal" and e.type == "environment":
+        if app == "unreal" and e.type == "environment" and k in pc.ENV_TASK_IDS:
             return self._open_level(st, e, k, False)
         if k == "TEX" and app in ("painter", "designer"):
             return self._open_tex(st, e, app, create_if_missing)

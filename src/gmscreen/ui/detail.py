@@ -405,7 +405,7 @@ class DetailPanel(QWidget):
             menu.addAction("Show in Unreal", lambda: self.actions.open_task(self.entity, k))
             menu.addAction("Copy Unreal folder path", lambda: QGuiApplication.clipboard().setText(target))
             return menu
-        if e.type == "environment":
+        if e.type == "environment" and k in pc.ENV_TASK_IDS:
             sub = ue_paths.env_sublevel(self.project.root, e.dir, k)
             menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
             a = menu.addAction("Open in Unreal (this step's sublevel)",

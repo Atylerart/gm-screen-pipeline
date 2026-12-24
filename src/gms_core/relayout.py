@@ -58,6 +58,10 @@ def plan(root, old, new):
             moves.append({"src": os.path.join(parent, a), "dst": os.path.join(parent, b), "why": why})
 
     ents = _entities(root, old)
+    for _kind, d, name in ents:
+        for ext in (".procreate", ".psd"):
+            rename(d, old["concept_file"].format(asset=name) + ext, new["concept_file"].format(asset=name) + ext,
+                   "concept art file name")
     for kind, d, name in ents:
         if kind != "asset":
             continue

@@ -67,7 +67,7 @@ class OpenActions:
         """Open a task in its app: a Blender file (made first, after asking, when missing), Painter / Designer,
         Unreal (Implementation; an environment step's sublevel with app="unreal"), or the Ref folder (Concept)."""
         kind = e.task_app(task)
-        if app == "unreal" and e.type == "environment":
+        if app == "unreal" and e.type == "environment" and task in pc.ENV_TASK_IDS:
             self.open_env_level(e, task)
             return
         if task == "TEX" and app in ("painter", "designer"):

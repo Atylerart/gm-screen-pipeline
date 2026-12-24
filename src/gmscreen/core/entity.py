@@ -93,7 +93,9 @@ class Entity:
         """Ordered [(task_id, dict)]: the pipeline's tasks only (a task the pipeline no longer has, such as the
         old Painting task in an asset.json made before it was removed, is not shown)."""
         t = self.data.get("tasks", {})
-        known = model.ENV_TASK_IDS if self.type == "environment" else model.ASSET_TASKS
+        known = model.ENV_ALL_TASKS if self.type == "environment" else model.ASSET_TASKS
+        if self.type == "environment" and "CONCEPT" not in t:      # made before environments had Concept
+            t = dict(t, CONCEPT=model.new_task_entry())
         order = [k for k in known if k in t]
         return [(k, t[k]) for k in order]
 
@@ -101,7 +103,8 @@ class Entity:
         return dict(self.tasks()).get(task_id)
 
     def status(self):
-        return model.rollup_status([t.get("status", "not_started") for _, t in self.tasks()])
+        return model.rollup_status([t.get("status", "not_started") for k, t in self.tasks()
+                                    if k in self.data.get("tasks", {})])
 
     def assignees(self):
         return sorted({t.get("assignee") for _, t in self.tasks() if t.get("assignee")})

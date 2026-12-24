@@ -20,8 +20,8 @@ PUB_COLOR = {PUB_SHORT[k]: publish.STATE_COLOR[k] for k in PUB_SHORT}
 PUB_TIP = ("<b>Unreal</b>: what the asset's Export folder (what Unreal imports) holds.<br>" + "<br>".join(
     f"<span style='color:{publish.STATE_COLOR[k]}'>●</span> {PUB_SHORT[k]}: {publish.STATE_LABEL[k]}"
     for k in publish.STATES))
-ENV_TASK_COLS = {t[2]: t[0] for t in pc.ENV_TASKS}                # column (short code) -> task id
-ENV_COLS = ["Name", "Status"] + [t[2] for t in pc.ENV_TASKS] + ["Priority", "Milestone", "Assignees", "Own assets",
+ENV_TASK_COLS = {pc.env_task(t)[2]: t for t in pc.ENV_ALL_TASKS}                # column (short code) -> task id
+ENV_COLS = ["Name", "Status"] + list(ENV_TASK_COLS) + ["Priority", "Milestone", "Assignees", "Own assets",
                                                                    "Updated"]
 TASK_COLS = set(ASSET_TASK_COLS) | set(ENV_TASK_COLS)
 COLS = {"asset": ASSET_COLS, "env": ENV_COLS}
@@ -318,7 +318,7 @@ class Browser(QWidget):
         self.f_status = ChoiceCombo(status_choices(), allow_any="Any status")
         self.f_status.picked.connect(lambda v: self.proxy.set(status=v))
         if mode == "env":
-            task_choices = [(t[0], f"{t[1]} task") for t in pc.ENV_TASKS]
+            task_choices = [(t, f"{pc.env_task(t)[1]} task") for t in pc.ENV_ALL_TASKS]
         else:
             task_choices = [(t, f"{pc.TASK_LABELS[t]} ({t}) task") for t in pc.ASSET_TASKS]
         self.f_task = ChoiceCombo(task_choices, allow_any="Any task")

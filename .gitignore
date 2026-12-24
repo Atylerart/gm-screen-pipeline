@@ -33,3 +33,7 @@ archive/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# iPad: copied in by ipad/CoreTests/run.sh
+ipad/CoreTests/Sources/
+ipad/CoreTests/.build/

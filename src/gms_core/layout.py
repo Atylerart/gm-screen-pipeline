@@ -53,6 +53,8 @@ ROLES = [
     ("env_file",      "{env}_{step}",   "Environment step file ({env}, {step}: Blockout, Layout, Dressing, Lighting, "
                                         "Polish; .blend is added)", "file"),
     ("painter_file",  "{asset}",        "Painter project name ({asset}; .spp is added)", "file"),
+    ("concept_file",  "{asset}_Concept", "Layered concept art of an asset or environment ({asset}; .procreate or .psd "
+                                        "is added)", "file"),
     ("ue_cache", ".pipeline/ue_cache", "Unreal meshes exported for level sync (generated)", "path"),
 ]
 DEFAULTS = {r[0]: r[1] for r in ROLES}
@@ -63,7 +65,7 @@ ENTITY_ROOT_ROLES = ("characters", "props", "materials", "environments")
 _FILE_NEEDS = {"asset_file": ("{asset}",), "sculpt_file": ("{asset}",), "rig_file": ("{asset}",),
                "tex_file": ("{asset}",),
                "anim_file": ("{asset}",), "env_file": ("{env}", "{step}"),
-               "painter_file": ("{asset}",)}
+               "painter_file": ("{asset}",), "concept_file": ("{asset}",)}
 
 # Fixed names (not part of the editable layout)
 LOCAL_DIR = ".local"              # per-person scratch (Painter's bake meshes, its texture exports); never shared
@@ -170,6 +172,9 @@ class Layout:
 
     def painter_file(self, asset):
         return self.names["painter_file"].format(asset=asset)
+
+    def concept_file(self, name):
+        return self.names["concept_file"].format(asset=name)
 
     def ue_cache_dir(self, root=None):
         return os.path.join(root or self.root, *self.names["ue_cache"].split("/"))

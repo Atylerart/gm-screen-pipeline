@@ -576,3 +576,34 @@ def test_skeletal_names_and_structure():
     assert structure.mesh_rename([sm], "/Game/Characters/Pell", "SK_Pell") == []
     assert structure.mesh_rename([dict(sm, name="Pell")], "/Game/Characters/Pell", "SM_Pell") == \
         [["/Game/Characters/Pell/SM_Pell", "/Game/Characters/Pell", "SM_Pell"]]
+
+
+def test_environment_concept_task(proj):
+    """Environments have Concept (Ref/, no Blender file or sublevel); one made before that shows it, and a status
+    set on it is saved, without changing the environment's own status until then."""
+    import os
+    from gms_core import layout, model, relayout
+    from gmscreen.core.store import Store
+    env = proj["harbor"]
+    assert list(model.entity_data(env)["tasks"]) == ["CONCEPT", "BLOCKOUT", "LAYOUT", "DRESSING", "LIGHTING", "POLISH"]
+    assert model.work_file(env, "CONCEPT") == "" and "CONCEPT" not in model.steps(env)
+
+    def old(d):
+        d["tasks"].pop("CONCEPT")
+        for t in d["tasks"].values():
+            t["status"] = "approved"
+    model.update_entity(env, old)
+    st = Store(proj["root"], "me")
+    st.scan()
+    e = st.envs["Environments/Harbor"]
+    assert [k for k, _ in e.tasks()][0] == "CONCEPT" and e.status() == "approved"
+    assert e.task_label("CONCEPT") == "Concept" and e.task_code("CONCEPT") == "CPT" and e.task_app("CONCEPT") == "files"
+    e = st.set_task_status(e.key, "CONCEPT", "wip")
+    assert model.entity_data(env)["tasks"]["CONCEPT"]["status"] == "wip" and e.status() == "wip"
+
+    art = model.concept_file(proj["crate"], "procreate")         # the layered art follows a layout change
+    assert os.path.basename(art) == "Crate_Concept.procreate"
+    open(art, "wb").close()
+    old_names = layout.read_names(proj["root"])
+    moves = relayout.plan(proj["root"], old_names, dict(old_names, concept_file="{asset}_Art"))
+    assert any(os.path.basename(m["dst"]) == "Crate_Art.procreate" for m in moves)

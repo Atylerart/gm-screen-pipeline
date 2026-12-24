@@ -53,7 +53,7 @@ Asset tasks, in order (the category decides which an asset has):
 
 | Task | Name | Where the work happens |
 |---|---|---|
-| CONCEPT | Concept | the Ref folder |
+| CONCEPT | Concept | the Ref folder; layered art is `<A>_Concept.procreate` beside the .blend |
 | SCULPT | Sculpting | `<A>_Sculpt.blend` (characters and hero assets) |
 | MDL | Modeling | `<A>.blend`, with Blockout / High / Low / Collision collections; model only |
 | TEX | Texturing | `<A>_Tex.blend` links the model read-only and holds the materials; Painter is opened from it |
@@ -61,8 +61,8 @@ Asset tasks, in order (the category decides which an asset has):
 | ANIM | Animation | `Animations/<A>_Anim.blend`, links the rig |
 | IMPLEMENT | Implementation | in Unreal |
 
-Environment tasks: BLOCKOUT, LAYOUT, DRESSING (Set Dressing), LIGHTING, POLISH.
-- Each step has its own `<Env>_<Step>.blend` and a matching Unreal sublevel.
+Environment tasks: CONCEPT (the Ref folder; no Blender file or sublevel), then BLOCKOUT, LAYOUT, DRESSING (Set Dressing), LIGHTING, POLISH.
+- Each step after Concept has its own `<Env>_<Step>.blend` and a matching Unreal sublevel.
 - Each Blender file and its sublevel sync both ways (Sync Level).
 - Earlier steps show read-only in later step files as `GUIDE_<Step>`.
 - New Unreal levels start empty.
