@@ -691,3 +691,28 @@ def test_painter_starts_from_the_caller_not_background_blender(proj, monkeypatch
     monkeypatch.setattr(apps, "detached_kwargs", lambda: {"creationflags": 0x8 | 0x200, "close_fds": True})
     apps.launch_painter("job.json")
     assert popen == [0x8 | 0x200 | apps.CREATE_BREAKAWAY_FROM_JOB, 0x8 | 0x200]
+
+
+def test_settings_dialog_edits_are_saved(tmp_path):
+    """App paths changed in Settings (edited in s.data) are written even when settings.json already has them, and a
+    plugin's change to another key made meanwhile is kept."""
+    from gms_core.util import read_json, write_json
+    from gmscreen.core.settings import Settings
+    path = str(tmp_path / "settings.json")
+    write_json(path, {"moko_exe": "/wrong/Moko.app", "blender_exe": "/b", "painting_app": "photoshop"})
+    s = Settings(path)
+    s.data["moko_exe"] = "/Applications/Moko.app"
+    s.data["painting_app"] = "moko"
+    d = read_json(path)
+    d["gas_last_root"] = "/proj"                                 # the Blender add-on writes meanwhile
+    write_json(path, d)
+    s.save()
+    d = read_json(path)
+    assert d["moko_exe"] == "/Applications/Moko.app" and d["painting_app"] == "moko" and d["blender_exe"] == "/b"
+    assert d["gas_last_root"] == "/proj"
+    assert Settings(path)["moko_exe"] == "/Applications/Moko.app"
+    s.save()                                                      # nothing changed: the file keeps others' edits
+    d["blender_exe"] = "/other"
+    write_json(path, d)
+    s.save()
+    assert read_json(path)["blender_exe"] == "/other"

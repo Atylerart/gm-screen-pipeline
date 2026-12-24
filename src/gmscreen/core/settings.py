@@ -1,5 +1,6 @@
 """Per-user settings for this computer (settings.json in the app data folder, shared with the plugins: they read
 the app paths and change only their own keys)."""
+import copy
 import glob
 import os
 import shutil
@@ -108,7 +109,8 @@ def detect_ue():
 
 class Settings:
     """settings.json. Saving writes only the keys this object changed onto the file as it is now, so a plugin's
-    change made meanwhile (for example by the Blender add-on) is kept."""
+    change made meanwhile (for example by the Blender add-on) is kept. A change is a key set with s[key] = value,
+    or any value in s.data that differs from when it was read or last saved (the Settings dialog edits s.data)."""
 
     def __init__(self, path=None):
         self.path = path or settings_path()
@@ -120,6 +122,7 @@ class Settings:
                         ("photoshop_exe", detect_photoshop), ("moko_exe", detect_moko)):
             if not self.data.get(key):
                 self.data[key] = fn()
+        self._base = copy.deepcopy(self.data)
 
     def __getitem__(self, k):
         return self.data.get(k, DEFAULTS.get(k))
@@ -131,11 +134,13 @@ class Settings:
 
     def save(self):
         current = read_json(self.path, {}) or {}
-        for k in self._changed | {k for k in self.data if k not in current}:
+        edited = {k for k, v in self.data.items() if k not in self._base or v != self._base[k]}
+        for k in self._changed | edited | {k for k in self.data if k not in current}:
             current[k] = self.data[k]
         self._changed.clear()
         write_json(self.path, current)
         self.data.update(current)
+        self._base = copy.deepcopy(self.data)
 
     def project(self, root):
         """This computer's settings for one project (a dict). After changing it, call save() (it is marked as

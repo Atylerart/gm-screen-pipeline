@@ -9,6 +9,7 @@ A clean rebuild for game projects only: folder structure, round trip (Blender, S
 and publishing, plus the tracker (Dashboard, Assets, Environments, Dev Tracker, Activity, users, notes).
 Projects made with 1.x are not read: start a new project (2.0 has no upgrade or compatibility code).
 ### Fixed
+- Settings didn't save a changed application path (Blender, Painter, Designer, Unreal, Photoshop, Moko) or other Applications / Project setting once settings.json already had that key: only keys new to the file were written. Every edited value is saved now, and other programs' changes to the file meanwhile are still kept.
 - Painter started for a new project (GM's Screen, Claude's open_task, Unreal's Edit in Substance) closed again: it was started by the background Blender that exported the meshes, and went when that Blender quit. Background Blender now only exports and writes the Painter job; GM's Screen / Unreal then start Painter themselves, detached and on Windows outside their job object.
 - Skeletal material instances rendered grey in game ("missing usage flag SkeletalMesh"): a skeletal publish ticks Used with Skeletal Mesh on the master material (and saves it), and new or rebuilt masters have it from the start.
 - Rigged meshes and their animations arrived in Unreal 100x too small: the skeletal and animation imports now convert the rig's metres to centimetres (convert_scene_unit). Static meshes are unchanged.
