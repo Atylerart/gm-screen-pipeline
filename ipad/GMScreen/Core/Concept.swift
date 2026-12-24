@@ -60,8 +60,10 @@ enum Concept {
             left -= n
         }
         var out = Data("8BPS".utf8)
-        out.append(contentsOf: be16(1) + [0, 0, 0, 0, 0, 0] + be16(3) + be32(height) + be32(width) + be16(8) + be16(3))
-        out.append(contentsOf: be32(0) + be32(0) + be32(0) + be16(1))
+        let header: [[UInt8]] = [be16(1), [0, 0, 0, 0, 0, 0], be16(3), be32(height), be32(width), be16(8), be16(3)]
+        header.forEach { out.append(contentsOf: $0) }
+        out.append(Data(count: 12))                             // no colour data, resources or layers
+        out.append(contentsOf: be16(1))                         // image data: RLE
         for _ in 0..<3 * height { out.append(contentsOf: be16(row.count)) }
         for _ in 0..<3 * height { out.append(contentsOf: row) }
         return out
