@@ -1,0 +1,48 @@
+# The iPad app (ipad/): its file rules against the desktop code on Linux, then the app itself in an iPad simulator.
+name: iPad
+on:
+  push:
+    paths: ["ipad/**", "src/gms_core/**", ".github/workflows/ipad.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ipad-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y python3
+      - run: ipad/CoreTests/run.sh
+
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          xcodebuild -version
+          xcodebuild -project ipad/GMScreen.xcodeproj -scheme GMScreen -configuration Debug -quiet \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO
+      - name: Run in an iPad simulator
+        run: ipad/simulator_test.sh build/Build/Products/Debug-iphonesimulator/GMScreen.app shots
+      - name: Small screenshots in the log (base64 JPEG)
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            sips -s format jpeg -s formatOptions 60 -Z 1100 "$f" --out small.jpg >/dev/null
+            echo "SHOT $(basename "$f" .png) $(base64 -i small.jpg | tr -d '\n')"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ipad-screenshots
+          path: shots
+          if-no-files-found: ignore
