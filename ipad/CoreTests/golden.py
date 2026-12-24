@@ -10,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "src"))
-from gms_core import layout, model, project                        # noqa: E402
+from gms_core import concept, layout, model, project                        # noqa: E402
 from gmscreen.core import store as store_mod, tracker              # noqa: E402
 
 TIME = "2026-12-24T13:20:25-05:00"
@@ -25,6 +25,7 @@ def make(out):
         "categories": [[c[0], c[1], c[2], c[3], c[4]] for c in model.CATEGORIES],
         "statuses": [[s[0], s[1], s[3]] for s in model.STATUSES],
         "images": sorted(e.lstrip(".") for e in model.IMAGE_EXT),
+        "paintings": [e.lstrip(".") for e in concept.PAINT_EXTS],
         "layout": {k: layout.DEFAULTS[k] for k in ("characters", "props", "materials", "environments", "ref", "export",
                                                    "animations", "concept_file")},
         "reserved": sorted(layout.DEFAULT.reserved()),
@@ -38,6 +39,7 @@ def make(out):
     with open(os.path.join(out, "tables.json"), "w", encoding="utf-8") as f:
         json.dump(tables, f, ensure_ascii=False)
 
+    concept.write_blank_psd(os.path.join(out, "blank.psd"))
     for mod in (model, project, store_mod, tracker):
         mod.now_iso = lambda: TIME
     root = os.path.join(out, "python", "Golden Test")
@@ -76,10 +78,11 @@ def check(out):
     st = store_mod.Store(os.path.join(out, "art", "Art"))
     st.scan()
     hero = st.assets["Characters/Hero"]
-    assert hero.task("CONCEPT")["status"] == "wip"
-    assert os.path.basename(hero.thumbnail_sources()[-1][1]) == "Hero_Concept_01.png"
-    assert os.path.isfile(model.concept_file(hero.dir, "procreate"))
-    assert any(e.get("text") == "concept art: Hero_Concept_01.png" for e in st.activity())
+    assert hero.task("CONCEPT")["status"] == "review"
+    states = [concept.painting_state(hero.dir, p, hero.data) for p in concept.paintings(hero.dir)]
+    assert states == ["current", "none", "none", "changed"], states
+    assert os.path.basename(concept.image_path(hero.dir, concept.paintings(hero.dir)[0])) == "Hero_Concept.png"
+    assert any(e["action"] == "publish" and e.get("to") == "Ref folder" for e in st.activity())
     print("GM's Screen reads the iPad's concept art")
 
 

@@ -7,10 +7,16 @@ struct ItemView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: Session
     let item: Item
-    @Environment(\.openURL) private var openURL
     @State private var adding = false
     @State private var dropping = false
     @State private var preview: URL?
+    @State private var sending: Sending?
+
+    private struct Sending: Identifiable {
+        let file: URL
+        let app: PaintingApp
+        var id: URL { file }
+    }
 
     var body: some View {
         ScrollView {
@@ -29,6 +35,7 @@ struct ItemView: View {
             if dropping { RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 4).allowsHitTesting(false) }
         }
         .quickLookPreview($preview, in: item.references)
+        .sheet(item: $sending) { SendView(file: $0.file, app: $0.app) }
     }
 
     private var header: some View {
@@ -49,28 +56,16 @@ struct ItemView: View {
     private var concept: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Concept Art").font(.title2.bold())
+                Text("Concept").font(.title2.bold())
                 Spacer()
                 if let c = item.concept { statusMenu(c) }
             }
+            ForEach(item.paintings) { painting($0) }
             HStack(spacing: 12) {
-                if let art = item.layered.first {
-                    ShareLink(item: art) {
-                        Label("Continue in Procreate", systemImage: "paintbrush.pointed")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .simultaneousGesture(TapGesture().onEnded { Task { await session.startConcept(item) } })
-                } else {
-                    Button {
-                        Task {
-                            await session.startConcept(item)
-                            openURL(URL(string: "procreate://")!) { ok in
-                                if !ok { model.report(ProjectError("Open Procreate from your Home Screen to start.")) }
-                            }
-                        }
-                    } label: { Label("Start in Procreate", systemImage: "paintbrush.pointed") }
-                    .buttonStyle(.borderedProminent)
-                }
+                Menu {
+                    ForEach(PaintingApp.allCases) { app in Button("New Painting in \(app.label)") { create(in: app) } }
+                } label: { Label("New Painting", systemImage: "plus") } primaryAction: { create(in: model.paintingApp) }
+                .buttonStyle(.bordered)
                 Button { adding = true } label: { Label("Add from Files", systemImage: "folder") }
                     .buttonStyle(.bordered)
                     .fileImporter(isPresented: $adding, allowedContentTypes: [.image, .data],
@@ -81,14 +76,12 @@ struct ItemView: View {
                         }
                     }
             }
-            Text(item.layered.isEmpty
-                 ? "When you're done in Procreate, share it to GM's Screen: once as Procreate to keep the layers, and "
-                   + "once as PNG for the finished image."
-                 : "Procreate opens a copy of \(item.layered[0].lastPathComponent). Share it back to GM's Screen to "
-                   + "save your changes to the project.")
+            Text("Paintings open as a copy. When you're done, share it from the painting app to GM's Screen as PSD, "
+                 + "under the same name.")
                 .font(.footnote).foregroundStyle(.secondary)
+            Text("Ref").font(.title3.bold())
             if item.references.isEmpty {
-                Text("No images in Ref yet.").foregroundStyle(.secondary)
+                Text("No images yet. Publish puts a painting's finished image here.").foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14)], spacing: 14) {
                     ForEach(item.references, id: \.self) { url in
@@ -99,10 +92,43 @@ struct ItemView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .contextMenu { ShareLink(item: url) }
                     }
                 }
             }
+        }
+    }
+
+    private func painting(_ p: Painting) -> some View {
+        HStack(spacing: 14) {
+            Thumbnail(url: p.url, side: 84)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(p.name).font(.headline)
+                HStack(spacing: 5) {
+                    Circle().fill(p.state.color).frame(width: 9, height: 9)
+                    Text(p.state.label)
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Menu {
+                ForEach(PaintingApp.allCases) { app in Button("Open in \(app.label)") { open(p.url, in: app) } }
+            } label: {
+                Label("Open in \(model.paintingApp.label)", systemImage: "paintbrush.pointed")
+            } primaryAction: { open(p.url, in: model.paintingApp) }
+            .buttonStyle(.borderedProminent)
+            Button("Publish") { Task { await session.publish([p], of: item) } }
+                .buttonStyle(.bordered).disabled(p.state == .current)
+        }
+    }
+
+    private func create(in app: PaintingApp) {
+        Task { if let file = await session.newPainting(for: item) { sending = Sending(file: file, app: app) } }
+    }
+
+    private func open(_ file: URL, in app: PaintingApp) {
+        Task {
+            await session.startPainting(item)
+            sending = Sending(file: file, app: app)
         }
     }
 
@@ -111,10 +137,20 @@ struct ItemView: View {
             var staged: [URL] = []
             for u in urls {
                 do {
+                    if let problem = Project.problem(with: u) { throw ProjectError(problem) }
                     staged.append(try await Task.detached { try AppModel.stage(u) }.value)
                 } catch { model.report(error) }
             }
-            await session.add(staged, to: item)
+            await take(staged)
+        }
+    }
+
+    /// Images go to Ref. A painting asks whether it is new, unless the item has none yet.
+    private func take(_ staged: [URL]) async {
+        if !item.paintings.isEmpty, staged.contains(where: Project.isPainting) {
+            model.ask(staged, for: item)
+        } else {
+            await session.save(staged.map { ($0, Project.isPainting($0) ? .newPainting : .reference) }, to: item)
         }
     }
 
@@ -130,7 +166,14 @@ struct ItemView: View {
                     return try AppModel.stage(url)            // the file is gone when this block returns
                 }
                 Task { @MainActor in
-                    do { await session.add([try staged.get()], to: item) } catch { model.report(error) }
+                    do {
+                        let file = try staged.get()
+                        if let problem = Project.problem(with: file) {
+                            AppModel.discard(file)
+                            throw ProjectError(problem)
+                        }
+                        await take([file])
+                    } catch { model.report(error) }
                 }
             }
         }
@@ -166,4 +209,45 @@ struct ItemView: View {
         } label: { StatusLabel(status: task.status) }
         .accessibilityLabel("\(task.label) status, \(Rules.status(task.status).label)")
     }
+}
+
+/// The system's share sheet for a painting. iPadOS doesn't let an app hand a file to one chosen app, so the title says
+/// which one to pick.
+private struct SendView: View {
+    let file: URL
+    let app: PaintingApp
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Pick \(app.label)").font(.headline).padding()
+            ShareSheet(file: file) { dismiss() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let file: URL
+    let done: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let c = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        c.completionWithItemsHandler = { _, _, _, _ in done() }
+        return c
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+extension Painting.State {
+    var label: String {
+        switch self {
+        case .unpublished: "Not published"
+        case .changed: "Changed since it was published"
+        case .current: "Published"
+        }
+    }
+
+    var color: Color { Color(hex: self == .current ? "#22c55e" : self == .changed ? "#f59e0b" : "#6b7280") }
 }

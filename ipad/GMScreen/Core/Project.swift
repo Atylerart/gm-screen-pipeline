@@ -17,6 +17,15 @@ struct TeamMember: Hashable, Identifiable {
     let id, name: String
 }
 
+/// A layered concept painting beside the item's Blender files.
+struct Painting: Hashable, Identifiable {
+    enum State { case unpublished, changed, current }
+    let url: URL
+    let state: State
+    var name: String { url.deletingPathExtension().lastPathComponent }
+    var id: URL { url }
+}
+
 /// An asset or environment as shown on screen (read from its folder; never edited in place).
 struct Item: Identifiable, Hashable {
     let key: String                 // folder path in the project, e.g. Characters/Pell
@@ -29,7 +38,7 @@ struct Item: Identifiable, Hashable {
     let tasks: [TaskState]
     let status: String
     let references: [URL]           // images in Ref/
-    let layered: [URL]              // <Name>_Concept.procreate / .psd
+    let paintings: [Painting]       // <Name>_Concept.psd, <Name>_Concept_02.psd, ...
     let thumbnail: URL?
     var id: String { key }
     var concept: TaskState? { tasks.first { $0.id == Rules.concept } }
@@ -167,7 +176,7 @@ struct Project {
     }
 
     /// A folder inside an item under its real spelling, or where it would be made.
-    private func subfolder(_ name: String, of folder: URL) -> URL {
+    func subfolder(_ name: String, of folder: URL) -> URL {
         Project.find(name, in: FileIO.list(folder))?.url ?? folder.appendingPathComponent(name)
     }
 
@@ -197,13 +206,19 @@ struct Project {
                 !$0.isFolder && Rules.imageExtensions.contains($0.url.pathExtension.lowercased())
             }
         }
-        let base = layout.conceptFile(name)
-        let layered = Rules.layeredExtensions.compactMap { Project.find("\(base).\($0)", in: entries)?.url }
+        let start = layout.conceptFile(name).lowercased()
+        let records = d["concept_publish"]?.object
+        let paintings = entries.filter {
+            !$0.isFolder && $0.name.lowercased().hasPrefix(start)
+                && Rules.paintingExtensions.contains($0.url.pathExtension.lowercased())
+        }
+        .sorted { $0.name.lowercased() < $1.name.lowercased() }
+        .map { Painting(url: $0.url, state: Concept.state(of: $0, record: records?[$0.name]?.object, in: folder)) }
         return Item(key: key(of: folder), folder: folder, name: name, isEnvironment: environment,
                     category: environment ? "Environment" : d.text("category"),
                     environment: environment ? name : d.text("environment"), description: d.text("description"),
                     tasks: tasks, status: Rules.rollup(tasks.filter { saved[$0.id] != nil }.map(\.status)),
-                    references: refs.map(\.url), layered: layered,
+                    references: refs.map(\.url), paintings: paintings,
                     thumbnail: thumbnail(entries, tasks: tasks, references: refs))
     }
 
@@ -223,7 +238,7 @@ struct Project {
 
     // MARK: changing
 
-    private func now() -> String { Project.timestamp(clock(), timeZone) }
+    func now() -> String { Project.timestamp(clock(), timeZone) }
 
     /// 2026-12-24T13:20:25-05:00, as the desktop apps write it.
     static func timestamp(_ date: Date, _ zone: TimeZone) -> String {
@@ -236,7 +251,7 @@ struct Project {
     }
 
     /// Add a line to this person's activity file. Informative only: a failure never stops the work.
-    private func log(_ action: String, _ key: String, _ more: [(String, String)] = []) {
+    func log(_ action: String, _ key: String, _ more: [(String, String)] = []) {
         var o = JSONObject([("time", .string(now())), ("user", .string(userID)), ("action", .string(action)),
                             ("entity", .string(key))])
         for (k, v) in more where !v.isEmpty { o[k] = .string(v) }
@@ -245,21 +260,28 @@ struct Project {
         try? FileIO.append(JSON.object(o).lineText() + "\n", to: folder.appendingPathComponent("\(userID).jsonl"))
     }
 
-    /// Set a task's status. The file is read again first, so changes made elsewhere since are kept.
-    func setStatus(_ item: Item, task: String, to status: String) throws {
+    /// Change an item's json file. It is read again first, so changes made elsewhere since are kept.
+    func update(_ item: Item, _ change: (inout JSONObject) -> Void) throws {
         let file = item.folder.appendingPathComponent(item.isEnvironment ? Rules.envJSON : Rules.assetJSON)
         guard var d = try JSON(parsing: FileIO.read(file)).object else {
             throw ProjectError("\(file.lastPathComponent) of \(item.name) can't be read.")
         }
-        var tasks = d["tasks"]?.object ?? JSONObject()
-        var t = tasks[task]?.object ?? Rules.newTask().object!
-        let old = t.text("status").isEmpty ? "not_started" : t.text("status")
-        t["status"] = .string(status)
-        t["updated"] = .string(now())
-        tasks[task] = .object(t)
-        d["tasks"] = .object(tasks)
+        change(&d)
         d["updated"] = .string(now())
         try FileIO.write(Data(JSON.object(d).fileText().utf8), to: file)
+    }
+
+    func setStatus(_ item: Item, task: String, to status: String) throws {
+        var old = ""
+        try update(item) { d in
+            var tasks = d["tasks"]?.object ?? JSONObject()
+            var t = tasks[task]?.object ?? Rules.newTask().object!
+            old = t.text("status").isEmpty ? "not_started" : t.text("status")
+            t["status"] = .string(status)
+            t["updated"] = .string(now())
+            tasks[task] = .object(t)
+            d["tasks"] = .object(tasks)
+        }
         if old != status { log("status", item.key, [("task", task), ("from", old), ("to", status)]) }
     }
 
@@ -319,60 +341,5 @@ struct Project {
         try FileIO.write(Data(JSON.object(d).fileText().utf8), to: folder.appendingPathComponent(file))
         log("create", key(of: folder))
         return folder
-    }
-
-    // MARK: concept art
-
-    /// Save a drawing to an item. A finished image is added to Ref/ as <Name>_Concept_01, _02...; layered art becomes
-    /// <Name>_Concept.procreate / .psd beside the .blend. Nothing is overwritten: the layered file it replaces moves
-    /// to .local/Kept_<time>/. Returns the saved file.
-    func addConcept(_ source: URL, to item: Item) throws -> URL {
-        let ext = source.pathExtension.lowercased()
-        let base = layout.conceptFile(item.name)
-        let target: URL
-        if Rules.layeredExtensions.contains(ext) {
-            target = item.folder.appendingPathComponent("\(base).\(ext)")
-            if source.standardizedFileURL == target.standardizedFileURL { return target }
-            let incoming = item.folder.appendingPathComponent("\(base).incoming.\(ext)")
-            try? FileManager.default.removeItem(at: incoming)
-            try FileIO.copy(source, to: incoming)            // all of it is here before the old one moves
-            if FileIO.exists(target) {
-                let stamp = String(now().filter(\.isNumber).prefix(14))
-                let kept = item.folder.appendingPathComponent(".local")
-                    .appendingPathComponent("Kept_\(stamp.prefix(8))_\(stamp.suffix(6))")
-                try FileIO.makeFolder(kept)
-                try FileIO.move(target, to: Project.free(kept, base, ext))
-            }
-            try FileIO.move(incoming, to: target)
-        } else if Rules.imageExtensions.contains(ext) {
-            let ref = subfolder(layout["ref"], of: item.folder)
-            try FileIO.makeFolder(ref)
-            let number = String(format: "%02d", Project.nextNumber(base, in: FileIO.list(ref)))
-            target = ref.appendingPathComponent("\(base)_\(number).\(ext)")
-            try FileIO.copy(source, to: target)
-        } else {
-            throw ProjectError(ext.isEmpty ? "That file has no type. Export it as PNG, JPEG, TIFF, PSD or Procreate."
-                               : "GM's Screen can't use .\(ext) files. Export it as PNG, JPEG, TIFF, PSD or Procreate.")
-        }
-        log("edit", item.key, [("task", Rules.concept), ("text", "concept art: \(target.lastPathComponent)")])
-        try markStarted(self.item(at: item.folder, environment: item.isEnvironment) ?? item)
-        return target
-    }
-
-    private static func free(_ folder: URL, _ base: String, _ ext: String) -> URL {
-        var u = folder.appendingPathComponent("\(base).\(ext)")
-        var n = 2
-        while FileIO.exists(u) { u = folder.appendingPathComponent("\(base)_\(n).\(ext)"); n += 1 }
-        return u
-    }
-
-    /// One more than the highest <base>_<number> in the folder, whatever the file type.
-    private static func nextNumber(_ base: String, in entries: [FileIO.Entry]) -> Int {
-        let prefix = base.lowercased() + "_"
-        let used = entries.compactMap { e -> Int? in
-            let stem = e.url.deletingPathExtension().lastPathComponent.lowercased()
-            return stem.hasPrefix(prefix) ? Int(stem.dropFirst(prefix.count)) : nil
-        }
-        return (used.max() ?? 0) + 1
     }
 }

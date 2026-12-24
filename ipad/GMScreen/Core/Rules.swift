@@ -83,8 +83,8 @@ enum Rules {
     }
 
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "tga", "tif", "tiff", "bmp", "webp", "exr"]
-    /// Layered art, kept as one working file beside the .blend.
-    static let layeredExtensions = ["procreate", "psd"]
+    /// Layered paintings (src/gms_core/concept.py PAINT_EXTS).
+    static let paintingExtensions = ["psd", "psb"]
 
     // MARK: new asset.json / environment.json
 

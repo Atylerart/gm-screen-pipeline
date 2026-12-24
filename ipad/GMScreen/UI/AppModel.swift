@@ -11,6 +11,13 @@ struct RecentProject: Codable, Identifiable, Equatable {
     var lastItem = ""               // the item whose concept art was worked on last
 }
 
+/// The apps paintings open in. Both import a copy, so the work comes back by sharing it to GM's Screen.
+enum PaintingApp: String, CaseIterable, Identifiable {
+    case procreate, photoshop
+    var id: String { rawValue }
+    var label: String { self == .procreate ? "Procreate" : "Photoshop" }
+}
+
 /// Runs file work one piece at a time, off the main thread, so two changes to one file can't cross.
 actor FileWorker {
     func run<T>(_ work: () throws -> T) rethrows -> T { try work() }
@@ -21,7 +28,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var recents: [RecentProject] = []
     @Published private(set) var session: Session?
     @Published private(set) var opening = false
-    @Published var incoming: [URL] = []             // drawings shared to the app, waiting to be saved to an item
+    @Published var incoming: [URL] = []             // staged drawings, waiting for the person to say where they go
+    var incomingItem: String?                       // the item they were added from, if any
+    @Published var paintingApp = PaintingApp(rawValue: UserDefaults.standard.string(forKey: "paintingApp") ?? "")
+        ?? .procreate {
+        didSet { UserDefaults.standard.set(paintingApp.rawValue, forKey: "paintingApp") }
+    }
     @Published var hasProblem = false
     private(set) var problem = ""
     private let worker = FileWorker()
@@ -135,9 +147,23 @@ final class AppModel: ObservableObject {
     func receive(_ url: URL) {
         guard url.isFileURL else { return }
         do {
+            if let problem = Project.problem(with: url) { throw ProjectError(problem) }
+            if incoming.isEmpty { incomingItem = nil }
             incoming.append(try AppModel.stage(url))
-            if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
         } catch { report(error) }
+        if url.path.contains("/Documents/Inbox/") { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// Ask where staged files go, starting from an item.
+    func ask(_ staged: [URL], for item: Item) {
+        incomingItem = item.key
+        incoming += staged
+    }
+
+    func clearIncoming() {
+        incoming.forEach(AppModel.discard)
+        incoming = []
+        incomingItem = nil
     }
 
     /// Copy a file out of another app's reach right away; the permission to read it doesn't last.
@@ -167,7 +193,9 @@ final class AppModel: ObservableObject {
                 await session?.reload()
                 session?.selection = env["GMS_ITEM"]
                 if let file = env["GMS_ADD"], let item = session?.selected {
-                    await session?.add([try AppModel.stage(URL(fileURLWithPath: file))], to: item)
+                    let staged = try AppModel.stage(URL(fileURLWithPath: file))
+                    await session?.save([(staged, Project.isPainting(staged) ? .newPainting : .reference)], to: item)
+                    if let new = session?.selected { await session?.publish(new.paintings, of: new) }
                 }
                 if let file = env["GMS_SHARE"] { receive(URL(fileURLWithPath: file)) }
             } catch { report(error) }
@@ -251,8 +279,8 @@ final class Session: ObservableObject {
         await refresh(item)
     }
 
-    /// Remember the item, so the drawing that comes back from Procreate is offered to it first.
-    func startConcept(_ item: Item) async {
+    /// Remember the item, so the painting that comes back is offered to it first.
+    func startPainting(_ item: Item) async {
         recent.lastItem = item.key
         app.update(recent)
         let p = project
@@ -260,18 +288,40 @@ final class Session: ObservableObject {
         await refresh(item)
     }
 
-    /// Save staged files (AppModel.stage) to an item.
-    func add(_ staged: [URL], to item: Item) async {
+    /// Make a blank painting and return its file.
+    func newPainting(for item: Item) async -> URL? {
         let p = project
+        var made: URL?
+        await attempt { made = try await self.worker.run { try p.newPainting(for: item) } }
+        await startPainting(item)
+        return made
+    }
+
+    /// Save staged files (AppModel.stage) to an item.
+    func save(_ files: [(file: URL, destination: Project.Destination)], to item: Item) async {
         var saved: [String] = []
-        for f in staged {
+        for f in files {
+            // Read again each time: the names the last file took are taken now.
+            let p = project
             await attempt {
-                saved.append(try await self.worker.run { try p.addConcept(f, to: item).lastPathComponent })
+                saved.append(try await self.worker.run {
+                    let now = p.item(at: item.folder, environment: item.isEnvironment) ?? item
+                    return try p.save(f.file, to: now, as: f.destination).lastPathComponent
+                })
             }
-            AppModel.discard(f)
+            AppModel.discard(f.file)
         }
         await refresh(item)
         if !saved.isEmpty { show("Saved \(saved.joined(separator: ", ")) to \(item.name)") }
+    }
+
+    func publish(_ paintings: [Painting], of item: Item) async {
+        let p = project
+        await attempt {
+            let done = try await self.worker.run { try p.publish(paintings, of: item, flatten: Flatten.png) }
+            self.show("Published \(done.map(\.lastPathComponent).joined(separator: ", ")) to Ref")
+        }
+        await refresh(item)
     }
 
     func createAsset(named name: String, category: String, environment: Item?, description: String) async throws {

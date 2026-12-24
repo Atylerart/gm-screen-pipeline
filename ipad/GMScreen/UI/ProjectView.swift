@@ -53,6 +53,13 @@ struct ProjectView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Picker("Paint in", selection: $model.paintingApp) {
+                            ForEach(PaintingApp.allCases) { Text($0.label).tag($0) }
+                        }
+                    } label: { Label("Painting App", systemImage: "gearshape") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
                         Button("New Asset") { creating = .asset }
                         Button("New Environment") { creating = .environment }
                     } label: { Label("New", systemImage: "plus") }
@@ -147,48 +154,68 @@ private struct UserView: View {
     }
 }
 
-/// Where a drawing shared to the app goes.
+/// Where drawings brought to the app go: which item, and for a painting, whether it is a new one or a new version.
 private struct IncomingView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var session: Session
-    @State private var search = ""
+    @State private var key = ""
+    @State private var choices: [URL: Project.Destination] = [:]
+
+    private var item: Item? { session.items.first { $0.key == key } }
+
+    private func destination(_ file: URL, _ item: Item) -> Project.Destination {
+        guard Project.isPainting(file) else { return .reference }
+        if let c = choices[file] { return c }
+        if let old = Project.original(of: file, in: item) { return .replace(old.url) }
+        return .newPainting
+    }
 
     private func save(_ item: Item) {
-        let files = model.incoming
+        let files = model.incoming.map { (file: $0, destination: destination($0, item)) }
         model.incoming = []
+        model.incomingItem = nil
         session.selection = item.key
-        Task { await session.add(files, to: item) }
+        Task { await session.save(files, to: item) }
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section(model.incoming.map(\.lastPathComponent).joined(separator: ", ")) {
-                    if let last = session.lastItem, search.isEmpty {
-                        Button { save(last) } label: {
-                            Label("Save to \(last.name)", systemImage: "square.and.arrow.down").font(.headline)
+            Form {
+                Picker("Save to", selection: $key) {
+                    if item == nil { Text("Pick one").tag("") }
+                    ForEach(session.items) { Text($0.name).tag($0.key) }
+                }
+                .pickerStyle(.navigationLink)
+                if let item {
+                    ForEach(model.incoming, id: \.self) { file in
+                        Section(file.lastPathComponent) {
+                            if Project.isPainting(file) {
+                                Picker("Save as", selection: Binding(get: { destination(file, item) },
+                                                                     set: { choices[file] = $0 })) {
+                                    Text("New painting").tag(Project.Destination.newPainting)
+                                    ForEach(item.paintings) { p in
+                                        Text("New version of \(p.name)").tag(Project.Destination.replace(p.url))
+                                    }
+                                }
+                            } else {
+                                Text("Goes in the Ref folder").foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
-                Section("Save to another item") {
-                    ForEach(session.items.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }) { i in
-                        Button { save(i) } label: { ItemRow(item: i) }.foregroundStyle(.primary)
-                    }
-                }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always))
             .navigationTitle("Save Concept Art")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        model.incoming.forEach(AppModel.discard)
-                        model.incoming = []
-                    }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.clearIncoming() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { if let item { save(item) } }.disabled(item == nil)
                 }
             }
         }
         .interactiveDismissDisabled()
+        .onAppear { key = model.incomingItem ?? session.lastItem?.key ?? "" }
+        .onChange(of: key) { choices = [:] }
     }
 }
 

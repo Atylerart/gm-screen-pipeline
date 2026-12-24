@@ -51,6 +51,7 @@ final class CoreTests: XCTestCase {
         let statuses = (t["statuses"]?.array ?? []).map(strings).map { Rules.Status(id: $0[0], label: $0[1], color: $0[2]) }
         XCTAssertEqual(Rules.statuses, statuses)
         XCTAssertEqual(Rules.imageExtensions.sorted(), strings(t["images"]))
+        XCTAssertEqual(Rules.paintingExtensions, strings(t["paintings"]))
         let lay = try XCTUnwrap(t["layout"]?.object)
         XCTAssertEqual(Layout.defaults, Dictionary(uniqueKeysWithValues: lay.keys.map { ($0, lay.text($0)) }))
         XCTAssertEqual(Layout(nil).reserved.sorted(), strings(t["reserved"]))
@@ -94,37 +95,74 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(items.first { $0.name == "Harbor" }?.status, "review")
     }
 
+    /// golden.py check then reads this project with GM's Screen.
     func testConceptArt() throws {
         let parent = golden.appendingPathComponent("art")
         try FileIO.makeFolder(parent)
         let p = try open(try Project.create(named: "Art", in: parent), user: "me")
-        let hero = try XCTUnwrap(p.item(at: p.createAsset(named: "Hero", category: "Character"), environment: false))
-        let first = try p.addConcept(file("Untitled_Artwork.png", String(repeating: "a", count: 3000)), to: hero)
-        XCTAssertEqual(first.lastPathComponent, "Hero_Concept_01.png")
-        XCTAssertEqual(first.deletingLastPathComponent().lastPathComponent, "Ref")
-        XCTAssertEqual(try p.addConcept(file("b.JPG"), to: hero).lastPathComponent, "Hero_Concept_02.jpg")
+        let folder = try p.createAsset(named: "Hero", category: "Character")
+        func hero() throws -> Item { try XCTUnwrap(p.item(at: folder, environment: false)) }
+        func names() throws -> [String] { try hero().paintings.map(\.url.lastPathComponent) }
 
-        let layered = try p.addConcept(file("one.procreate", "one"), to: hero)
-        XCTAssertEqual(layered.lastPathComponent, "Hero_Concept.procreate")
-        _ = try p.addConcept(file("two.procreate", "two"), to: hero)
-        _ = try p.addConcept(file("three.procreate", "three"), to: hero)
-        XCTAssertEqual(try text(layered), "three")
-        XCTAssertEqual(try p.addConcept(layered, to: hero), layered)               // the project's own file: left alone
-        XCTAssertEqual(try text(layered), "three")
-        let kept = hero.folder.appendingPathComponent(".local/Kept_20261224_132025")
-        XCTAssertEqual(try text(kept.appendingPathComponent("Hero_Concept.procreate")), "one")
-        XCTAssertEqual(try text(kept.appendingPathComponent("Hero_Concept_2.procreate")), "two")
-        XCTAssertThrowsError(try p.addConcept(file("notes.txt"), to: hero))
+        let first = try p.newPainting(for: hero())
+        XCTAssertEqual(try p.newPainting(for: hero()).lastPathComponent, "Hero_Concept_02.psd")
+        XCTAssertEqual(try p.save(file("Untitled.PSD"), to: hero(), as: .newPainting).lastPathComponent, "Hero_Concept_03.psd")
+        XCTAssertEqual(try names(), ["Hero_Concept.psd", "Hero_Concept_02.psd", "Hero_Concept_03.psd"])
+        XCTAssertEqual(try Data(contentsOf: first), try Data(contentsOf: golden.appendingPathComponent("blank.psd")))
+        XCTAssertEqual(try hero().concept?.status, "wip")
 
-        let now = try XCTUnwrap(p.item(at: hero.folder, environment: false))
-        XCTAssertEqual(now.concept?.status, "wip")
-        XCTAssertEqual(now.references.map(\.lastPathComponent), ["Hero_Concept_01.png", "Hero_Concept_02.jpg"])
-        XCTAssertEqual(now.layered, [layered])
-        XCTAssertEqual(now.thumbnail?.lastPathComponent, "Hero_Concept_01.png")
-        try p.setStatus(now, task: "CONCEPT", to: "review")
-        _ = try p.addConcept(file("c.png"), to: now)                               // Review stays Review
-        XCTAssertEqual(p.item(at: hero.folder, environment: false)?.concept?.status, "review")
-        try p.setStatus(now, task: "CONCEPT", to: "wip")
+        // A new version: matched by name, the old one kept.
+        let second = try hero().paintings[1].url
+        XCTAssertEqual(Project.original(of: try file("hero_concept_02.psd"), in: try hero())?.url, second)
+        XCTAssertNil(Project.original(of: try file("other.psd"), in: try hero()))
+        _ = try p.save(file("a.psd", "one"), to: hero(), as: .replace(second))
+        _ = try p.save(file("a.psd", "two"), to: hero(), as: .replace(second))
+        XCTAssertEqual(try p.save(second, to: hero(), as: .replace(second)), second)
+        XCTAssertEqual(try text(second), "two")
+        let kept = folder.appendingPathComponent(".local/Kept_20261224_132025")
+        XCTAssertEqual(try text(kept.appendingPathComponent("Hero_Concept_02_2.psd")), "one")
+        XCTAssertTrue(FileIO.exists(kept.appendingPathComponent("Hero_Concept_02.psd")))
+
+        // Images keep their names, apart from ones Publish uses and characters Windows can't store.
+        XCTAssertEqual(try p.save(file("Mood board.png"), to: hero(), as: .reference).lastPathComponent, "Mood board.png")
+        XCTAssertEqual(try p.save(file("Mood board.png"), to: hero(), as: .reference).lastPathComponent, "Mood board_2.png")
+        XCTAssertEqual(try p.save(file("a:b.jpg"), to: hero(), as: .reference).lastPathComponent, "a_b.jpg")
+        XCTAssertEqual(try p.save(file("Hero_Concept.png"), to: hero(), as: .reference).lastPathComponent,
+                       "Hero_Concept_2.png")
+        XCTAssertThrowsError(try p.save(file("x.procreate"), to: hero(), as: .newPainting))
+        XCTAssertThrowsError(try p.save(file("notes.txt"), to: hero(), as: .reference))
+
+        // Publish.
+        XCTAssertEqual(try hero().paintings.map(\.state), [.unpublished, .unpublished, .unpublished])
+        let done = try p.publish([hero().paintings[0]], of: hero()) { _ in Data(repeating: 7, count: 3000) }
+        XCTAssertEqual(done.map(\.lastPathComponent), ["Hero_Concept.png"])
+        XCTAssertThrowsError(try p.publish([hero().paintings[1]], of: hero()) { $0 })        // not a .psd inside
+        XCTAssertEqual(try hero().paintings.map(\.state), [.current, .unpublished, .unpublished])
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: first.path)
+        XCTAssertEqual(try hero().paintings[0].state, .current)                              // same content, new date
+        let copy = folder.appendingPathComponent("Hero_Concept_04.psd")
+        try Concept.blankPSD(width: 8, height: 4).write(to: copy)
+        _ = try p.publish([XCTUnwrap(hero().paintings.last)], of: hero()) { _ in Data([1]) }
+        try Concept.blankPSD(width: 4, height: 8).write(to: copy)
+        XCTAssertEqual(try hero().paintings.last?.state, .changed)
+        try p.setStatus(hero(), task: "CONCEPT", to: "review")
+        _ = try p.save(file("c.png"), to: hero(), as: .reference)                            // Review stays Review
+        XCTAssertEqual(try hero().concept?.status, "review")
+    }
+
+    func testFlattenedImageFlag() throws {
+        var psd = Concept.blankPSD(width: 2, height: 2)
+        XCTAssertTrue(Concept.hasFlattenedImage(psd))
+        // image resources: one 0x0421 block (version info), whose fifth byte is "has real merged data"
+        for (flag, expected) in [(0, false), (1, true)] as [(UInt8, Bool)] {
+            let block: [UInt8] = Array("8BIM".utf8) + [0x04, 0x21, 0, 0, 0, 0, 0, 6, 0, 0, 0, 1, flag, 0]
+            psd = Concept.blankPSD(width: 2, height: 2)
+            psd.replaceSubrange(30..<34, with: [0, 0, 0, UInt8(block.count)] + block)
+            XCTAssertEqual(Concept.hasFlattenedImage(psd), expected)
+        }
+        XCTAssertFalse(Concept.hasFlattenedImage(Data("8BPS".utf8)))
+        XCTAssertFalse(Concept.hasFlattenedImage(Data()))
     }
 
     /// What the desktop apps store in a file and the iPad doesn't know is kept, in order.
@@ -201,8 +239,8 @@ final class CoreTests: XCTestCase {
         let p = try open(root, user: "me")
         let dir = try p.createAsset(named: "Pell", category: "Character")
         XCTAssertEqual(dir.deletingLastPathComponent().lastPathComponent, "Heroes")
-        let saved = try p.addConcept(file("a.png"), to: XCTUnwrap(p.item(at: dir, environment: false)))
-        XCTAssertEqual(saved.lastPathComponent, "Pell_Art_01.png")
+        let saved = try p.save(file("a.png"), to: XCTUnwrap(p.item(at: dir, environment: false)), as: .reference)
+        XCTAssertEqual(try p.newPainting(for: XCTUnwrap(p.item(at: dir, environment: false))).lastPathComponent, "Pell_Art.psd")
         XCTAssertEqual(saved.deletingLastPathComponent().lastPathComponent, "Ref")
         XCTAssertEqual(try p.items().map(\.key), ["Heroes/Pell"])
     }
