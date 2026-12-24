@@ -685,3 +685,67 @@ def test_skeletal_publish_ticks_used_with_skeletal_mesh(monkeypatch):
     ue.EditorAssetLibrary.save_asset.assert_any_call("/Game/Materials/M_Master", only_if_is_dirty=False)
     ue.MaterialEditingLibrary.has_material_usage.return_value = True       # already ticked: left alone
     assert ns["_set_skeletal_usage"](master) is False
+
+
+def test_reimport_with_unreal_closed_gets_the_published_material_slots(monkeypatch):
+    """With Unreal closed (no editor subsystem) the slots are set to the published file's materials before the
+    reimport: an old slot (M_BattleCard) goes, a kept name keeps its material, and a mismatch left after the import
+    reaches the publish result."""
+    ue = mock.MagicMock()
+
+    class StaticMesh:
+        pass
+
+    class Slot:
+        def __init__(self, name="", mat=None):
+            self.p = {"material_slot_name": name, "imported_material_slot_name": name, "material_interface": mat}
+
+        def get_editor_property(self, k):
+            return self.p[k]
+
+        def set_editor_property(self, k, v):
+            self.p[k] = v
+
+    mesh = StaticMesh()
+    edge_mi = object()
+    state = {"slots": [Slot("M_BattleCard", "old MI"), Slot("M_BattleCard_Edge", edge_mi)]}
+    mesh.get_editor_property = lambda k: [s for s in state["slots"]]
+    mesh.set_editor_property = lambda k, v: state.__setitem__("slots", list(v))
+    ue.StaticMesh = StaticMesh
+    ue.StaticMaterial = Slot
+    ue.get_editor_subsystem.return_value = None                       # the command-line editor has no subsystem
+    ue.EditorAssetLibrary.does_asset_exist.return_value = True
+    ue.EditorAssetLibrary.load_asset.return_value = mesh
+    ns = _import_ns(monkeypatch, ue)
+    path = "/Game/Props/Prop/BattleCard/SM_BattleCard"
+    names = ["M_BattleCard_Front", "M_BattleCard_Back", "M_BattleCard_Edge"]
+    assert ns["prepare_slots"](path, names) == ["M_BattleCard"]
+    assert [s.p["material_slot_name"] for s in state["slots"]] == names
+    assert [s.p["imported_material_slot_name"] for s in state["slots"]] == names
+    assert state["slots"][2].p["material_interface"] is edge_mi        # a kept slot keeps its material
+    assert ns["prepare_slots"](path, names) == []                      # already right: untouched
+    assert ns["drop_unused_slots"](path) == 0                          # no subsystem: no error
+    assert ns["check_slots"](path, names) and ns["WARN"] == []
+    state["slots"].insert(0, Slot("M_BattleCard"))                     # an import that kept the old slot anyway
+    assert not ns["check_slots"](path, names)
+    assert "old: M_BattleCard" in ns["WARN"][0] and "SM_BattleCard" in ns["WARN"][0]
+
+
+def test_fbx_material_names(tmp_path):
+    """The published FBX's material names (binary as Blender writes it, and ASCII), in file order."""
+    import struct
+    from gms_core import publish
+
+    def s(text):
+        b = text.encode()
+        return b"S" + struct.pack("<I", len(b)) + b
+    body = b"Kaydara FBX Binary  \x00\x1a\x00" + b"\x00" * 20
+    for name in ("M_Card_Front", "M_Card_Back", "M_Card_Front"):
+        body += b"\x09Material" + b"L" + struct.pack("<q", 1) + s(name + "\x00\x01Material") + s("")
+    body += s("Card\x00\x01Model")
+    (tmp_path / "b.fbx").write_bytes(body)
+    assert publish.fbx_material_names(str(tmp_path / "b.fbx")) == ["M_Card_Front", "M_Card_Back"]
+    (tmp_path / "a.fbx").write_text('; FBX 7.4.0 project file\nObjects:  {\n\tMaterial: 12, "Material::M_A", "" {\n'
+                                    '\t}\n\tMaterial: 13, "Material::M_B", "" {\n\t}\n}\n')
+    assert publish.fbx_material_names(str(tmp_path / "a.fbx")) == ["M_A", "M_B"]
+    assert publish.fbx_material_names(str(tmp_path / "missing.fbx")) == []

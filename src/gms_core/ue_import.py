@@ -584,6 +584,62 @@ def assign_materials(mesh_path, mis, skeletal, sets=()):
     log(f"Assigned {hits} material slot(s) on {mesh_path.rsplit('/', 1)[-1]}")
 
 
+def _slot_name(sm):
+    return str(sm.get_editor_property("material_slot_name"))
+
+
+def prepare_slots(mesh_path, names):
+    """Before importing over an existing static mesh: its slot list becomes exactly the published file's materials
+    (names, in the file's order), each slot keeping its material when its name stays. The reimport matches slots by
+    name, so a renamed or removed material's old slot doesn't stay next to the new ones and no material lands in a
+    slot named after another. Only sets the mesh's slot array, so it works with Unreal closed (no editor window).
+    Returns the slot names taken away."""
+    if not names or not eal.does_asset_exist(mesh_path):
+        return []
+    mesh = eal.load_asset(mesh_path)
+    if not isinstance(mesh, unreal.StaticMesh):
+        return []
+    old = list(mesh.get_editor_property("static_materials"))
+    if [_slot_name(s) for s in old] == list(names):
+        return []
+    have = {}
+    for s in old:
+        have.setdefault(_slot_name(s), s)
+    new = []
+    for n in names:
+        s = have.get(n)
+        if s is None:
+            s = unreal.StaticMaterial()
+            s.set_editor_property("material_slot_name", n)
+        s.set_editor_property("imported_material_slot_name", n)
+        new.append(s)
+    mesh.set_editor_property("static_materials", new)
+    gone = [n for n in have if n not in names]
+    log(f"Material slots of {mesh_path.rsplit('/', 1)[-1]} set to the published file's: {', '.join(names)}"
+        + (f" (removed {', '.join(gone)})" if gone else ""))
+    return gone
+
+
+def check_slots(mesh_path, names):
+    """After the import: the mesh's slots must be the published file's materials. A mismatch goes into the publish
+    result (WARN), so it is never only in the log."""
+    if not names or not eal.does_asset_exist(mesh_path):
+        return True
+    mesh = eal.load_asset(mesh_path)
+    if not isinstance(mesh, unreal.StaticMesh):
+        return True
+    got = [_slot_name(s) for s in mesh.get_editor_property("static_materials")]
+    extra = [n for n in got if n not in names]
+    missing = [n for n in names if n not in got]
+    if not extra and not missing:
+        return True
+    WARN.append(f"{mesh_path.rsplit('/', 1)[-1]} material slots don't match the published file ("
+                + "; ".join(x for x in (f"old: {', '.join(extra)}" if extra else "",
+                                        f"missing: {', '.join(missing)}" if missing else "") if x)
+                + "). Fix them in the Static Mesh editor, or publish again")
+    return False
+
+
 def drop_unused_slots(mesh_path):
     """Remove material slots no section uses. Reimporting over an existing static mesh keeps its old slots (from a
     placeholder or an earlier material name) next to the new ones; they show as extra, unused WorldGridMaterial
@@ -592,6 +648,8 @@ def drop_unused_slots(mesh_path):
     if sms is None or not eal.does_asset_exist(mesh_path):
         return 0
     sub = unreal.get_editor_subsystem(sms)
+    if sub is None:              # Unreal closed (command-line editor): prepare_slots did the work before the import
+        return 0
     mesh = eal.load_asset(mesh_path)
     if not isinstance(mesh, unreal.StaticMesh):
         return 0
@@ -632,6 +690,10 @@ def main():
             rename_if(f"{dest}/{name}_Skeleton", skel_path)
             rename_if(f"{dest}/{name}_PhysicsAsset", f"{dest}/PHYS_{P['asset']}")
         else:
+            try:
+                prepare_slots(mesh_path, P.get("slots") or [])
+            except Exception as e:  # noqa: BLE001  (the import still runs; check_slots reports what is left)
+                log(f"Material slots not prepared: {e}")
             # a placeholder (blockout) gets simple collision so it can be walked on in a test level
             run_task(P["mesh"], dest, name, fbx_options("static", collision=P.get("placeholder")))
         log(f"Imported {mesh_path}" + (" (placeholder)" if P.get("placeholder") else ""))
@@ -641,6 +703,7 @@ def main():
                 drop_unused_slots(mesh_path)
             except Exception as e:  # noqa: BLE001  (an older engine without these calls: the slot just stays)
                 log(f"Unused material slots not removed: {e}")
+            check_slots(mesh_path, P.get("slots") or [])
 
     mis = material_instances(dest, textures)
     for slot, path in (P.get("trims") or {}).items():       # trim sheet slots: the trim's own shared material

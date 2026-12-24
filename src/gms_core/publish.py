@@ -617,6 +617,34 @@ def publish_task(root, entity_dir, task, comment="", user="", exporter=None, upd
 # ---------------------------------------------------------------------------
 # Unreal
 # ---------------------------------------------------------------------------
+def fbx_material_names(path):
+    """Material names in an FBX file (binary or ASCII), in file order: the slots Unreal makes from it. [] when the
+    file can't be read."""
+    import re
+    import struct
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return []
+    out = []
+    if data.startswith(b"Kaydara FBX Binary"):
+        for m in re.finditer(rb"\x00\x01Material", data):
+            end = m.end()                     # the name string is "<name>\x00\x01Material", stored as S + uint32 length
+            for start in range(m.start(), max(5, end - 1024), -1):
+                if data[start - 5:start - 4] == b"S" and struct.unpack("<I", data[start - 4:start])[0] == end - start:
+                    name = data[start:m.start()].decode("utf-8", "replace")
+                    if name not in out:
+                        out.append(name)
+                    break
+    else:
+        for m in re.finditer(rb'Material: [^,]*, "Material::([^"]*)"', data):
+            name = m.group(1).decode("utf-8", "replace")
+            if name not in out:
+                out.append(name)
+    return out
+
+
 def import_params(root, asset_dir, part):
     """Import parameters from the files in Export/: mesh -> mesh + textures, textures -> textures, anims -> anims."""
     data = model.entity_data(asset_dir)
@@ -630,6 +658,7 @@ def import_params(root, asset_dir, part):
         anims = exported_files(asset_dir, "anims", data)
     params = unreal.import_params(root, asset_dir, mesh, textures, anims)
     params["trims"] = record(asset_dir, "mesh", data).get("trims") or {}
+    params["slots"] = fbx_material_names(mesh) if mesh else []     # the mesh's slots in Unreal = these, in order
     placeholder = bool(record(asset_dir, "mesh", data).get("placeholder"))
     params["placeholder"] = placeholder if mesh else False
     if placeholder and model.is_skeletal(data):
