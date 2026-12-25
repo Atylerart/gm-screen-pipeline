@@ -50,6 +50,8 @@ class PublishChoiceDialog(QDialog):
             if k == "CONCEPT":
                 n = len(concept.to_publish(e.dir, e.data))
                 what = f"{n} painting{'s' if n != 1 else ''} into the Ref folder"
+            elif k == "IMAGES":
+                what = f"{len(e.images())} image{'s' if len(e.images()) != 1 else ''}"
             else:
                 what = os.path.basename(src) if src else "your exported textures"
             it = QTreeWidgetItem(["", e.name, e.task_label(k), what,

@@ -116,14 +116,21 @@ class Actions(OpenActions, ProjectActions, DriveActions):
         if task == "CONCEPT":
             self.publish_concept(e)
             return
-        painter_only = task == "TEX" and not e.work_file("TEX")     # no Texturing file yet: Painter's exports
-        if not painter_only and not self.need_app("blender_exe"):
-            return
-        if not painter_only and not e.work_file(task):
-            self.warn(f"{e.name} {e.task_label(task)} has no work file to publish yet.")
-            return
-        src = "your exported textures (.local/Textures)" if painter_only else \
-            f"the saved {os.path.basename(e.work_file(task))}"
+        if publish.needs_blender(e.dir, task):
+            if not self.need_app("blender_exe"):
+                return
+            if not e.work_file(task):
+                self.warn(f"{e.name} {e.task_label(task)} has no work file to publish yet.")
+                return
+            src = f"the saved {os.path.basename(e.work_file(task))}"
+        elif task == "IMAGES":
+            n = len(e.images())
+            if not n:
+                self.warn(f"{e.name} has no images yet: put them in its Images folder (Open folder on the task).")
+                return
+            src = f"the {n} image{'s' if n != 1 else ''} in the Images folder"
+        else:                                    # no Texturing file yet: Painter's exports
+            src = "your exported textures (.local/Textures)"
         comment, ok = QInputDialog.getText(
             self, f"Publish {e.name} {e.task_label(task)}",
             f"Publishes {src}: it is checked, exported into the asset's Export folder and imported into your "
@@ -190,7 +197,7 @@ class Actions(OpenActions, ProjectActions, DriveActions):
     def publish_many(self, items, comment=""):
         """Publish [(entity, task)] one after the other in one background job (exports and Unreal imports don't
         run side by side), then one notice with what worked and what didn't."""
-        need_blender = [(e, k) for e, k in items if not (k == "TEX" and not e.work_file("TEX")) and k != "CONCEPT"]
+        need_blender = any(publish.needs_blender(e.dir, k) for e, k in items)
         if need_blender and not self.need_app("blender_exe"):
             return
         root, user = self.project.root, self.project.user_name(self.project.user_id)

@@ -12,7 +12,7 @@ import threading
 import time
 import traceback
 
-from gms_core import apps, concept, layout, publish, skeletal, ue_paths, unreal
+from gms_core import apps, concept, images, layout, publish, skeletal, ue_paths, unreal
 from gms_core import model as pc
 from gms_core import project as gp
 from gms_core.util import open_path
@@ -132,7 +132,9 @@ TOOLS = [
     _tool("create_asset", "Create asset",
           "Create an asset: its folders and asset.json, like New Asset in GM's Screen. By default also builds "
           "its first Blender file (<Asset>.blend with Blockout / High / Low / Collision collections) in a "
-          "background Blender when the category has a model.",
+          "background Blender when the category has a model. Category UI (2D / UI) is for finished images, "
+          "such as an icon set or a card's layers: no Blender. Put the images (png, tga, jpg, bmp, tif) directly in "
+          "the images_folder this returns, then publish task IMAGES.",
           {"name": _s("Asset name: letters, digits and _, starting with a letter (e.g. WoodenCrate)."),
            "category": _s("Category.", enum=pc.CATEGORY_IDS),
            "mesh_type": _s("STATIC or SKELETAL (default: the category's).", enum=["STATIC", "SKELETAL"]),
@@ -155,7 +157,8 @@ TOOLS = [
     _tool("open_task", "Open task",
           "Open a task in its app on this PC, like double-clicking it in GM's Screen: the Blender file "
           "(Modeling, Rigging, Animation, Texturing, environment steps), Painter or Designer (Texturing with app), "
-          "Unreal (Implementation, or an environment step's sublevel with app=unreal), or Concept: a painting "
+          "Unreal (Implementation, or an environment step's sublevel with app=unreal), the Images folder of a 2D / UI "
+          "asset, or Concept: a painting "
           "(.psd) in Photoshop or Moko, the <Name>_Concept.blend in Blender, or the Ref folder (app=folder); "
           "without app, Concept opens in the user's own choice (Settings > Applications > Concept opens in). "
           "A task without a file yet is created only with create_if_missing=true. A Not Started / Ready task "
@@ -177,7 +180,9 @@ TOOLS = [
     _tool("publish", "Publish",
           "Publish asset tasks: check and export each saved work file into the asset's Export folder, then import "
           "it into Unreal. Concept (assets and environments) instead writes its paintings' flattened images into "
-          "the Ref folder (nothing goes to Unreal). Several run one after the other. Give items, or item + task "
+          "the Ref folder (nothing goes to Unreal). Images (2D / UI assets) imports every image in the asset's "
+          "Images folder as a texture named T_<Asset>_<image file name>; publishing again updates the same "
+          "textures. Several run one after the other. Give items, or item + task "
           "for one.",
           {"items": {"type": "array", "description": "Tasks to publish.",
                      "items": {"type": "object", "properties": {"item": ITEM, "task": TASK},
@@ -545,6 +550,10 @@ class Toolbox:
                 row["publish"] = e.publish_status(k) or "none"
             if e.type == "environment" and k in pc.ENV_TASK_IDS:
                 row["unreal_sublevel"] = ue_paths.env_sublevel(st.root, e.dir, k)
+            if k == "IMAGES":
+                row["images_folder"] = pc.images_dir(e.dir)
+                row["images"] = [{"file": os.path.basename(p), "unreal_texture": images.texture_name(e.name, p)}
+                                 for p in e.images()]
             if k == "CONCEPT":
                 row["paintings"] = [{"file": os.path.basename(p), "publish": concept.painting_state(e.dir, p, e.data)}
                                     for p in concept.paintings(e.dir)]
@@ -665,11 +674,13 @@ class Toolbox:
                     or pc.CATEGORY_LABEL[c].lower() == str(category).lower()), None)
         if not cat:
             raise ToolError(f"Unknown category {category!r}: use one of {', '.join(pc.CATEGORY_IDS)}.")
-        mesh = (mesh_type or pc.category(cat)[2]).upper()
+        mesh = (mesh_type if mesh_type and pc.category(cat)[4] else pc.category(cat)[2]).upper()
         env = self._entity(st, environment, "environment").name if environment else ""
         e = st.create_asset(name, cat, mesh, env, int(texture_size or 2048), description or "",
                             assignee=st.user_id if assign_to_me else "")
         out = {"created": self._row(st, e), "folder": e.dir}
+        if e.task("IMAGES"):
+            out["images_folder"] = pc.images_dir(e.dir)
         if build_blender_file and e.has_model():
             if not self.settings()["blender_exe"]:
                 out["blender_file"] = "Not built: Blender isn't set up in GM's Screen > Settings > Applications."
@@ -709,11 +720,11 @@ class Toolbox:
         if k == "TEX" and app in ("painter", "designer"):
             return self._open_tex(st, e, app, create_if_missing)
         if kind == "files":
-            d = pc.ref_dir(e.dir)
+            d = pc.files_dir(e.dir, k)
             os.makedirs(d, exist_ok=True)
             open_path(d)
             self._started(st, e, k, d)
-            return {"opened": d, "how": "the Ref folder in the file browser"}
+            return {"opened": d, "how": f"the {os.path.basename(d)} folder in the file browser"}
         if kind == "unreal":
             return self._open_in_unreal(st, e, k)
         f = e.work_file(k)
@@ -904,8 +915,9 @@ class Toolbox:
                 if not publish.part_of(k):
                     raise ToolError(f"{e.name} {e.task_label(k)} has nothing to publish (it is done in Unreal or "
                                     "synced as a level).")
-                painter_only = k == "TEX" and not e.work_file("TEX")
-                if not painter_only:
+                if k == "IMAGES" and not e.images():
+                    raise ToolError(f"{e.name} has no images to publish: put them in {pc.images_dir(e.dir)}.")
+                if publish.needs_blender(e.dir, k):
                     self._need_app("blender_exe", "Blender")
                     if not e.work_file(k):
                         raise ToolError(f"{e.name} {e.task_label(k)} has no work file to publish yet.")

@@ -66,7 +66,8 @@ def make_thumb(kind, path):
     else:
         with open(path, "rb") as f:
             data = f.read()
-        img = QImage.fromData(data)
+        # a TGA has no signature to recognise it by, so its type is given
+        img = QImage.fromData(data, "TGA") if path.lower().endswith(".tga") else QImage.fromData(data)
         if img.isNull():
             return None
     if max(img.width(), img.height()) > THUMB_SIZE:

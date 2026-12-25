@@ -312,6 +312,7 @@ struct Project {
         var folders = [layout["ref"], layout["export"]]
         if Rules.category(id).tasks.contains("ANIM") { folders.append(layout["animations"]) }
         if id == "Material" { folders.append("Designer") }
+        if id == "UI" { folders.append("Images") }
         return try create(name, in: parent, folders: folders, file: Rules.assetJSON,
                           Rules.newAsset(name: name, category: id, environment: environment, user: userID,
                                          description: description, time: now()))

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QFormLayout, QFrame, QHBo
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from gms_core import model as pc
-from gms_core import apps, concept, publish, skeletal, ue_paths
+from gms_core import apps, concept, images, publish, skeletal, ue_paths
 from gms_core.util import open_path
 from ..core.store import ISSUE_STATUS_LABEL
 from .widgets import ChoiceCombo, FlowLayout, Pill, button, label, status_choices, status_tip, user_choices
@@ -223,7 +223,7 @@ class DetailPanel(QWidget):
             return None
         return (e.key, e.type, repr(e.data), repr(sorted(project.users.items())),
                 [(k, e.work_file(k), e.file_info(e.work_file(k))) for k, _t in e.tasks()],
-                e.thumbnail_sources(), repr(e.texture_sets()),
+                e.thumbnail_sources(), repr(e.texture_sets()), e.images(),
                 sorted(a.key for a in project.assets.values() if a.data.get("environment") == e.name),
                 [(n.get("time"), n.get("text"), n.get("author")) for n in project.notes(e.key)],
                 [repr(a) for a in project.activity(100, e.key)])
@@ -247,8 +247,9 @@ class DetailPanel(QWidget):
         self.status.set(pc.STATUS_LABEL.get(st, st), pc.STATUS_COLOR.get(st, "#6b7280"))
         self.status.setToolTip(status_tip(st) + "<br><i>Overall status, worked out from the tasks.</i>")
         if e.type == "asset":
-            bits = [pc.category(e.category)[1], e.mesh_type, e.data.get("engine_name", ""),
-                    f"{e.data.get('texture_size', '')} px",
+            about = [f"{len(e.images())} image{'s' if len(e.images()) != 1 else ''}"] if e.task("IMAGES") else \
+                [e.mesh_type, e.data.get("engine_name", ""), f"{e.data.get('texture_size', '')} px"]
+            bits = [pc.category(e.category)[1], *about,
                     f"Only in {e.environment}" if e.environment else "Shared asset"]
             missing = e.has_model() and not e.work_file("MDL")
             self.b_scene.setText("Create Blender File")
@@ -324,8 +325,9 @@ class DetailPanel(QWidget):
             short = f"{n} painting{'s' if n != 1 else ''}" + (
                 "  ·  " + os.path.basename(pc.concept_file(e.dir)) if e.work_file(k) else "")
         elif app == "files":
-            target = pc.ref_dir(e.dir)
-            short = os.path.basename(target) + " folder"
+            target = pc.files_dir(e.dir, k)
+            n = len(e.images())
+            short = os.path.basename(target) + f" folder: {n} image{'s' if n != 1 else ''}"
         else:
             target = e.work_file(k)
             short = os.path.basename(target) if target else "no work file yet"
@@ -346,7 +348,7 @@ class DetailPanel(QWidget):
         open_btn = QPushButton("Open")
         open_btn.setObjectName("Primary")
         open_btn.setToolTip({"unreal": "Show the asset's folder in Unreal (starts Unreal if it is closed).",
-                             "files": "Open the Ref folder (concept art and reference images)."}.get(
+                             "files": "Open the Images folder: put the finished images here (png, tga, jpg, bmp or tif)."}.get(
             app, "Open the work file in its app (it is made first if there is none yet)."))
         if k == "CONCEPT":
             mine = apps.concept_app(self.actions.settings.data)
@@ -356,6 +358,8 @@ class DetailPanel(QWidget):
                 "opens in). " + ("Opens <Name>_Concept.blend, a 3D base to paint over (made first if missing)."
                                  if mine == "blender" else "Several paintings: you pick one. None yet: a blank "
                                  "painting is made first.") + " More has the other apps.")
+        if k == "IMAGES":
+            open_btn.setText("Open folder")
         open_btn.clicked.connect(lambda _=False, k=k: self.actions.open_task(self.entity, k))
         ctl = QHBoxLayout()
         ctl.setSpacing(6)
@@ -378,6 +382,8 @@ class DetailPanel(QWidget):
             pub.setEnabled(bool(target) or k == "TEX")
             if k == "CONCEPT":
                 pub.setEnabled(bool(concept.paintings(e.dir)))
+            if k == "IMAGES":
+                pub.setEnabled(bool(e.images()))
             pub.clicked.connect(lambda _=False, k=k: self.actions.publish_task(self.entity, k))
             btns.addWidget(pub)
         more = QPushButton("More")
@@ -451,14 +457,16 @@ class DetailPanel(QWidget):
             menu.addAction("Open folder", lambda: self._open_dir(self.entity.dir))
             return menu
         if e.task_app(k) == "files":
-            menu.addAction("Open Ref folder", lambda: self._open_dir(target))
-            return menu
-        menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
+            menu.addAction("Open Images folder", lambda: self._open_dir(target))
+        else:
+            menu.addAction("Open in Blender", lambda: self.actions.open_task(self.entity, k))
         if k == "TEX":          # Painter is part of Texturing (Open in Painter in the Texturing file)
             menu.addAction("Open the Painter project", lambda: self.actions.open_task(self.entity, k, "painter"))
             menu.addAction("Open in Designer", lambda: self.actions.open_task(self.entity, k, "designer"))
             menu.addAction("Open my exported textures", lambda: self._open_dir(pc.tex_export_dir(self.entity.dir)))
-        menu.addAction("Open folder", lambda: self._open_dir(os.path.dirname(target) if target else self.entity.dir))
+        if k != "IMAGES":
+            menu.addAction("Open folder",
+                           lambda: self._open_dir(os.path.dirname(target) if target else self.entity.dir))
         if e.type == "asset" and k in pc.UE_TASKS:
             menu.addSeparator()
             exp_dir = pc.export_dir(e.dir)
@@ -492,7 +500,10 @@ class DetailPanel(QWidget):
         sets = e.texture_sets() if e.type == "asset" else {}
         if sets:
             lines.append("My texture exports: " + ", ".join(f"{k} ({'/'.join(sorted(v))})" for k, v in sets.items()))
-        if e.type == "asset":
+        if e.task("IMAGES"):
+            lines += [f"{os.path.basename(p)}: {images.texture_name(e.name, p)}" for p in e.images()]
+            lines.append("Unreal: " + ue_paths.asset_ue_dir(self.project.root, e.dir))
+        elif e.type == "asset":
             lines.append("Unreal: " + ue_paths.asset_ue_mesh(self.project.root, e.dir, e.data))
         self.files.setText("\n".join(lines) or "No files yet")
 
@@ -543,6 +554,10 @@ def publish_tip(task, kind):
     if task == "CONCEPT":
         return ("Publish concept paintings: pick which, and each one's flattened image is written into the Ref folder "
                 "as <painting name>.png. Nothing goes to Unreal.")
+    if task == "IMAGES":
+        return ("Publish the images: each one in the Images folder is imported into your Unreal as a texture. An image "
+                "published before updates the same texture, so everything that uses it keeps working. Check the Export "
+                "folder in to share it.")
     what = {"MDL": "the mesh (the Low collection, or the Blockout as a placeholder while Low is empty)",
             "RIG": "the skeletal mesh", "ANIM": "the animations",
             "TEX": "the mesh with the Texturing file's materials and every texture they use (before the "

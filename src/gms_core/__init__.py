@@ -17,6 +17,7 @@ Modules
     unreal      talking to Unreal (remote execution, command-line editor)
     apps        talking to Blender (command port, background jobs), Painter / Designer, GM's Screen
     publish     the Publish button: export into the asset's Export folder, import into Unreal, status dots
+    images      2D / UI assets: the Images folder, Unreal texture names, export
     convert     adopt an existing project into the layout;  structure: Unreal vs Explorer mismatches
     levelsync   Blender layout <-> Unreal level diff and merge
     relayout    Settings > Folder Layout: plan and apply folder renames

@@ -38,6 +38,8 @@ Project root/
                                 link with Load Trim Sheet (a trim sheet)
       <Asset>.spp               Painter project (Open in Painter from the Texturing file)
       Animations/<Asset>_Anim.blend                                  Animation (skeletal assets)
+      Images/                   a 2D / UI asset's finished images (Props/UI/<Asset>; its only task is Images): Publish
+                                imports each one into Unreal as T_<Asset>_<image>, no Blender or Painter
       Ref/                      reference images
       Export/                   what Unreal imports: SM_<Asset>.fbx, T_<Set>_BC.png ..., Anim/ (the publish)
       .local/Textures/  .local/Bake/                                 this person's Painter output, not shared
@@ -55,7 +57,7 @@ sublevel next to it (`<Env>_Blockout`, `<Env>_Layout`, `<Env>_Dressing`, `<Env>_
 loaded). Sync Level pairs `<Env>_<Step>.blend` with `<Env>_<Step>` both ways and only touches that sublevel's actors.
 
 Tasks, in pipeline order (the asset type decides which it has; `gms_core/model.py` CATEGORIES): Concept (the Ref
-folder), Sculpting (characters), Modeling, Texturing, Rigging and Animation (skeletal), Implementation (in Unreal).
+folder), Sculpting (characters), Modeling, Texturing, Rigging and Animation (skeletal), Images (2D / UI assets), Implementation (in Unreal).
 Previous step / Next step in Blender and GM's Screen walk this order, skipping omitted tasks (`model.next_step`). There are no version numbers in file names; version
 control keeps the history, and checking `Export/` in is what shares a publish.
 
@@ -94,6 +96,7 @@ the same Python. Each program imports it its own way: the app `from gms_core imp
 | `project` | `project.json`, users, the per-user `settings.json` shared by all apps, the activity log |
 | `model` | Categories, tasks, statuses, where an asset's folders and work files are, creating assets / environments |
 | `publish` | The Publish button's work: export into `Export/`, validate, record it, import into Unreal; the status dots |
+| `images` | 2D / UI assets: the Images folder, each image's Unreal texture name, copying them into `Export/` |
 | `ue_paths` | Where assets and levels live in Unreal (Unreal mirrors Explorer: content root + disk path); linking the `.uproject`; Set up Unreal project |
 | `structure` | Check structure: every mismatch between Explorer and Unreal, and the Unreal moves that fix it |
 | `convert` | Convert existing files: scan loose art + Unreal content, plan rows, move files, Unreal moves, report |

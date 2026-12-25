@@ -364,15 +364,22 @@ class Store(TrackerMixin):
         units = self._entity_folders(L)
         skip = self.layout.reserved()
 
+        def _images(folder, ents, lister2):
+            # saving over an image doesn't change its folder's date: 2D / UI assets' Images folders are listed too
+            if ents and ents.folder(layout.IMAGES_DIR):
+                lister2(os.path.join(folder, layout.IMAGES_DIR))
+
         def unit_parts(unit):
             kind, folder = unit
             out = []
             L2 = recorder(out)
             ents = L2(folder)
+            _images(folder, ents, L2)
             if kind == "environment" and ents:
                 for x in sorted(ents.values()):
                     if x.is_dir and not x.name.startswith(".") and x.name.lower() not in skip:
-                        L2(os.path.join(folder, x.name))
+                        own = os.path.join(folder, x.name)
+                        _images(own, L2(own), L2)
             return out
 
         if threads > 1 and len(units) > 4:

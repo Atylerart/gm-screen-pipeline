@@ -8,11 +8,11 @@ enum Rules {
     static let envJSON = "environment.json"
     static let concept = "CONCEPT"
 
-    static let assetTasks = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
+    static let assetTasks = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMAGES", "IMPLEMENT"]
     static let envTasks = ["CONCEPT", "BLOCKOUT", "LAYOUT", "DRESSING", "LIGHTING", "POLISH"]
     static let taskLabels = [
         "CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing", "RIG": "Rigging",
-        "ANIM": "Animation", "IMPLEMENT": "Implementation", "BLOCKOUT": "Blockout", "LAYOUT": "Layout",
+        "ANIM": "Animation", "IMAGES": "Images", "IMPLEMENT": "Implementation", "BLOCKOUT": "Blockout", "LAYOUT": "Layout",
         "DRESSING": "Set Dressing", "LIGHTING": "Lighting", "POLISH": "Polish",
     ]
 
@@ -24,7 +24,8 @@ enum Rules {
 
     private static let modelTasks = ["CONCEPT", "MDL", "TEX", "IMPLEMENT"]
     static let categories = [
-        Category(id: "Character", label: "Character", meshType: "SKELETAL", tasks: assetTasks, hasModel: true),
+        Category(id: "Character", label: "Character", meshType: "SKELETAL",
+                 tasks: ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"], hasModel: true),
         Category(id: "Weapon", label: "Weapon", meshType: "STATIC", tasks: modelTasks, hasModel: true),
         Category(id: "Vehicle", label: "Vehicle", meshType: "STATIC", tasks: modelTasks, hasModel: true),
         Category(id: "Prop", label: "Prop", meshType: "STATIC", tasks: modelTasks, hasModel: true),
@@ -38,6 +39,7 @@ enum Rules {
                  hasModel: false),
         Category(id: "VFXMesh", label: "VFX Mesh", meshType: "STATIC", tasks: modelTasks, hasModel: true),
         Category(id: "Lighting", label: "Lighting", meshType: "STATIC", tasks: ["CONCEPT", "IMPLEMENT"], hasModel: false),
+        Category(id: "UI", label: "2D / UI", meshType: "STATIC", tasks: ["IMAGES"], hasModel: false),
     ]
 
     static func category(_ id: String) -> Category { categories.first { $0.id == id } ?? categories[3] }

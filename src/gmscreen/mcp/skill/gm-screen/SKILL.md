@@ -42,7 +42,7 @@ In Unreal, the content root is `/Game/<Project>`:
 
 - Static meshes `SM_<Asset>`, skeletal meshes `SK_<Asset>`, high poly `SM_<Asset>_high`, collision `UCX_SM_<Asset>_00`.
 - Blender materials `M_<Asset>[_<Part>]`. In Unreal these become `MI_<Asset>` instances of the master material `M_Master_Standard`.
-- Textures `T_<Set>_<Map>` with maps BC, N, ORM, E.
+- Textures `T_<Set>_<Map>` with maps BC, N, ORM, E. 2D / UI assets: `T_<Asset>_<image file name>`.
 - Armature root bone `root`, actions `AS_<Name>`, levels `L_`.
 - Item names use letters, digits and `_`, start with a letter, and have no category prefix. Examples: `WoodenCrate`, `Harbor`.
 - Materials must be named after the asset and assigned. Painter's `DefaultMaterial` is never acceptable.
@@ -59,6 +59,7 @@ Asset tasks, in order (the category decides which an asset has):
 | TEX | Texturing | `<A>_Tex.blend` links the model read-only and holds the materials; Painter is opened from it |
 | RIG | Rigging | `<A>_Rig.blend`; never in the model file |
 | ANIM | Animation | `Animations/<A>_Anim.blend`, links the rig |
+| IMAGES | Images | the `Images/` folder of a 2D / UI asset (its only task) |
 | IMPLEMENT | Implementation | in Unreal |
 
 Environment tasks: CONCEPT (paintings or a Concept .blend, like assets; no sublevel), then BLOCKOUT, LAYOUT, DRESSING (Set Dressing), LIGHTING, POLISH.
@@ -83,6 +84,7 @@ What each task publishes:
 - Texturing: the mesh, its materials and every map.
 - Rigging: the SK mesh.
 - Animation: the animations.
+- Images: every image in a 2D / UI asset's Images folder, as a texture.
 
 Rules:
 - Checking `Export/` into Plastic is what shares a publish.
@@ -121,3 +123,10 @@ Every change appears in Activity under Austin's user. Nothing can be deleted thr
 - A Concept task (assets and environments) holds any number of layered paintings beside the item's Blender files: `<Name>_Concept.psd`, `<Name>_Concept_02.psd`, … Photoshop and Moko both open them.
 - `open_task` with task CONCEPT opens a painting in the user's own Concept app (their GM's Screen setting), or the app given: `photoshop`, `moko`, `blender` (`<Name>_Concept.blend`, a 3D base to paint over, never published) or `folder` (the Ref folder). With several paintings give `painting`; `painting: new` makes a blank one.
 - `publish` with task CONCEPT writes each painting's flattened image into the Ref folder as `<painting name>.png`; nothing goes to Unreal. `paintings` picks which (default: every one saved after its last publish).
+
+## 2D / UI assets
+- Category `UI`, for finished images: a card painting's layers, an icon set, widget art. One asset holds any number of images. It has one task, IMAGES, and no Blender or Painter files.
+- To make one: `create_asset` with category UI (add `environment` for one environment's own), then put the images directly in the `images_folder` it returns (png, tga, jpg, bmp or tif; subfolders are not sent), then `publish` with task IMAGES. `get_item` lists each image with its Unreal texture name.
+- `Props/UI/<Asset>/Images/Frame.png` becomes `<content root>/Props/UI/<Asset>/T_<Asset>_Frame`. A file name that already starts with the asset's name or `T_` is not prefixed again.
+- Publishing again updates the same textures, so references keep working. Keep the file names: a renamed image makes a new texture, and the old one stays in Unreal.
+- New textures get Unreal's UI settings (UserInterface2D compression, no mipmaps, UI group). Settings changed in Unreal afterwards are kept.

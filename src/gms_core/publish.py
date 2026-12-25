@@ -9,6 +9,7 @@ asset, pressed in Blender, Painter or GM's Screen:
                <Asset>_Rig.blend (skeletal)        SK_<Asset>.fbx (+ skeleton)        Rigging
     textures   <Asset>.spp (Painter's exports)     T_<Set>_<Map>.png                  Texturing
     anims      Animations/<Asset>_Anim.blend       Anim/AS_<Asset>_<Action>.fbx       Animation
+    images     Images/ (2D / UI assets)            T_<Asset>_<Image>.png              Images (gms_core.images)
 
 Placeholders: while the Low collection of <Asset>.blend is empty, the mesh publish exports the Blockout collection
 under the final name. Unreal gets SM_<Asset> right away (with simple collision) and level placements keep working;
@@ -36,9 +37,9 @@ import threading
 from . import apps, layout, model, project, unreal
 from .util import cache_dir, make_writable, norm, now_iso, read_json, rel, write_json
 
-PARTS = ("mesh", "textures", "anims")
-PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims"}
-PART_LABEL = {"mesh": "Mesh", "textures": "Textures", "anims": "Animations"}
+PARTS = ("mesh", "textures", "anims", "images")
+PART_OF_TASK = {"MDL": "mesh", "RIG": "mesh", "TEX": "textures", "ANIM": "anims", "IMAGES": "images"}
+PART_LABEL = {"mesh": "Mesh", "textures": "Textures", "anims": "Animations", "images": "Images"}
 STATES = ("none", "placeholder", "current", "changed")
 STATE_LABEL = {"none": "Not published", "placeholder": "Placeholder in Unreal", "current": "Published, up to date",
                "changed": "Saved, not published"}
@@ -70,6 +71,12 @@ def parts_of_task(asset_dir, task, data=None):
             not os.path.isfile(model.tex_file(asset_dir)):
         return ["textures"]
     return ["mesh", "textures"]
+
+
+def needs_blender(asset_dir, task):
+    """True when publishing the task runs background Blender (not Concept, 2D / UI images, or Painter's exports of an
+    asset without a Texturing file)."""
+    return task not in ("CONCEPT", "IMAGES") and not (task == "TEX" and not os.path.isfile(model.tex_file(asset_dir)))
 
 
 def source_file(asset_dir, part, data=None):
@@ -176,6 +183,9 @@ def status(asset_dir, part, data=None):
     rec = record(asset_dir, part, data)
     if not rec:
         return "none"
+    if part == "images":
+        from . import images
+        return images.state(asset_dir, data)
     src = source_file(asset_dir, part, data)
     if rec.get("source") and rec["source"] != rel(src, asset_dir):
         return "changed"            # e.g. a character's rig file now exists but only the model was published
@@ -212,6 +222,8 @@ def task_state(asset_dir, task, data=None):
     part = part_of(task)
     if not part or model.entity_kind(asset_dir) != "asset":
         return ""
+    if part == "images":
+        return status(asset_dir, part, data)
     own, other = _task_files(asset_dir, task)
     parts = [part] + [p for p in parts_of_task(asset_dir, task, data) if p != part]
     states = []
@@ -415,6 +427,9 @@ def export_in_blender(root, asset_dir, part, out_dir=None):
 
 
 def default_exporter(root, asset_dir, part):
+    if part == "images":
+        from . import images
+        return images.export(asset_dir)
     if part == "textures" and not os.path.isfile(model.tex_file(asset_dir)):
         return export_textures(root, asset_dir)
     return export_in_blender(root, asset_dir, part)
@@ -483,8 +498,9 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
     placeholder = bool(out.get("placeholder"))
     warnings += placeholder_warnings(prev, out.get("bounds"))
     new_rel = [rel(f, asset_dir) for f in files]
+    written = {f.lower() for f in new_rel}         # without capitals: Windows and macOS see one file
     for old in prev.get("files", []):              # files the last publish wrote and this one didn't (old actions)
-        if old not in new_rel:
+        if old.lower() not in written:
             try:
                 os.remove(os.path.join(asset_dir, old.replace("/", os.sep)))
             except OSError:
@@ -496,7 +512,7 @@ def publish(root, asset_dir, part, comment="", user="", exporter=None, update_ue
            "files": new_rel, "placeholder": placeholder,
            "bounds": out.get("bounds") or prev.get("bounds"), "comment": comment or "", "warnings": warnings[:10]}
     model.update_entity(asset_dir, lambda d: d.setdefault("publish", {}).__setitem__(part, rec))
-    task = task or next((t for t in ("MDL", "TEX", "ANIM") if PART_OF_TASK[t] == part), "")
+    task = task or next((t for t in ("MDL", "TEX", "ANIM", "IMAGES") if PART_OF_TASK[t] == part), "")
     project.log_activity(root, "publish", asset_dir, task, to=PART_LABEL[part], text=comment)
     what = "placeholder (blockout)" if placeholder else PART_LABEL[part].lower()
     warn = "; ".join(warnings[:3])
@@ -586,7 +602,7 @@ def update_library(root, asset_dir, log=print, skip=()):
 def publish_task(root, entity_dir, task, comment="", user="", exporter=None, update_ue=True, log=print,
                  library=True, files=None):
     """Publish the parts a task makes (Modeling / Rigging: mesh, Texturing: mesh with its materials + textures,
-    Painting: textures, Animation: anims). Several parts: one result (ok when all were published). Concept (assets
+    Painting: textures, Animation: anims, Images: a 2D / UI asset's images). Several parts: one result (ok when all were published). Concept (assets
     and environments): the flattened images of its paintings into Ref/ (files: which paintings; None: every one
     saved after its last publish), nothing to Unreal."""
     if task == "CONCEPT":
@@ -646,7 +662,8 @@ def fbx_material_names(path):
 
 
 def import_params(root, asset_dir, part):
-    """Import parameters from the files in Export/: mesh -> mesh + textures, textures -> textures, anims -> anims."""
+    """Import parameters from the files in Export/: mesh -> mesh + textures, textures -> textures, anims -> anims,
+    images -> images ({texture name: file})."""
     data = model.entity_data(asset_dir)
     mesh, textures, anims = "", {}, []
     if part == "mesh":
@@ -657,6 +674,8 @@ def import_params(root, asset_dir, part):
     if part == "anims":
         anims = exported_files(asset_dir, "anims", data)
     params = unreal.import_params(root, asset_dir, mesh, textures, anims)
+    images = exported_files(asset_dir, "images", data) if part == "images" else []
+    params["images"] = {os.path.splitext(os.path.basename(f))[0]: f for f in images}
     params["trims"] = record(asset_dir, "mesh", data).get("trims") or {}
     params["slots"] = fbx_material_names(mesh) if mesh else []     # the mesh's slots in Unreal = these, in order
     placeholder = bool(record(asset_dir, "mesh", data).get("placeholder"))
@@ -676,7 +695,7 @@ def update_unreal(root, asset_dir, part, log=print, offline=True):
     if not ue_paths.uproject_for_root(root) or not project.tool("ue_editor_exe"):
         return {"ok": True, "message": "Unreal not updated: set the Unreal project and editor in GM's Screen."}
     params = import_params(root, asset_dir, part)
-    if not (params["mesh"] or params["textures"] or params["anims"]):
+    if not unreal.has_files(params):
         return {"ok": True, "message": "Nothing in Export for Unreal yet."}
     try:
         res = unreal.import_asset(root, asset_dir, params, offline=offline, log=log)
@@ -747,7 +766,7 @@ def import_pending(root, log=print, run_code=None):
             ok = update_unreal(root, asset_dir, part, log=log).get("ok")
         else:
             params = import_params(root, asset_dir, part)
-            if not (params["mesh"] or params["textures"] or params["anims"]):
+            if not unreal.has_files(params):
                 set_pending(root, asset_dir, part, False)
                 continue
             res = run_code(unreal.import_code(params)) or {}
