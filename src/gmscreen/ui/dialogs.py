@@ -82,6 +82,7 @@ class NewAssetDialog(QDialog):
         self.mesh.setEnabled(c[4])
         self.height.setEnabled(c[4])
         self.build.setEnabled(c[4])
+        self.tex.setEnabled("TEX" in c[3])
         self._update()
 
     def values(self):
@@ -112,6 +113,9 @@ class NewAssetDialog(QDialog):
                 mdl = os.path.relpath(pc.asset_file(d, v["name"] or "<Name>"), d).replace(os.sep, "/")
                 lines.append(f"Blender (background): {mdl} with collections, the Unreal exporter, a scale "
                              "reference and the reference images")
+        if "IMAGES" in tasks:
+            lines.append("Put the finished images in the Images folder; Publish imports each one into Unreal as a "
+                         "texture")
         if refs:
             lines.append(f"Copy {len(refs)} reference image(s) to Ref")
         if err:

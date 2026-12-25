@@ -1,5 +1,5 @@
-"""Opening work: a task in its app (Blender, Painter / Designer, Unreal, the Ref folder), Previous / Next step,
-first Blender files, and an environment's level with its step sublevels in Unreal. Mixed into the main window."""
+"""Opening work: a task in its app (Blender, Painter / Designer, Unreal, the Ref or Images folder), Previous /
+Next step, first Blender files, and an environment's level with its step sublevels in Unreal. Mixed into the main window."""
 import os
 
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
@@ -65,9 +65,9 @@ class OpenActions:
 
     def open_task(self, e, task, app=None):
         """Open a task in its app: a Blender file (made first, after asking, when missing), Painter / Designer,
-        Unreal (Implementation; an environment step's sublevel with app="unreal"), or Concept: a painting in
-        Photoshop / Moko, the <Name>_Concept.blend in Blender, or the Ref folder (app="folder"); app None opens it
-        in the user's own Concept app (Settings > Applications > Concept opens in)."""
+        Unreal (Implementation; an environment step's sublevel with app="unreal"), the Images folder of a
+        2D / UI asset, or Concept: a painting in Photoshop / Moko, the <Name>_Concept.blend in Blender, or the Ref
+        folder (app="folder"); app None opens Concept in the user's own Concept app (Settings > Applications > Concept opens in)."""
         kind = e.task_app(task)
         if task == "CONCEPT":
             app = app or apps.concept_app(self.settings.data)
@@ -82,7 +82,7 @@ class OpenActions:
             self._open_tex(e, app)
             return
         if kind == "files":
-            d = pc.ref_dir(e.dir)
+            d = pc.files_dir(e.dir, task)
             os.makedirs(d, exist_ok=True)
             open_path(d)
             self._started(e, task, d)

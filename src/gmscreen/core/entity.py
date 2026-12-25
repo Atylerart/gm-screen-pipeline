@@ -1,7 +1,7 @@
 """One asset or environment in memory (its asset.json / environment.json, task files and publish state)."""
 import os
 
-from gms_core import concept, layout, model, publish
+from gms_core import concept, images, layout, model, publish
 from gms_core.util import read_json, rel
 
 from .listing import Listing, file_stamp, list_dir
@@ -36,6 +36,7 @@ class Entity:
         self._custom_thumb = None
         self._task_thumbs = None               # task -> (png path, (mtime, size)): pictures Blender made on save
         self._ref_image = None
+        self._images = None                    # a 2D / UI asset's images (paths)
         self._tex_sets = None
         self._thumbs = None
         self._pub = None                       # part -> publish status ("" -> the whole asset)
@@ -52,6 +53,7 @@ class Entity:
     def mark_new(self):
         self.scanned = True
         self._tex_sets = {}
+        self._images = []
         self._thumbs = None
         self._pub = {}
 
@@ -149,6 +151,8 @@ class Entity:
                     "current": "Every painting's flattened image in the Ref folder is up to date."}.get(st, "")
         if self.type != "asset" or not publish.part_of(task_id):
             return ""
+        if task_id == "IMAGES" and self.publish_status(task_id) == "changed":
+            return "An image was added, saved or taken out since the last publish. Publish updates the Unreal textures."
         return publish.task_tip(self.dir, task_id, self.data, state=self.publish_status(task_id))
 
     def _read_publish(self):
@@ -179,6 +183,12 @@ class Entity:
         if info is None and not self.scanned:
             info = file_stamp(path)
         return info
+
+    def images(self):
+        """A 2D / UI asset's images (paths, in name order)."""
+        if self.task("IMAGES") is None:
+            return []
+        return images.images(self.dir) if self._images is None else self._images
 
     def texture_sets(self):
         """{set: {map: path}}: this person's Painter exports."""
@@ -232,7 +242,7 @@ class Entity:
 
     def thumbnail_sources(self):
         """Candidate images, best first, as (kind, path, (mtime, size)): thumbnail.png, the work file's preview,
-        the BC texture, the first reference image."""
+        the BC texture, a 2D / UI asset's images, the first reference image."""
         if self._thumbs is not None:
             return self._thumbs
         out = []
@@ -256,6 +266,7 @@ class Entity:
             if "BC" in s:
                 out.append(self._src("image", s["BC"]))
                 break
+        out += [self._src("image", p) for p in self.images()]
         r = self._first_ref_image()
         if r and r[1]:
             out.append(("image",) + r)
@@ -318,6 +329,10 @@ class Entity:
             self._tex_sets = sets
         else:
             self._tex_sets = {}
+        self._images = []
+        if entries.folder(layout.IMAGES_DIR):
+            ifolder, ients = sub(layout.IMAGES_DIR)
+            self._images = [p for _n, p in sorted(files(ifolder, ients, images.is_image), key=lambda x: x[0].lower())]
         rfolder, rents = sub(lay.ref)
         refs = sorted(files(rfolder, rents, lambda n: n.lower().endswith(model.IMAGE_EXT)
                             and not n.lower().endswith(".exr")))

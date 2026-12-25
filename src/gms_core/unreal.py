@@ -262,11 +262,16 @@ def import_params(root, asset_dir, mesh="", textures=None, anims=None):
             "anim_names": ue.get("anims", {}), "mesh": mesh or "", "textures": textures, "anims": anims or []}
 
 
+def has_files(params):
+    """True when import parameters hold something to import."""
+    return any(params.get(k) for k in ("mesh", "textures", "anims", "images"))
+
+
 def import_asset(root, asset_dir, params, offline=False, log=print):
     """Import into Unreal (open editor; with offline=True also without one). Records the import in asset.json.
     Returns the result dict."""
-    if not (params.get("mesh") or params.get("textures") or params.get("anims")):
-        return {"ok": False, "error": "Nothing to send: no mesh, textures or animations."}
+    if not has_files(params):
+        return {"ok": False, "error": "Nothing to send: no mesh, textures, animations or images."}
     uproject = ue_paths.uproject_for_root(root)
     log(f"Sending {params['asset']} to Unreal ({params['dest']})")
     res = run(import_code(params), uproject, log=log, offline=offline)

@@ -26,6 +26,12 @@ Projects made with 1.x are not read: start a new project (2.0 has no upgrade or 
   a Windows short (8.3) path from Temp. It now goes in the Unreal project's `Saved/GMScreen` folder as a plain path,
   and when Unreal gives no result the error shows its last output.
 ### Added
+- **2D / UI assets** (category 2D / UI): one asset holds any number of finished images (a card painting's layers, an icon
+  set) in its `Images` folder, with one task, Images, and no Blender file. Publish imports each image into Unreal as
+  `T_<Asset>_<image>` in the asset's folder; publishing again updates the same textures, so everything that uses them
+  keeps working. New textures get the UI settings (UserInterface2D compression, no mipmaps, UI texture group); settings
+  changed in Unreal are kept. The thumbnail is the first image, or the one you set. MCP: `create_asset` (category UI)
+  returns the images folder, `get_item` lists the images with their texture names, `publish` takes task IMAGES.
 - **GM's Screen for iPad** (`ipad/`, a separate app): the same project folders, tasks and statuses, for concept art in
   Procreate and Photoshop, with Publish to Ref. Projects are opened from the iPad or iCloud Drive; installed from
   Xcode (see `ipad/README.md`). No Google Drive yet.

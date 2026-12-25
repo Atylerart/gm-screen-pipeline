@@ -10,6 +10,7 @@ Default layout (UE style guide; Unreal's Content/<Project>/ mirrors it path for 
     <Project>/                           the art folder (source files; Unreal imports only from Export/)
       Characters/<Asset>/                <Asset>.blend, <Asset>.spp, Animations/<Asset>_Anim.blend, Ref/, Export/
       Props/<Category>/<Asset>/          (same)
+      Props/UI/<Asset>/                  2D / UI assets: Images/, Ref/, Export/
       Materials/<Asset>/                 material and decal assets (.spp / Designer graphs)
       Environments/<Env>/                <Env>.blend, Ref/, Export/, and the assets only this environment uses
       Ref/  Documents/  Story/           project-wide material
@@ -72,6 +73,7 @@ LOCAL_DIR = ".local"              # per-person scratch (Painter's bake meshes, i
 TEXTURES_SUBDIR = "Textures"      # <asset>/.local/Textures: Painter's T_<Set>_<Map> exports (Publish copies them)
 TEX_BAKE_DIR = "Bake"             # <asset>/.local/Bake: low / high FBX for Painter's bake
 TEX_DESIGNER_DIR = "Designer"     # <asset>/Designer: Substance Designer graphs (Material category)
+IMAGES_DIR = "Images"             # <asset>/Images: a 2D / UI asset's finished images (Publish sends them)
 PIPELINE_DIR = ".pipeline"        # <asset>/.pipeline: Painter job; <Env>/.pipeline: level sync state
 ANIM_EXPORT_DIR = "Anim"          # <asset>/Export/Anim: AS_ animation FBX
 

@@ -13,6 +13,7 @@ Work files, no version numbers (version control keeps the history):
     <Asset>.blend                       Modeling and Rigging (Blockout / High / Low / Collision collections)
     <Asset>.spp                         Texturing
     Animations/<Asset>_Anim.blend       Animation
+    Images/                             a 2D / UI asset's finished images
     <Env>.blend                         an environment's Blockout and Layout
 """
 import os
@@ -39,8 +40,10 @@ THUMBNAIL_FILE = "thumbnail.png"
 #              Painter is part of it (Open in Painter in the Texturing file): <Asset>.spp, its maps wired in by name
 #   RIG        <Asset>_Rig.blend (skeletal)
 #   ANIM       Animations/<Asset>_Anim.blend (skeletal)
+#   IMAGES     a 2D / UI asset's finished images in Images/; Publish imports each one into Unreal as a texture
+#              (gms_core.images)
 #   IMPLEMENT  in Unreal: materials, Blueprint, collision, LODs (the asset's Unreal folder)
-ASSET_TASKS = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMPLEMENT"]
+ASSET_TASKS = ["CONCEPT", "SCULPT", "MDL", "TEX", "RIG", "ANIM", "IMAGES", "IMPLEMENT"]
 # Environment tasks in pipeline order: (id, label, short code, file suffix). Every step has its own Blender file
 # (<Env>_<Suffix>.blend) and its own Unreal sublevel (<Env>_<Suffix>) under the environment's main level; each pair
 # is synced both ways (Sync Level).
@@ -57,17 +60,17 @@ ENV_STEP = {t[0]: t[3] for t in ENV_TASKS}
 ENV_ALL_TASKS = ["CONCEPT"] + ENV_TASK_IDS
 TASK_ORDER = ASSET_TASKS + ENV_TASK_IDS
 TASK_LABELS = {"CONCEPT": "Concept", "SCULPT": "Sculpting", "MDL": "Modeling", "TEX": "Texturing",
-               "RIG": "Rigging", "ANIM": "Animation", "IMPLEMENT": "Implementation"}
+               "RIG": "Rigging", "ANIM": "Animation", "IMAGES": "Images", "IMPLEMENT": "Implementation"}
 TASK_LABELS.update({t[0]: t[1] for t in ENV_TASKS})
 TASK_CODES = {"CONCEPT": "CPT", "SCULPT": "SCL", "MDL": "MDL", "TEX": "TEX", "RIG": "RIG",
-              "ANIM": "ANM",
+              "ANIM": "ANM", "IMAGES": "IMG",
               "IMPLEMENT": "IMP"}
 TASK_CODES.update({t[0]: t[2] for t in ENV_TASKS})
 TASK_APPS = {"CONCEPT": "files", "SCULPT": "blender", "MDL": "blender", "TEX": "blender",
              "RIG": "blender",
-             "ANIM": "blender", "IMPLEMENT": "unreal"}
+             "ANIM": "blender", "IMAGES": "files", "IMPLEMENT": "unreal"}
 TASK_APPS.update({t[0]: "blender" for t in ENV_TASKS})
-UE_TASKS = ("MDL", "RIG", "ANIM", "TEX")       # asset tasks whose Publish exports to Unreal
+UE_TASKS = ("MDL", "RIG", "ANIM", "TEX", "IMAGES")     # asset tasks whose Publish exports to Unreal
 PRIORITIES = ["low", "medium", "high", "urgent"]
 PRIORITY_LABEL = {"low": "Low", "medium": "Medium", "high": "High", "urgent": "Urgent"}
 
@@ -90,6 +93,7 @@ CATEGORIES = [
     ("Material",     "Material",     "STATIC",   ["CONCEPT", "TEX", "IMPLEMENT"], False),
     ("VFXMesh",      "VFX Mesh",     "STATIC",   ["CONCEPT", "MDL", "TEX", "IMPLEMENT"], True),
     ("Lighting",     "Lighting",     "STATIC",   ["CONCEPT", "IMPLEMENT"],               False),
+    ("UI",           "2D / UI",      "STATIC",   ["IMAGES"],                             False),
 ]
 CATEGORY_IDS = [c[0] for c in CATEGORIES]
 CATEGORY_TOP = {"Character": "characters", "Material": "materials", "Decal": "materials"}   # else "props"
@@ -393,6 +397,16 @@ def ref_dir(entity_dir):
     return os.path.join(entity_dir, layout.for_path(entity_dir).ref)
 
 
+def images_dir(asset_dir):
+    """<asset>/Images: a 2D / UI asset's finished images (what its Publish sends)."""
+    return os.path.join(asset_dir, layout.IMAGES_DIR)
+
+
+def files_dir(entity_dir, task):
+    """The folder a task without an app works in (TASK_APPS "files"): Images, or Ref for Concept."""
+    return images_dir(entity_dir) if task == "IMAGES" else ref_dir(entity_dir)
+
+
 def export_dir(entity_dir):
     """<entity>/Export: what Unreal imports (written by Publish, shared by checking it in)."""
     return os.path.join(entity_dir, layout.for_path(entity_dir).export)
@@ -539,6 +553,8 @@ def asset_folders(asset_dir_or_root, cat_id, mesh_type):
         folders.append(lay.animations)
     if cat_id == "Material":
         folders.append(layout.TEX_DESIGNER_DIR)
+    if "IMAGES" in tasks:
+        folders.append(layout.IMAGES_DIR)
     return folders
 
 

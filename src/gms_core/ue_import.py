@@ -141,6 +141,41 @@ def import_textures(dest):
     return out
 
 
+def ui_settings():
+    """What a new 2D / UI texture gets: uncompressed colour with alpha, no mipmaps, the UI texture group."""
+    return {"compression_settings": unreal.TextureCompressionSettings.TC_EDITOR_ICON,
+            "mip_gen_settings": unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS,
+            "lod_group": unreal.TextureGroup.TEXTUREGROUP_UI, "srgb": True}
+
+
+def import_images(dest, images):
+    """A 2D / UI asset's images as textures {name: file}. A texture that is already there is updated in place and keeps
+    its settings, also ones changed in Unreal (e.g. mipmaps on for art used in the 3D world). Raises when any image
+    didn't arrive, after importing the others."""
+    failed = []
+    for name, path in sorted(images.items()):
+        tp = f"{dest}/{name}"
+        settings = ui_settings()
+        if eal.does_asset_exist(tp):
+            old = eal.load_asset(tp)
+            if not isinstance(old, unreal.Texture2D):
+                failed.append(f"{name} (something else in Unreal has this name)")
+                continue
+            settings = {k: old.get_editor_property(k) for k in settings}
+        tex = eal.load_asset(tp) if run_task(path, dest, name) else None
+        if tex is None:
+            failed.append(name)
+            continue
+        for k, v in settings.items():
+            if tex.get_editor_property(k) != v:
+                tex.set_editor_property(k, v)
+        eal.save_asset(tp, only_if_is_dirty=False)
+        tag(tp)
+    log(f"Imported {len(images) - len(failed)} image(s) into {dest}")
+    if failed:
+        raise RuntimeError("not imported: " + ", ".join(failed))
+
+
 SAMPLER = {"BC": "SAMPLERTYPE_COLOR", "E": "SAMPLERTYPE_COLOR", "N": "SAMPLERTYPE_NORMAL",
            "ORM": "SAMPLERTYPE_MASKS"}
 PARAM = {"BC": "BaseColor", "N": "Normal", "ORM": "ORM", "E": "Emissive"}
@@ -677,6 +712,8 @@ def drop_unused_slots(mesh_path):
 
 def main():
     dest = P["dest"]
+    if P.get("images"):
+        import_images(dest, P["images"])
     name = P["engine_name"]
     skeletal = P.get("mesh_type") == "skeletal"
     skel_path = P.get("skeleton") or f"{dest}/SKEL_{P['asset']}"

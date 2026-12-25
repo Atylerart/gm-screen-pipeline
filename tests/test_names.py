@@ -6,7 +6,7 @@ import os
 
 from conftest import SRC
 
-CORE_MODULES = ["apps", "layout", "levelsync", "model", "project", "publish", "relayout", "ue_paths",
+CORE_MODULES = ["apps", "images", "layout", "levelsync", "model", "project", "publish", "relayout", "ue_paths",
                 "unreal", "util"]          # ue_import, ue_level run inside Unreal only (import unreal)
 
 
